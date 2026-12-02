@@ -1,0 +1,306 @@
+import { useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import OnboardingShell from '../components/OnboardingShell';
+import Icon from '../components/Icon';
+import { authApi, sellerApi } from '../../api/auth';
+import {
+  applyErrors as formsApplyErrors,
+  fillSelect,
+  bindPhone,
+  showBanner,
+  focusBanner,
+} from '../hooks/useForms';
+import {
+  REGIONS, getProvinces, getCities, getCity, isPhMobile, isZip,
+} from '../hooks/sellerData';
+
+const FIELD_IDS = [
+  'shopName', 'fullName', 'phone', 'region', 'province', 'city', 'barangay', 'postal', 'address',
+];
+
+export default function ShopSetupPage() {
+  const navigate = useNavigate();
+  const formRef = useRef(null);
+  const bannerRef = useRef(null);
+  const footerNoteRef = useRef(null);
+  const phoneRef = useRef(null);
+  const regionRef = useRef(null);
+  const provinceRef = useRef(null);
+  const cityRef = useRef(null);
+  const barangayRef = useRef(null);
+  const postalRef = useRef(null);
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    authApi.profile().then((response) => {
+      const role = String(response.user?.role || '').toLowerCase();
+      if (!cancelled && role !== 'seller' && role !== 'customer') {
+        navigate('/seller/login', { replace: true });
+      }
+    }).catch(() => {
+      if (!cancelled) navigate('/seller/login', { replace: true });
+    });
+
+    const form = formRef.current;
+    const banner = bannerRef.current;
+    const footerNote = footerNoteRef.current;
+    const phone = phoneRef.current;
+    const region = regionRef.current;
+    const province = provinceRef.current;
+    const city = cityRef.current;
+    const barangay = barangayRef.current;
+    const postal = postalRef.current;
+    let saving = false;
+
+    const values = () => {
+      const v = {};
+      FIELD_IDS.forEach((k) => {
+        const el = document.getElementById(k);
+        v[k] = el ? el.value : '';
+      });
+      return v;
+    };
+
+    const syncLocation = () => {
+      const v = values();
+      const c = getCity(v.region, v.province, v.city);
+      fillSelect(region, REGIONS.map((r) => r.name), 'Select region');
+      fillSelect(province, getProvinces(v.region).map((p) => p.name), 'Select province');
+      fillSelect(city, getCities(v.region, v.province).map((c2) => c2.name), 'Select city / municipality');
+      fillSelect(barangay, c ? c.barangays : [], 'Select barangay');
+      fillSelect(postal, c ? [c.postal] : [], 'Select postal code');
+      if (province) province.disabled = !v.region;
+      if (city) city.disabled = !v.province;
+      if (barangay) barangay.disabled = !v.city;
+      if (postal) postal.disabled = !v.city;
+    };
+
+    const validate = (v) => {
+      const e = {};
+      if (!v.shopName.trim()) e.shopName = 'Enter your shop name.';
+      if (v.fullName.trim().length < 2) e.fullName = "Enter the pickup contact's full name.";
+      if (!isPhMobile(v.phone)) e.phone = 'Enter a valid Philippine mobile number.';
+      if (!v.region) e.region = 'Select your region first.';
+      if (!v.province) e.province = 'Select your province.';
+      if (!v.city) e.city = 'Select your city or municipality.';
+      if (!v.barangay) e.barangay = 'Select your barangay.';
+      if (!isZip(v.postal)) e.postal = 'Enter a 4-digit postal code.';
+      if (v.address.trim().length < 5) e.address = 'Enter the complete pickup address.';
+      return e;
+    };
+
+    const render = (force = false) => {
+      const v = values();
+      const errors = force || submittedRef.current ? validate(v) : {};
+      const count = Object.keys(errors).length;
+      formsApplyErrors(form, errors);
+      if (count > 0) {
+        if (banner) {
+          showBanner(
+            banner,
+            "We couldn't continue yet",
+            `Complete the ${count} highlighted field${count === 1 ? '' : 's'}, then save your shop setup.`
+          );
+        }
+        if (footerNote) footerNote.textContent = 'Correct the highlighted fields to continue.';
+      } else {
+        if (banner) banner.hidden = true;
+        if (footerNote) footerNote.textContent = 'You can review your details before submitting.';
+      }
+      return errors;
+    };
+
+    const handleRegionChange = () => {
+      if (province) province.value = '';
+      if (city) city.value = '';
+      if (barangay) barangay.value = '';
+      if (postal) postal.value = '';
+      syncLocation();
+      if (submittedRef.current) render();
+    };
+
+    const handleProvinceChange = () => {
+      if (city) city.value = '';
+      if (barangay) barangay.value = '';
+      if (postal) postal.value = '';
+      syncLocation();
+      if (submittedRef.current) render();
+    };
+
+    const handleCityChange = () => {
+      if (barangay) barangay.value = '';
+      const c = getCity(region?.value, province?.value, city?.value);
+      syncLocation();
+      if (postal) postal.value = c ? c.postal : '';
+      if (submittedRef.current) render();
+    };
+
+    const handleSubmit = async (e) => {
+      e.preventDefault();
+      if (saving) return;
+      submittedRef.current = true;
+      const errors = render(true);
+      if (Object.keys(errors).length > 0) {
+        if (banner) focusBanner(banner);
+        return;
+      }
+      const submit = form.querySelector('button[type="submit"]');
+      saving = true;
+      if (submit) {
+        submit.disabled = true;
+        submit.textContent = 'Saving…';
+      }
+      try {
+        const v = values();
+        await sellerApi.saveStore({
+          store_name: v.shopName,
+          full_name: v.fullName,
+          phone: v.phone,
+          region: v.region,
+          province: v.province,
+          city: v.city,
+          barangay: v.barangay,
+          postal_code: v.postal,
+          street: v.address,
+        });
+        try {
+          const cachedUser = JSON.parse(localStorage.getItem('mithi_user') || '{}');
+          localStorage.setItem('mithi_user', JSON.stringify({ ...cachedUser, role: 'seller' }));
+        } catch { /* local cache is optional */ }
+        navigate('/seller/onboarding/business', { replace: true });
+      } catch (error) {
+        if (banner) {
+          const title = banner.querySelector('.form-banner-title-text');
+          const body = banner.querySelector('.form-banner-body');
+          if (title) title.textContent = 'Could not save your shop';
+          if (body) body.textContent = error.message || 'Please try again.';
+          banner.hidden = false;
+          focusBanner(banner);
+        }
+      } finally {
+        saving = false;
+        if (submit) {
+          submit.disabled = false;
+          submit.textContent = 'Continue';
+        }
+      }
+    };
+
+    const handleInput = () => { if (submittedRef.current) render(); };
+    const handleChange = () => { if (submittedRef.current) render(); };
+
+    syncLocation();
+    if (phone) bindPhone(phone);
+
+    region.addEventListener('change', handleRegionChange);
+    province.addEventListener('change', handleProvinceChange);
+    city.addEventListener('change', handleCityChange);
+    form.addEventListener('submit', handleSubmit);
+    form.addEventListener('input', handleInput);
+    form.addEventListener('change', handleChange);
+
+    return () => {
+      cancelled = true;
+      region.removeEventListener('change', handleRegionChange);
+      province.removeEventListener('change', handleProvinceChange);
+      city.removeEventListener('change', handleCityChange);
+      form.removeEventListener('submit', handleSubmit);
+      form.removeEventListener('input', handleInput);
+      form.removeEventListener('change', handleChange);
+    };
+  }, [navigate]);
+
+  return (
+    <OnboardingShell page="onboarding-shop" step="shop">
+      <form id="shop-form" ref={formRef} noValidate>
+        <p className="eyebrow">SELLER SHOP SETUP</p>
+        <h1 className="page-title">Let&apos;s set up your shop</h1>
+        <div className="page-lead">
+          <p>Add your shop name and pickup details to activate your seller shop.</p>
+          <p className="required-note">* Required fields</p>
+        </div>
+        <div className="form-stack">
+          <div className="form-banner" id="form-banner" role="alert" tabIndex="-1" hidden ref={bannerRef}>
+            <p className="form-banner-title"><span className="form-banner-title-text"></span></p>
+            <div className="form-banner-body"></div>
+          </div>
+          <section className="section-card" aria-labelledby="shop-information-title">
+            <h2 id="shop-information-title">Shop information</h2>
+            <p className="section-desc">Make it memorable. This is the name customers will see.</p>
+            <div className="section-body">
+              <div className="field" data-field="shopName">
+                <label className="field-label" htmlFor="shopName">Shop name *</label>
+                <input className="control" id="shopName" name="shopName" type="text" placeholder="Enter your shop name" />
+                <p className="field-error" id="shopName-error" hidden></p>
+              </div>
+            </div>
+          </section>
+          <section className="section-card" aria-labelledby="pickup-address-title">
+            <h2 id="pickup-address-title">Pickup address</h2>
+            <p className="section-desc">Tell us who to contact and where couriers should collect your orders.</p>
+            <div className="section-body">
+              <div className="form-grid g-md-2">
+                <div className="field" data-field="fullName">
+                  <label className="field-label" htmlFor="fullName">Full name *</label>
+                  <input className="control" id="fullName" name="fullName" type="text" placeholder="Enter the pickup contact’s full name" autoComplete="name" />
+                  <p className="field-error" id="fullName-error" hidden></p>
+                </div>
+                <div className="field" data-field="phone">
+                  <label className="field-label" htmlFor="phone">Phone number *</label>
+                  <div className="control phone-control">
+                    <span className="phone-prefix" aria-hidden="true">+63</span>
+                    <span className="phone-sep" aria-hidden="true"></span>
+                    <input id="phone" name="phone" type="tel" inputMode="numeric" autoComplete="tel-national" placeholder="9XX XXX XXXX" ref={phoneRef} />
+                  </div>
+                  <p className="field-error" id="phone-error" hidden></p>
+                </div>
+              </div>
+              <div className="form-grid g-md-3 mt-5">
+                <div className="field" data-field="region">
+                  <label className="field-label" htmlFor="region">Region *</label>
+                  <div className="select-wrap"><select className="control" id="region" name="region" ref={regionRef} /><Icon name="chevron-down" /></div>
+                  <p className="field-error" id="region-error" hidden></p>
+                </div>
+                <div className="field" data-field="province">
+                  <label className="field-label" htmlFor="province">Province *</label>
+                  <div className="select-wrap"><select className="control" id="province" name="province" disabled ref={provinceRef} /><Icon name="chevron-down" /></div>
+                  <p className="field-error" id="province-error" hidden></p>
+                </div>
+                <div className="field" data-field="city">
+                  <label className="field-label" htmlFor="city">City / Municipality *</label>
+                  <div className="select-wrap"><select className="control" id="city" name="city" disabled ref={cityRef} /><Icon name="chevron-down" /></div>
+                  <p className="field-error" id="city-error" hidden></p>
+                </div>
+              </div>
+              <div className="form-grid g-md-2 mt-5">
+                <div className="field" data-field="barangay">
+                  <label className="field-label" htmlFor="barangay">Barangay *</label>
+                  <div className="select-wrap"><select className="control" id="barangay" name="barangay" disabled ref={barangayRef} /><Icon name="chevron-down" /></div>
+                  <p className="field-error" id="barangay-error" hidden></p>
+                  <p className="field-hint">Choose your location in order: region → province → city → barangay.</p>
+                </div>
+                <div className="field" data-field="postal">
+                  <label className="field-label" htmlFor="postal">Postal code *</label>
+                  <div className="select-wrap"><select className="control" id="postal" name="postal" disabled ref={postalRef} /><Icon name="chevron-down" /></div>
+                  <p className="field-error" id="postal-error" hidden></p>
+                </div>
+              </div>
+              <div className="field mt-5" data-field="address">
+                <label className="field-label" htmlFor="address">Detailed address *</label>
+                <textarea className="control" id="address" name="address" placeholder="Unit no., building, street, subdivision, and nearby landmark" autoComplete="street-address" />
+                <p className="field-error" id="address-error" hidden></p>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div className="form-footer">
+          <p className="form-footer-note" id="footer-note" ref={footerNoteRef}>You can review your details before submitting.</p>
+          <div className="form-footer-actions">
+            <button type="submit" className="btn-primary btn-full btn-full-sm">Continue</button>
+          </div>
+        </div>
+      </form>
+    </OnboardingShell>
+  );
+}

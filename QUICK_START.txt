@@ -1,0 +1,88 @@
+═══════════════════════════════════════════════════════════════
+  MITHI E-COMMERCE - QUICK START GUIDE
+═══════════════════════════════════════════════════════════════
+
+OPTION 1: Using PHP Built-in Server (EASIEST)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Step 1: Start Backend (in first terminal)
+   Double-click: start-backend.bat
+   OR run: cd backend-php && php -S localhost:8000
+
+Step 2: Start Frontend (in second terminal)
+   cd C:\NewMithi\mithi-app
+   npm run dev
+
+Step 3: Open Browser
+   http://localhost:5173
+
+
+OPTION 2: Using XAMPP/Apache (For Production-like Setup)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Step 1: Start XAMPP
+   - Open: C:\xampp\xampp-control.exe
+   - Click "Start" on Apache
+   - Click "Start" on MySQL
+
+Step 2: Update vite.config.js
+   Open: C:\NewMithi\mithi-app\vite.config.js
+   
+   Change line 9 from:
+     target: 'http://localhost:8000',
+   
+   To:
+     target: 'http://localhost',
+   
+   And uncomment line 12:
+     rewrite: path => path.replace(/^\/backend-php/, '/NewMithi/mithi-app/backend-php'),
+
+Step 3: Start Frontend
+   cd C:\NewMithi\mithi-app
+   npm run dev
+
+Step 4: Open Browser
+   http://localhost:5173
+
+
+TROUBLESHOOTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Error: "Failed to connect to localhost:8000"
+  → Backend isn't running. Run start-backend.bat first.
+
+Error: "Non-JSON response (HTTP 502)"
+  → Vite can't reach backend. Check:
+    1. Backend is running (see step 1 above)
+    2. Port matches in vite.config.js (8000 or 80)
+
+Error: "Database connection failed"
+  → MySQL isn't running. Start it in XAMPP Control Panel
+  → OR: cd C:\xampp && mysql_start.bat
+
+Error: "npm run dev" fails
+  → Run: npm install
+  → Make sure Node.js 18+ is installed
+
+
+TESTING THE BACKEND DIRECTLY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+If using PHP built-in server (port 8000):
+  http://localhost:8000/product_listing.php
+
+If using XAMPP (port 80):
+  http://localhost/NewMithi/mithi-app/backend-php/product_listing.php
+
+You should see JSON output with products.
+
+
+WHAT'S RUNNING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Backend (PHP):   http://localhost:8000  (or :80 for Apache)
+Frontend (React): http://localhost:5173
+
+Frontend calls → Vite proxy → Backend PHP files → MySQL database
+
+═══════════════════════════════════════════════════════════════

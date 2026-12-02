@@ -1,0 +1,59 @@
+═══════════════════════════════════════════════════════════════════════
+  MITHI E-COMMERCE - CORRECT STARTUP (CORS REMOVED)
+═══════════════════════════════════════════════════════════════════════
+
+HOW IT WORKS NOW:
+- Frontend calls /api/login.php
+- Vite proxy strips /api and forwards to http://localhost:8000/login.php
+- PHP server (running in backend-php folder) serves login.php directly
+- NO CORS needed (same-origin via proxy)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 1: Start Backend
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Terminal 1:
+   cd C:\NewMithi\mithi-app\backend-php
+   php -S localhost:8000
+
+You should see: "PHP 8.2.12 Development Server started"
+KEEP THIS OPEN!
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 2: Start Frontend  
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Terminal 2:
+   cd C:\NewMithi\mithi-app
+   npm run dev
+
+Open: http://localhost:5173
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WHAT CHANGED (CORS FIX)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✅ Removed CORS headers from all PHP files
+✅ Changed API_BASE from /backend-php to /api
+✅ Updated Vite proxy to strip /api prefix
+
+NOW:
+  Frontend: /api/login.php
+  Vite:     → http://localhost:8000/login.php
+  PHP:      ✓ File exists, returns JSON
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TEST IT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Backend test:
+   curl http://localhost:8000/test.php
+
+Should return: {"status":"OK"...}
+
+If 404 → You're not in the right folder. Must be in backend-php folder.
+
+═══════════════════════════════════════════════════════════════════════

@@ -1,0 +1,508 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import OnboardingShell from '../components/OnboardingShell';
+import Icon from '../components/Icon';
+import {
+  applyErrors as formsApplyErrors,
+  fillSelect,
+  bindPhone,
+  bindDigits,
+  bindUpload,
+  showBanner,
+  focusBanner,
+} from '../hooks/useForms';
+import {
+  REGIONS, getProvinces, getCities, getCity, formatTin, escapeHtml,
+} from '../hooks/sellerData';
+
+const DOCUMENT_TYPES = [
+  'DTI Certificate of Business Name Registration',
+  "Mayor's / Business Permit",
+  'Barangay Business Clearance',
+];
+const ID_TYPES = ['Philippine National ID', 'Passport', "Driver's License", 'UMID', 'PRC ID', 'Postal ID'];
+const SUFFIXES = ['Jr.', 'Sr.', 'II', 'III', 'IV'];
+const GROUPS = [
+  { label: 'Entity details', keys: ['lastName', 'firstName', 'businessName', 'region', 'province', 'city', 'barangay', 'address', 'zip'] },
+  { label: 'Documents', keys: ['docType', 'idType', 'primaryDoc', 'idFront'] },
+  { label: 'Contact verification', keys: ['email', 'phone', 'emailOtp', 'phoneOtp'] },
+  { label: 'Tax details', keys: ['tin', 'birCert'] },
+  { label: 'Submission', keys: ['businessSubmission'] },
+  { label: 'Agreement', keys: ['agree'] },
+];
+const UPLOAD_IDS = ['primaryDoc', 'idFront', 'birCert', 'birSeal'];
+
+const $ = (id) => document.getElementById(id);
+
+export default function BusinessInfoPage() {
+  const navigate = useNavigate();
+  const formRef = useRef(null);
+  const bannerRef = useRef(null);
+  const detailsRef = useRef(null);
+  const footerNoteRef = useRef(null);
+  const agreeRef = useRef(null);
+  const uploadsRef = useRef({});
+  const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    const form = formRef.current;
+    const banner = bannerRef.current;
+    const details = detailsRef.current;
+    const footerNote = footerNoteRef.current;
+    const agree = agreeRef.current;
+
+    const later = () => {
+      const checked = form?.querySelector('input[name="timing"]:checked');
+      return checked ? checked.value === 'later' : false;
+    };
+
+    // static selects
+    fillSelect($('suffix'), SUFFIXES, 'Select suffix');
+    fillSelect($('docType'), DOCUMENT_TYPES, 'Select document type');
+    fillSelect($('idType'), ID_TYPES, 'Select government ID type');
+
+    // uploads
+    const next = {};
+    UPLOAD_IDS.forEach((id) => {
+      next[id] = bindUpload(id, () => { if (submitted) render(); });
+    });
+    uploadsRef.current = next;
+
+    // masks
+    bindPhone($('phone'));
+    bindDigits($('zip'), 4);
+    bindDigits($('emailOtp'), 6);
+    bindDigits($('phoneOtp'), 6);
+    const tinEl = $('tin');
+    if (tinEl) tinEl.addEventListener('input', (e) => { e.target.value = formatTin(e.target.value); });
+
+    const validate = () => {
+      const e = {};
+      if (!agree?.checked) e.agree = 'Confirm the details and accept the terms to submit.';
+      if (!later()) {
+        e.businessSubmission = 'Business document storage and OTP verification are not connected yet. Select Submit Later to continue.';
+      }
+      return e;
+    };
+
+    const syncLocation = () => {
+      const region = $('region')?.value;
+      const province = $('province')?.value;
+      const city = getCity(region, province, $('city')?.value);
+      fillSelect($('region'), REGIONS.map((r) => r.name), 'Select region');
+      fillSelect($('province'), getProvinces(region).map((p) => p.name), 'Select province');
+      fillSelect($('city'), getCities(region, province).map((c) => c.name), 'Select municipality');
+      fillSelect($('barangay'), city ? city.barangays : [], 'Select barangay');
+      const provinceEl = $('province');
+      const cityEl = $('city');
+      const barangayEl = $('barangay');
+      if (provinceEl) provinceEl.disabled = !$('region')?.value;
+      if (cityEl) cityEl.disabled = !$('province')?.value;
+      if (barangayEl) barangayEl.disabled = !$('city')?.value;
+    };
+    syncLocation();
+
+    const render = (force = false) => {
+      if (details) details.hidden = later();
+      const errors = force || submitted ? validate() : {};
+      const count = Object.keys(errors).length;
+      const shown = { ...errors };
+      Object.keys(uploadsRef.current).forEach((id) => {
+        const local = uploadsRef.current[id]?.getLocalError();
+        if (local) shown[id] = local;
+      });
+      formsApplyErrors(form, shown);
+      if (errsAgree(errors)) {
+        agree?.setAttribute('aria-invalid', 'true');
+        agree?.setAttribute('aria-describedby', 'agree-error');
+      } else {
+        agree?.removeAttribute('aria-invalid');
+        agree?.removeAttribute('aria-describedby');
+      }
+      if (count > 0) {
+        const breakdown = GROUPS
+          .map((g) => ({ label: g.label, count: g.keys.filter((k) => errors[k]).length }))
+          .filter((g) => g.count > 0)
+          .map((g) => `${g.label} (${g.count})`)
+          .join(' · ');
+        if (banner) {
+          showBanner(
+            banner,
+            `Review ${count} item${count === 1 ? '' : 's'} before submitting`,
+            `<p>Complete the highlighted fields, uploads and agreement below.</p><p class="banner-breakdown">${escapeHtml(breakdown)}</p>`
+          );
+        }
+        if (footerNote) footerNote.textContent = 'Resolve the highlighted items before submitting.';
+      } else {
+        if (banner) banner.hidden = true;
+        if (footerNote) footerNote.textContent = 'Review your information before you submit.';
+      }
+      return errors;
+    };
+
+    const errsAgree = (errs) => Boolean(errs.agree);
+
+    const bindLocation = () => {
+      const regionEl = $('region');
+      const provinceEl = $('province');
+      const cityEl = $('city');
+      if (regionEl) regionEl.addEventListener('change', () => {
+        $('province').value = ''; $('city').value = ''; $('barangay').value = '';
+        syncLocation();
+        if (submitted) render();
+      });
+      if (provinceEl) provinceEl.addEventListener('change', () => {
+        $('city').value = ''; $('barangay').value = '';
+        syncLocation();
+        if (submitted) render();
+      });
+      if (cityEl) cityEl.addEventListener('change', () => {
+        $('barangay').value = '';
+        const c = getCity($('region')?.value, $('province')?.value, $('city')?.value);
+        syncLocation();
+        if (!$('zip')?.value && c) $('zip').value = c.postal;
+        if (submitted) render();
+      });
+    };
+    bindLocation();
+
+    const handleSubmit = (e) => {
+      e.preventDefault();
+      setSubmitted(true);
+      if (Object.keys(render(true)).length === 0) {
+        navigate('/seller/dashboard');
+        return;
+      }
+      if (banner) focusBanner(banner);
+    };
+
+    const handleInput = () => {
+      if (submitted) render();
+    };
+
+    const handleChange = () => render();
+
+    form.addEventListener('submit', handleSubmit);
+    form.addEventListener('input', handleInput);
+    form.addEventListener('change', handleChange);
+
+    render();
+
+    return () => {
+      Object.values(uploadsRef.current).forEach((upload) => upload.destroy?.());
+      form.removeEventListener('submit', handleSubmit);
+      form.removeEventListener('input', handleInput);
+      form.removeEventListener('change', handleChange);
+    };
+  }, [submitted, navigate]);
+
+  return (
+    <OnboardingShell page="onboarding-business" step="business">
+      <form id="business-form" ref={formRef} noValidate>
+        <p className="eyebrow">STEP 2 OF 2</p>
+        <h1 className="page-title">Tell us about your business</h1>
+        <div className="page-lead">
+          <p>Your shop is active. You can provide registered business details later.</p>
+          <p className="required-note">* Required fields</p>
+        </div>
+        <div className="form-stack">
+          <div className="form-banner" id="form-banner" role="alert" tabIndex="-1" hidden ref={bannerRef}>
+            <p className="form-banner-title"><span aria-hidden="true">! </span><span className="form-banner-title-text"></span></p>
+            <div className="form-banner-body"></div>
+          </div>
+          <section className="section-card" aria-labelledby="submit-business-information-title">
+            <h2 id="submit-business-information-title">Submit business information</h2>
+            <p className="section-desc">Choose when you’d like to provide your business registration details.</p>
+            <div className="section-body">
+              <fieldset className="radio-group">
+                <legend className="sr-only">Submission timing</legend>
+                <div className="radio-options">
+                  <label className="radio-card w-200-sm">
+                    <input className="sr-only" type="radio" name="timing" value="now" />
+                    <span className="radio-dot" aria-hidden="true"></span>
+                    <span className="radio-label">Submit Now</span>
+                  </label>
+                  <label className="radio-card w-200-sm">
+                    <input className="sr-only" type="radio" name="timing" value="later" defaultChecked />
+                    <span className="radio-dot" aria-hidden="true"></span>
+                    <span className="radio-label">Submit Later</span>
+                  </label>
+                  <p className="radio-aside">Your shop is active. You can provide these details later.</p>
+                </div>
+              </fieldset>
+            </div>
+          </section>
+          <div className="form-stack flush" id="business-details" ref={detailsRef}>
+            <section className="section-card" aria-labelledby="entity-information-title">
+              <h2 id="entity-information-title">Entity information</h2>
+              <p className="section-desc">Use the details exactly as they appear on your registration documents.</p>
+              <div className="section-body">
+                <fieldset className="radio-group">
+                  <legend>Seller type *</legend>
+                  <div className="radio-options">
+                    <label className="radio-card type-card">
+                      <input className="sr-only" type="radio" name="sellerType" value="sole" defaultChecked />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">Sole Proprietorship</span>
+                    </label>
+                    <label className="radio-card type-card">
+                      <input className="sr-only" type="radio" name="sellerType" value="corp" />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">Corporation / Partnership / Cooperative</span>
+                    </label>
+                    <label className="radio-card type-card">
+                      <input className="sr-only" type="radio" name="sellerType" value="opc" />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">One Person Corporation</span>
+                    </label>
+                  </div>
+                </fieldset>
+                <p className="sub-heading mt-6">Individual registered name</p>
+                <div className="form-grid g-sm-2 g-lg-4 mt-3">
+                  <div className="field" data-field="lastName">
+                    <label className="field-label" htmlFor="lastName">Last name *</label>
+                    <input className="control" id="lastName" name="lastName" type="text" placeholder="Last name" autoComplete="family-name" />
+                    <p className="field-error" id="lastName-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="firstName">
+                    <label className="field-label" htmlFor="firstName">First name *</label>
+                    <input className="control" id="firstName" name="firstName" type="text" placeholder="First name" autoComplete="given-name" />
+                    <p className="field-error" id="firstName-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="middleName">
+                    <label className="field-label" htmlFor="middleName">Middle name</label>
+                    <input className="control" id="middleName" name="middleName" type="text" placeholder="Middle name" autoComplete="additional-name" />
+                  </div>
+                  <div className="field" data-field="suffix">
+                    <label className="field-label" htmlFor="suffix">Suffix</label>
+                    <div className="select-wrap"><select className="control" id="suffix" name="suffix" /><Icon name="chevron-down" /></div>
+                  </div>
+                </div>
+                <div className="field mt-5" data-field="businessName">
+                  <label className="field-label" htmlFor="businessName">Business name / Trade name *</label>
+                  <input className="control" id="businessName" name="businessName" type="text" placeholder="Enter your registered business or trade name" />
+                  <p className="field-error" id="businessName-error" hidden></p>
+                </div>
+                <p className="sub-heading mt-7">General location</p>
+                <div className="form-grid g-sm-2 g-lg-4 mt-3">
+                  <div className="field" data-field="region">
+                    <label className="field-label" htmlFor="region">Region *</label>
+                    <div className="select-wrap"><select className="control" id="region" name="region" /><Icon name="chevron-down" /></div>
+                    <p className="field-error" id="region-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="province">
+                    <label className="field-label" htmlFor="province">Province *</label>
+                    <div className="select-wrap"><select className="control" id="province" name="province" disabled /><Icon name="chevron-down" /></div>
+                    <p className="field-error" id="province-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="city">
+                    <label className="field-label" htmlFor="city">Municipality / City *</label>
+                    <div className="select-wrap"><select className="control" id="city" name="city" disabled /><Icon name="chevron-down" /></div>
+                    <p className="field-error" id="city-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="barangay">
+                    <label className="field-label" htmlFor="barangay">Barangay *</label>
+                    <div className="select-wrap"><select className="control" id="barangay" name="barangay" disabled /><Icon name="chevron-down" /></div>
+                    <p className="field-error" id="barangay-error" hidden></p>
+                  </div>
+                </div>
+                <div className="form-grid g-lg-4 mt-5">
+                  <div className="field lg-span-3" data-field="address">
+                    <label className="field-label" htmlFor="address">Registered address *</label>
+                    <input className="control" id="address" name="address" type="text" placeholder="Unit no., building, street, and subdivision" autoComplete="street-address" />
+                    <p className="field-error" id="address-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="zip">
+                    <label className="field-label" htmlFor="zip">Zip code *</label>
+                    <input className="control" id="zip" name="zip" type="text" placeholder="e.g. 1000" inputMode="numeric" maxLength="4" autoComplete="postal-code" />
+                    <p className="field-error" id="zip-error" hidden></p>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section className="section-card" aria-labelledby="business-documents-title">
+              <h2 id="business-documents-title">Business documents</h2>
+              <p className="section-desc">Document storage is not configured yet. You can provide these documents later.</p>
+              <div className="section-body">
+                <div className="form-grid g-md-2">
+                  <div className="field" data-field="docType">
+                    <label className="field-label" htmlFor="docType">Primary business document type *</label>
+                    <div className="select-wrap"><select className="control" id="docType" name="docType" /><Icon name="chevron-down" /></div>
+                    <p className="field-error" id="docType-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="idType">
+                    <label className="field-label" htmlFor="idType">Government ID type *</label>
+                    <div className="select-wrap"><select className="control" id="idType" name="idType" /><Icon name="chevron-down" /></div>
+                    <p className="field-error" id="idType-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="primaryDoc">
+                    <label className="field-label" htmlFor="primaryDoc">Primary business document *</label>
+                    <label className="upload" htmlFor="primaryDoc">
+                      <input className="sr-only" id="primaryDoc" type="file" accept=".jpg,.jpeg,.png,.pdf" />
+                      <span className="upload-main">
+                        <Icon name="arrow-up" />
+                        <span className="upload-text">
+                          <span className="upload-title">Click to upload</span>
+                          <span className="upload-sub">or drag and drop</span>
+                        </span>
+                      </span>
+                      <span className="upload-hint">JPG, JPEG, PNG or PDF · Maximum 20 MB</span>
+                    </label>
+                    <p className="field-error" id="primaryDoc-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="idFront">
+                    <label className="field-label" htmlFor="idFront">Government ID (w/ Photo) — Front *</label>
+                    <label className="upload" htmlFor="idFront">
+                      <input className="sr-only" id="idFront" type="file" accept=".jpg,.jpeg,.png,.pdf" />
+                      <span className="upload-main">
+                        <Icon name="arrow-up" />
+                        <span className="upload-text">
+                          <span className="upload-title">Click to upload</span>
+                          <span className="upload-sub">or drag and drop</span>
+                        </span>
+                      </span>
+                      <span className="upload-hint">JPG, JPEG, PNG or PDF · Maximum 20 MB</span>
+                    </label>
+                    <p className="field-error" id="idFront-error" hidden></p>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section className="section-card" aria-labelledby="business-contact-verification-title">
+              <h2 id="business-contact-verification-title">Business contact &amp; verification</h2>
+              <p className="section-desc">OTP delivery is not configured yet. You can provide these details later.</p>
+              <div className="section-body">
+                <div className="form-grid g-md-2">
+                  <div className="field" data-field="email">
+                    <label className="field-label" htmlFor="email">Business email *</label>
+                    <div className="otp-row">
+                      <div className="grow"><input className="control" id="email" name="email" type="email" placeholder="name@business.com" autoComplete="email" /></div>
+                      <button type="button" className="btn-otp" id="emailOtpBtn" disabled>OTP unavailable</button>
+                    </div>
+                    <p className="field-error" id="email-error" hidden></p>
+                    <p className="field-note" id="email-note" role="status">OTP delivery is not configured. Select Submit Later to continue.</p>
+                  </div>
+                  <div className="field" data-field="phone">
+                    <label className="field-label" htmlFor="phone">Business phone number *</label>
+                    <div className="otp-row">
+                      <div className="grow"><div className="control phone-control"><span className="phone-prefix" aria-hidden="true">+63</span><span className="phone-sep" aria-hidden="true"></span><input id="phone" name="phone" type="tel" inputMode="numeric" autoComplete="tel-national" placeholder="9XX XXX XXXX" /></div></div>
+                      <button type="button" className="btn-otp" id="phoneOtpBtn" disabled>OTP unavailable</button>
+                    </div>
+                    <p className="field-error" id="phone-error" hidden></p>
+                    <p className="field-note" id="phone-note" role="status">OTP delivery is not configured. Select Submit Later to continue.</p>
+                  </div>
+                  <div className="field" data-field="emailOtp">
+                    <label className="field-label" htmlFor="emailOtp">Business email verification *</label>
+                    <input className="control" id="emailOtp" name="emailOtp" type="text" placeholder="Enter 6-digit email OTP" inputMode="numeric" autoComplete="one-time-code" />
+                    <p className="field-error" id="emailOtp-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="phoneOtp">
+                    <label className="field-label" htmlFor="phoneOtp">Business phone number verification *</label>
+                    <input className="control" id="phoneOtp" name="phoneOtp" type="text" placeholder="Enter 6-digit SMS OTP" inputMode="numeric" autoComplete="one-time-code" />
+                    <p className="field-error" id="phoneOtp-error" hidden></p>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section className="section-card" aria-labelledby="tax-information-title">
+              <h2 id="tax-information-title">Tax information</h2>
+              <p className="section-desc">Provide your tax details as registered with the Bureau of Internal Revenue.</p>
+              <div className="section-body">
+                <div className="form-grid g-md-2">
+                  <div className="field" data-field="tin">
+                    <label className="field-label" htmlFor="tin">Taxpayer Identification Number (TIN) *</label>
+                    <input className="control" id="tin" name="tin" type="text" placeholder="999-999-999-000" inputMode="numeric" />
+                    <p className="field-error" id="tin-error" hidden></p>
+                  </div>
+                </div>
+                <p className="help-text">Your 9-digit TIN and 3 to 5 digit branch code. Please use &ldquo;000&rdquo; as your branch code if you don&apos;t have one (e.g. 999-999-999-000).</p>
+                <fieldset className="radio-group mt-8">
+                  <legend>Value Added Tax registration status *</legend>
+                  <div className="radio-options">
+                    <label className="radio-card w-200-sm">
+                      <input className="sr-only" type="radio" name="vat" value="vat" defaultChecked />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">VAT Registered</span>
+                    </label>
+                    <label className="radio-card w-200-sm">
+                      <input className="sr-only" type="radio" name="vat" value="non-vat" />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">Non-VAT Registered</span>
+                    </label>
+                  </div>
+                </fieldset>
+                <div className="form-grid g-md-2 mt-6">
+                  <div className="field" data-field="birCert">
+                    <label className="field-label" htmlFor="birCert">BIR Certificate of Registration *</label>
+                    <label className="upload" htmlFor="birCert">
+                      <input className="sr-only" id="birCert" type="file" accept=".jpg,.jpeg,.png,.pdf" />
+                      <span className="upload-main">
+                        <Icon name="arrow-up" />
+                        <span className="upload-text">
+                          <span className="upload-title">Click to upload</span>
+                          <span className="upload-sub">or drag and drop</span>
+                        </span>
+                      </span>
+                      <span className="upload-hint">JPG, JPEG, PNG or PDF · Maximum 20 MB</span>
+                    </label>
+                    <p className="field-error" id="birCert-error" hidden></p>
+                  </div>
+                  <div className="field" data-field="birSeal">
+                    <label className="field-label" htmlFor="birSeal">BIR Registration Seal Badge (Optional)</label>
+                    <label className="upload" htmlFor="birSeal">
+                      <input className="sr-only" id="birSeal" type="file" accept=".jpg,.jpeg,.png,.pdf" />
+                      <span className="upload-main">
+                        <Icon name="arrow-up" />
+                        <span className="upload-text">
+                          <span className="upload-title">Click to upload</span>
+                          <span className="upload-sub">or drag and drop</span>
+                        </span>
+                      </span>
+                      <span className="upload-hint">JPG, JPEG, PNG or PDF · Maximum 20 MB</span>
+                    </label>
+                    <p className="field-error" id="birSeal-error" hidden></p>
+                  </div>
+                </div>
+                <fieldset className="radio-group mt-7">
+                  <legend>Submit Sworn Declaration *</legend>
+                  <div className="radio-options">
+                    <label className="radio-card w-132">
+                      <input className="sr-only" type="radio" name="sworn" value="yes" />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">Yes</span>
+                    </label>
+                    <label className="radio-card w-132">
+                      <input className="sr-only" type="radio" name="sworn" value="no" defaultChecked />
+                      <span className="radio-dot" aria-hidden="true"></span>
+                      <span className="radio-label">No</span>
+                    </label>
+                  </div>
+                </fieldset>
+                <p className="notice">Submission of Sworn Declaration is required to be exempted from withholding tax if your total annual gross remittance is less than or equal to ₱500,000.00.</p>
+              </div>
+            </section>
+          </div>
+          <section className="section-card no-desc" aria-labelledby="agreement-title">
+            <h2 id="agreement-title">Agreement</h2>
+            <div className="section-body">
+              <div data-field="agree">
+                <label className="checkbox-row">
+                  <input type="checkbox" id="agree" name="agree" ref={agreeRef} />
+                  <span>I confirm that the information provided is accurate and I agree to the <a className="link-strong" href="#terms">Terms of Service</a> and <a className="link-strong" href="#privacy">Privacy Policy</a>.</span>
+                </label>
+                <p className="field-error agree-error" id="agree-error" hidden></p>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div className="form-footer">
+          <p className="form-footer-note" id="footer-note" ref={footerNoteRef}>Review your information before you submit.</p>
+          <div className="form-footer-actions">
+            <a className="back-link" href="/seller/onboarding/shop"><Icon name="arrow-left" />Back</a>
+            <button type="submit" className="btn-primary btn-grow">Submit</button>
+          </div>
+        </div>
+      </form>
+    </OnboardingShell>
+  );
+}

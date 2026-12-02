@@ -1,0 +1,239 @@
+/**
+ * API client for the PHP backend in backend-php/.
+ * Vite proxies /api/* to the PHP server on port 8000.
+ */
+
+const API_BASE = '/api';
+const PENDING_CART_KEY = 'mithi_pending_cart';
+
+/* Remember a product a logged-out shopper tried to add, so login can finish the job. */
+export function stagePendingCart(product) {
+  try {
+    localStorage.setItem(PENDING_CART_KEY, JSON.stringify({
+      id: product.id,
+      name: product.name,
+      image: product.image || null,
+      qty: 1,
+    }));
+  } catch { /* storage unavailable */ }
+}
+
+export function takePendingCart() {
+  try {
+    const raw = localStorage.getItem(PENDING_CART_KEY);
+    if (!raw) return null;
+    localStorage.removeItem(PENDING_CART_KEY);
+    const item = JSON.parse(raw);
+    return item && item.id != null ? item : null;
+  } catch {
+    return null;
+  }
+}
+
+async function request(path, { method = 'GET', body, formData, headers } = {}) {
+  const opts = {
+    method,
+    credentials: 'same-origin',
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+  };
+  if (formData) opts.body = formData;
+  else if (body) opts.body = JSON.stringify(body);
+
+  const res = await fetch(`${API_BASE}${path}`, opts);
+  const text = await res.text();
+
+  let json;
+  try {
+    json = JSON.parse(text.replace(/^\uFEFF/, '').trim());
+  } catch {
+    const message = path === '/checkout.php' && res.status === 422
+      ? 'We could not place your order. Please review your cart, delivery details, and voucher, then try again.'
+      : `The server returned an invalid response for ${path} (HTTP ${res.status}).`;
+    const error = new Error(message);
+    error.status = res.status;
+    error.data = { path, contentType: res.headers.get('content-type') || 'unknown' };
+    throw error;
+  }
+
+  if (!res.ok || json.success === false) {
+    const err = new Error(json.message || 'The request could not be completed.');
+    err.status = res.status;
+    err.data   = json;
+    throw err;
+  }
+
+  if (typeof window !== 'undefined' && json?.data && typeof json.data.item_count === 'number') {
+    window.dispatchEvent(new CustomEvent('mithi:cart', { detail: { count: json.data.item_count } }));
+  }
+
+  return json;
+}
+
+/* ── Auth (login.php, mithi.php) ─────────────────────────────────────── */
+export const authApi = {
+  login: (email, password) =>
+    request('/login.php', { method: 'POST', body: { action: 'login', identifier: email, email, password } }),
+
+  signup: (firstName, lastName, email, password, phone, role = 'customer') =>
+    request('/mithi.php', {
+      method: 'POST',
+      body: { action: 'signup', firstName, lastName, email, password, role, ...(phone == null ? {} : { phone }) },
+    }),
+
+  logout: () =>
+    request('/login.php', { method: 'POST', body: { action: 'logout' } }),
+
+  profile: () =>
+    request('/login.php', { method: 'POST', body: { action: 'profile' } }),
+
+  verifyProfile: (fields) =>
+    request('/login.php', { method: 'POST', body: { action: 'verify_profile', ...fields } }),
+
+  updateName: (name) =>
+    request('/login.php', { method: 'POST', body: { action: 'update_profile', name } }),
+
+  updateProfilePhoto: (photo) => {
+    const formData = new FormData();
+    formData.append('action', 'profile_photo');
+    formData.append('photo', photo);
+    return request('/login.php', { method: 'POST', formData });
+  },
+
+  changePassword: (currentPassword, newPassword) =>
+    request('/login.php', {
+      method: 'POST',
+      body: { action: 'change_password', current_password: currentPassword, new_password: newPassword },
+    }),
+
+  deleteAccount: (password) =>
+    request('/login.php', { method: 'POST', body: { action: 'delete_account', password } }),
+
+  review: (productId, rating, comment) =>
+    request('/login.php', { method: 'POST', body: { action: 'review', product_id: productId, rating, comment } }),
+
+  addWishlist: (productId) =>
+    request('/login.php', { method: 'POST', body: { action: 'wishlist_add', product_id: productId } }),
+
+  removeWishlist: (productId) =>
+    request('/login.php', { method: 'POST', body: { action: 'wishlist_remove', product_id: productId } }),
+
+  storeFollowStatus: (storeId) =>
+    request('/login.php', { method: 'POST', body: { action: 'store_follow_status', store_id: storeId } }),
+
+  setStoreFollow: (storeId, following) =>
+    request('/login.php', { method: 'POST', body: { action: 'store_follow', store_id: storeId, following } }),
+
+  messageStore: (storeId, message) =>
+    request('/login.php', { method: 'POST', body: { action: 'store_message', store_id: storeId, message } }),
+};
+
+export const sellerApi = {
+  store: () => request('/Seller/seller_inventory.php?action=store', { method: 'GET' }),
+  csrf: () => request('/Seller/seller_inventory.php?action=csrf', { method: 'GET' }),
+  saveStore: async (details, logoFile = null) => {
+    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    if (logoFile) {
+      const formData = new FormData();
+      formData.append('action', 'save_store');
+      formData.append('csrf_token', csrfToken);
+      Object.entries(details).forEach(([key, value]) => formData.append(key, String(value)));
+      formData.append('logo', logoFile);
+      return request('/Seller/seller_inventory.php', { method: 'POST', formData });
+    }
+    return request('/Seller/seller_inventory.php', {
+      method: 'POST',
+      body: { action: 'save_store', csrf_token: csrfToken, ...details },
+    });
+  },
+  categories: () => request('/Seller/seller_inventory.php?action=categories', { method: 'GET' }),
+  products: (params = {}) => {
+    const qs = new URLSearchParams(
+      Object.fromEntries(Object.entries({ action: 'list', ...params }).filter(([, value]) => value !== '' && value != null))
+    ).toString();
+    return request(`/Seller/seller_inventory.php?${qs}`, { method: 'GET' });
+  },
+  product: (id) =>
+    request(`/Seller/seller_inventory.php?action=details&id=${encodeURIComponent(id)}`, { method: 'GET' }),
+  updateProduct: async (details) => {
+    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    return request('/Seller/seller_inventory.php', {
+      method: 'POST',
+      body: { action: 'update', csrf_token: csrfToken, ...details },
+    });
+  },
+  createProduct: async (details, images) => {
+    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    const formData = new FormData();
+    Object.entries({ action: 'create', csrf_token: csrfToken, ...details }).forEach(([key, value]) => {
+      formData.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
+    });
+    images.forEach((image) => formData.append('images[]', image));
+    return request('/Seller/seller_inventory.php', { method: 'POST', formData });
+  },
+  orders: (params = {}) => {
+    const qs = new URLSearchParams({ action: 'orders', ...params }).toString();
+    return request(`/Seller/seller_inventory.php?${qs}`, { method: 'GET' });
+  },
+  reports: () => request('/Seller/seller_inventory.php?action=reports', { method: 'GET' }),
+  notifications: () => request('/Seller/seller_inventory.php?action=notifications', { method: 'GET' }),
+  readNotification: async (id) => {
+    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    return request('/Seller/seller_inventory.php', {
+      method: 'POST',
+      body: { action: 'read_notification', id, csrf_token: csrfToken },
+    });
+  },
+};
+
+/* ── Catalog (product_listing.php) ───────────────────────────────────── */
+export const catalogApi = {
+  products: (params = {}) => {
+    const qs = new URLSearchParams(
+      Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null))
+    ).toString();
+    return request(`/product_listing.php${qs ? `?${qs}` : ''}`);
+  },
+  product: (id) => request(`/product_listing.php?id=${encodeURIComponent(id)}`),
+  store: (id) => request(`/product_listing.php?store_id=${encodeURIComponent(id)}`),
+};
+
+/* ── Cart (shopping_cart.php) ────────────────────────────────────────── */
+export const cartApi = {
+  get: () => request('/shopping_cart.php?action=get', { method: 'GET' }),
+  add: (productId, qty = 1, variantId = null) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: { action: 'add', product_id: productId, variant_id: variantId, qty },
+    }),
+  update: (cartItemId, qty, variantId = null) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: { action: 'update', cart_item_id: cartItemId, qty, variant_id: variantId },
+    }),
+  remove: (cartItemId) =>
+    request('/shopping_cart.php', { method: 'POST', body: { action: 'remove', cart_item_id: cartItemId } }),
+};
+
+/* ── Checkout (checkout.php) ─────────────────────────────────────────── */
+export const checkoutApi = {
+  vouchers: () => request('/checkout.php?action=vouchers', { method: 'GET' }),
+  info: () => request('/checkout.php', { method: 'GET' }),
+  place: (details) => request('/checkout.php', { method: 'POST', body: details }),
+};
+
+/* ── Orders + delivery + notifications ───────────────────────────────── */
+export const ordersApi = {
+  list: () => request('/order_page.php', { method: 'GET' }),
+};
+
+export const deliveryApi = {
+  list: () => request('/delivery_tracking.php', { method: 'GET' }),
+  cancel: (orderNo) =>
+    request('/delivery_tracking.php', { method: 'POST', body: { action: 'cancel', order_no: orderNo } }),
+};
+
+export const notificationsApi = {
+  list: () => request('/notifications.php', { method: 'GET' }),
+  read: (id) => request('/notifications.php', { method: 'POST', body: { action: 'read', id } }),
+  readAll: () => request('/notifications.php', { method: 'POST', body: { action: 'read_all' } }),
+};
