@@ -693,6 +693,3 @@ echo json_encode([
         'total_pages' => $totalPages,
     ],
 ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-    echo json_encode(normalizeBackendImages([
-    'success' => true,
-]), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
