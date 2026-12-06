@@ -37,7 +37,23 @@ const iconCircle = () => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="tru
 const iconImg = () => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg>';
 
 function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function extractErrorInfo(error, fallbackMessage) {
+  const status = error?.status ?? error?.response?.status ?? null;
+  const rawMessage =
+    error?.data?.message ||
+    error?.response?.data?.message ||
+    (typeof error?.message === 'string' && error.message.trim() !== '' ? error.message.trim() : '');
+
+  const message =
+    rawMessage ||
+    (status === 401 || status === 403
+      ? 'Your session expired. Refresh the page and try again.'
+      : fallbackMessage);
+
+  return { status, message };
 }
 
 export default function AddProductPage() {
@@ -339,6 +355,7 @@ export default function AddProductPage() {
 
   // --- mount-once DOM wiring ---
   useEffect(() => {
+    let isMounted = true;
     const form = formRef.current;
     const category = categoryRef.current;
     const reorderLevel = reorderLevelRef.current;
@@ -353,16 +370,25 @@ export default function AddProductPage() {
     const notifyCloseEl = notifyCloseRef.current;
     const notifyAnotherEl = notifyAnotherRef.current;
 
-    sellerApi.categories().then(({ data }) => {
-      fillSelect(category, data.map((item) => ({
-        value: String(item.id),
-        label: item.name,
-      })), 'Choose a category');
-    }).catch((error) => {
-      if (bannerRef.current) {
-        showBanner(bannerRef.current, 'Could not load categories', escapeHtml(error.message));
-      }
-    });
+    sellerApi.categories()
+      .then((res) => {
+        if (!isMounted || !category) return;
+        const list = Array.isArray(res?.data) ? res.data : [];
+        fillSelect(
+          category,
+          list.map((item) => ({
+            value: String(item.id),
+            label: item.name,
+          })),
+          'Choose a category'
+        );
+      })
+      .catch((error) => {
+        if (!isMounted || !bannerRef.current) return;
+        const info = extractErrorInfo(error, 'Could not load categories. Please try again.');
+        showBanner(bannerRef.current, 'Could not load categories', escapeHtml(info.message));
+      });
+
     bindDigits(reorderLevel, 6);
     bindDigits(reorderQty, 6);
 
@@ -535,6 +561,7 @@ export default function AddProductPage() {
     notifyAnotherEl.addEventListener('click', onNotifyAnother);
 
     return () => {
+      isMounted = false;
       stage.removeEventListener('click', onStageClick);
       thumbs.removeEventListener('click', onThumbsClick);
       photoInput.removeEventListener('change', onPhotoChange);
@@ -599,7 +626,7 @@ export default function AddProductPage() {
         name: productName(),
         description: descRef.current ? descRef.current.value.trim() : '',
         category_id: categoryRef.current.value,
-        price: Math.min(...pricesForProduct),
+        price: pricesForProduct.length ? Math.min(...pricesForProduct) : 0,
         quantity,
         variants: options.map((option) => ({
           name: option.name.trim(),
@@ -609,20 +636,26 @@ export default function AddProductPage() {
         })),
         status: mode === 'Draft' ? 'draft' : 'active',
       }, photos.filter(Boolean).map((photo) => photo.file));
-      const row = buildRow(result.data.status === 'active' ? 'Active' : 'Draft');
-      row.sku = `MTH-${String(result.data.product_id).padStart(6, '0')}`;
-      row.status = result.data.status === 'active' ? 'Active' : 'Draft';
+
+      const savedStatus = result?.data?.status === 'active' ? 'Active' : 'Draft';
+      const row = buildRow(savedStatus);
+      const productId = Number(result?.data?.product_id || 0);
+      if (productId > 0) {
+        row.sku = `MTH-${String(productId).padStart(6, '0')}`;
+      }
+      row.status = savedStatus;
       openNotify(row, mode, true);
     } catch (error) {
+      const info = extractErrorInfo(error, 'Please try again.');
       if (banner) {
-        showBanner(banner, 'Could not save your product', escapeHtml(error.message || 'Please try again.'));
+        showBanner(banner, 'Could not save your product', escapeHtml(info.message));
         focusBanner(banner);
       }
     } finally {
       submittingRef.current = false;
       buttons.forEach((button) => { if (button) button.disabled = false; });
     }
-  }, [buildRow, renderErrors, bannerList, showBanner, focusBanner, openNotify, prices, options, productName, photos]);
+  }, [buildRow, renderErrors, bannerList, openNotify, prices, options, productName, photos]);
 
   useLayoutEffect(() => {
     currentRef.current = {
