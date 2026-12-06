@@ -788,7 +788,7 @@ export default function CartPage() {
 
     const response = await fetch(url, {
       method: isGet ? "GET" : "POST",
-      credentials: "same-origin",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: isGet ? undefined : JSON.stringify({ action, ...payload }),
     });

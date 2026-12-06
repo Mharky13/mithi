@@ -153,13 +153,14 @@ final class SessionManager
             || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 
         session_name('mithi_session');
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => $isHttps,
-            'httponly' => true,
-            'samesite' => $isHttps ? 'None' : 'Lax',
-        ]);
+session_set_cookie_params([
+    'lifetime' => 0,
+    'path' => '/',
+    'secure' => true,
+    'httponly' => true,
+    'samesite' => 'None',
+]);
+
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
         session_start();
