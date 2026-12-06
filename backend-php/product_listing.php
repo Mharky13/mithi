@@ -3,6 +3,15 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/database.php';
 
+function fullBackendImageUrl(?string $path): ?string {
+    if ($path === null || $path === '') return null;
+    if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://') || str_starts_with($path, 'data:')) {
+        return $path;
+    }
+    $clean = preg_replace('#^/?api/#', '', ltrim($path, '/'));
+    return 'https://onrender.com' . $clean;
+}
+
 function productListingParam(string $key, string $default = ''): string
 {
     $value = $_GET[$key] ?? $default;
