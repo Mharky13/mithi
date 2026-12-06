@@ -1,6 +1,27 @@
 <?php
 declare(strict_types=1);
 
+$allowedOrigins = [
+    'https://onrender.com',
+    'http://localhost:5173',
+];
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if (in_array($origin, $allowedOrigins, true)) {
+    header("Access-Control-Allow-Origin: $origin");
+    header('Access-Control-Allow-Credentials: true');
+    header('Vary: Origin');
+}
+header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+    http_response_code(200);
+    exit;
+}
+
+require_once __DIR__ . '/database.php';
+
+
 require_once __DIR__ . '/database.php';
 
 final class ApiException extends RuntimeException
@@ -128,13 +149,16 @@ final class SessionManager
         if (session_status() === PHP_SESSION_ACTIVE) {
             return;
         }
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
         session_name('mithi_session');
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => '/',
-            'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+            'secure' => $isHttps,
             'httponly' => true,
-            'samesite' => 'Strict',
+            'samesite' => $isHttps ? 'None' : 'Lax',
         ]);
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
@@ -162,7 +186,7 @@ final class SessionManager
                 'domain' => $cookie['domain'],
                 'secure' => $cookie['secure'],
                 'httponly' => $cookie['httponly'],
-                'samesite' => $cookie['samesite'] ?? 'Strict',
+                'samesite' => $cookie['samesite'] ?? 'None',
             ]);
         }
 
