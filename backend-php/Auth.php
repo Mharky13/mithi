@@ -144,34 +144,86 @@ final class AuthValidator
 
 final class SessionManager
 {
+    private function signingSecret(): string
+    {
+        $secret = getenv('APP_KEY') ?: getenv('TIDB_PASSWORD') ?: getenv('DB_PASS') ?: 'mithi_fallback_secret_2026';
+        return hash('sha256', 'mithi_auth_token_v1:' . $secret, true);
+    }
+
+    public function issueToken(int $userId, string $role): string
+    {
+        $payload = json_encode([
+            'uid' => $userId,
+            'role' => $role,
+            'exp' => time() + (86400 * 7), // 7 days
+        ]);
+        $b64 = rtrim(strtr(base64_encode($payload), '+/', '-_'), '=');
+        $sig = rtrim(strtr(base64_encode(hash_hmac('sha256', $b64, $this->signingSecret(), true)), '+/', '-_'), '=');
+        return $b64 . '.' . $sig;
+    }
+
+    public function verifyBearerToken(): ?array
+    {
+        $header = $_SERVER['HTTP_AUTHORIZATION']
+            ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION']
+            ?? '';
+        if ($header === '' && function_exists('apache_request_headers')) {
+            $headers = apache_request_headers();
+            $header = $headers['Authorization'] ?? $headers['authorization'] ?? '';
+        }
+        if (!preg_match('/^Bearer\s+([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', trim($header), $m)) {
+            return null;
+        }
+        [$full, $b64, $sig] = $m;
+        $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', $b64, $this->signingSecret(), true)), '+/', '-_'), '=');
+        if (!hash_equals($expected, $sig)) {
+            return null;
+        }
+        $json = base64_decode(strtr($b64, '-_', '+/'), true);
+        $data = is_string($json) ? json_decode($json, true) : null;
+        if (!is_array($data) || empty($data['uid']) || ($data['exp'] ?? 0) < time()) {
+            return null;
+        }
+        return [
+            'user_id' => (int) $data['uid'],
+            'user_role' => (string) ($data['role'] ?? 'customer'),
+        ];
+    }
+
     public function start(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
             return;
         }
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-
         session_name('mithi_session');
-session_set_cookie_params([
-    'lifetime' => 0,
-    'path' => '/',
-    'secure' => true,
-    'httponly' => true,
-    'samesite' => 'None',
-]);
-
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'secure' => true,
+            'httponly' => true,
+            'samesite' => 'None',
+        ]);
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
         session_start();
+
+        // Fallback: restore session user from Bearer token if cross-site cookie was blocked
+        if (empty($_SESSION['user_id'])) {
+            $tokenUser = $this->verifyBearerToken();
+            if ($tokenUser !== null) {
+                $_SESSION['user_id'] = $tokenUser['user_id'];
+                $_SESSION['user_role'] = $tokenUser['user_role'];
+            }
+        }
     }
 
-    public function completeLogin(int $userId, string $role): void
+    public function completeLogin(int $userId, string $role): string
     {
         $this->start();
         session_regenerate_id(true);
         $_SESSION['user_id'] = $userId;
         $_SESSION['user_role'] = $role;
+        return $this->issueToken($userId, $role);
     }
 
     public function destroy(): void
@@ -185,15 +237,16 @@ session_set_cookie_params([
                 'expires' => time() - 42000,
                 'path' => $cookie['path'],
                 'domain' => $cookie['domain'],
-                'secure' => $cookie['secure'],
-                'httponly' => $cookie['httponly'],
-                'samesite' => $cookie['samesite'] ?? 'None',
+                'secure' => true,
+                'httponly' => true,
+                'samesite' => 'None',
             ]);
         }
 
         session_destroy();
     }
 }
+
 
 final class AuthService
 {

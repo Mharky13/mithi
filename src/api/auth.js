@@ -5,6 +5,46 @@
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
 const PENDING_CART_KEY = 'mithi_pending_cart'
+const TOKEN_KEY = 'mithi_auth_token';
+
+export function getAuthToken() {
+  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch { /* storage unavailable */ }
+}
+
+async function request(path, { method = 'GET', body, formData, headers } = {}) {
+  const token = getAuthToken();
+  const opts = {
+    method,
+    credentials: 'include',
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  };
+  if (formData) opts.body = formData;
+  else if (body) opts.body = JSON.stringify(body);
+
+  const res = await fetch(`${API_BASE}${path}`, opts);
+  const data = await res.json();
+
+  if (data?.token) {
+    setAuthToken(data.token);
+  }
+  if (body?.action === 'logout') {
+    setAuthToken(null);
+  }
+
+  return data;
+}
+
 
 
 /* Remember a product a logged-out shopper tried to add, so login can finish the job. */
