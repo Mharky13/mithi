@@ -34,7 +34,7 @@ export function takePendingCart() {
 async function request(path, { method = 'GET', body, formData, headers } = {}) {
   const opts = {
     method,
-    credentials: 'same-origin',
+    credentials: 'include',
     headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
   };
   if (formData) opts.body = formData;
