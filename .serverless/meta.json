@@ -1,0 +1,81 @@
+{
+  "C:\\NewMithi\\mithi-app\\serverless.yml": {
+    "versionFramework": "4.48.0",
+    "servicePath": "C:\\NewMithi\\mithi-app\\serverless.yml",
+    "serviceConfigFileName": "serverless.yml",
+    "service": {
+      "service": "mithi-app-api",
+      "provider": {
+        "name": "aws",
+        "region": "us-east-1",
+        "runtime": "provided.al2023",
+        "environment": {
+          "TIDB_HOST": "https://tidbcloud.com",
+          "TIDB_PORT": "4000",
+          "TIDB_DATABASE": "your_database_name",
+          "TIDB_USER": "your_prefix.root",
+          "TIDB_PASSWORD": "<REDACTED>"
+        },
+        "stage": "dev",
+        "versionFunctions": true
+      },
+      "functions": {
+        "api": {
+          "handler": "index.php",
+          "layers": [
+            "arn:aws:lambda:us-east-1:534081306603:layer:php-83-fpm:19"
+          ],
+          "events": [
+            {
+              "httpApi": "*"
+            }
+          ],
+          "name": "mithi-app-api-dev-api"
+        }
+      }
+    },
+    "provider": {
+      "name": "aws",
+      "region": "us-east-1",
+      "runtime": "provided.al2023",
+      "environment": {
+        "TIDB_HOST": "https://tidbcloud.com",
+        "TIDB_PORT": "4000",
+        "TIDB_DATABASE": "your_database_name",
+        "TIDB_USER": "your_prefix.root",
+        "TIDB_PASSWORD": "<REDACTED>"
+      },
+      "stage": "dev",
+      "versionFunctions": true
+    },
+    "dashboard": {
+      "isEnabledForService": false,
+      "requiredAuthentication": false,
+      "orgFeaturesInUse": null,
+      "orgObservabilityIntegrations": null,
+      "serviceAppId": null,
+      "serviceProvider": null,
+      "instanceParameters": null
+    },
+    "error": {
+      "message": "User: arn:aws:iam::769865299483:user/marky-garcia is not authorized to perform: cloudformation:DescribeStackResource on resource: arn:aws:cloudformation:us-east-1:769865299483:stack/mithi-app-api-dev/* with an explicit deny in a service control policy: arn:aws:organizations::386482185856:policy/o-2iwtce72ys/service_control_policy/p-lum8sgzo",
+      "stack": "ServerlessError2: User: arn:aws:iam::769865299483:user/marky-garcia is not authorized to perform: cloudformation:DescribeStackResource on resource: arn:aws:cloudformation:us-east-1:769865299483:stack/mithi-app-api-dev/* with an explicit deny in a service control policy: arn:aws:organizations::386482185856:policy/o-2iwtce72ys/service_control_policy/p-lum8sgzo\n    at file:///C:/Users/hp/.serverless/releases/4.48.0/package/dist/sf-core.js:3462:36\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async persistentRequest (file:///C:/Users/hp/.serverless/releases/4.48.0/package/dist/sf-core.js:3461:1893)",
+      "code": "AWS_CLOUD_FORMATION_DESCRIBE_STACK_RESOURCE_ACCESS_DENIED"
+    },
+    "serviceRawFile": "service: mithi-app-api\n\nprovider:\n  name: aws\n  region: us-east-1\n  runtime: provided.al2023\n  environment:\n    TIDB_HOST: https://tidbcloud.com\n    TIDB_PORT: 4000\n    TIDB_DATABASE: your_database_name\n    TIDB_USER: your_prefix.root\n    TIDB_PASSWORD: your_tidb_password\n\nfunctions:\n  api:\n    handler: index.php\n    layers:\n      - arn:aws:lambda:us-east-1:534081306603:layer:php-83-fpm:19\n    events:\n      - httpApi: '*'\n",
+    "command": [
+      "deploy"
+    ],
+    "options": {},
+    "orgId": "aad3a92e-e7de-45e7-b0df-5fe164f593a3",
+    "orgName": "markygarcia250",
+    "userId": "FGsYS71VMW5K2D0MFG",
+    "userName": "markygarcia250",
+    "serviceProviderAwsAccountId": "769865299483",
+    "serviceProviderAwsCfStackId": null,
+    "serviceProviderAwsCfStackCreated": null,
+    "serviceProviderAwsCfStackUpdated": null,
+    "serviceProviderAwsCfStackStatus": null,
+    "serviceProviderAwsCfStackOutputs": null
+  }
+}

@@ -35,7 +35,10 @@ const digitsOnly = (value) =>
     .slice(0, 13);
 
 function splitFullName(fullName = "") {
-  const parts = String(fullName ?? "").trim().split(/\s+/).filter(Boolean);
+  const parts = String(fullName ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
   if (parts.length === 0) return { first_name: "", last_name: "" };
   if (parts.length === 1) return { first_name: parts[0], last_name: "" };
   return {
@@ -199,10 +202,9 @@ function buildRegionMap(regionsList = []) {
   }
 
   const centralProvs = map.get(CENTRAL_LUZON) || [];
-  map.set(
-    CENTRAL_LUZON,
-    [...new Set([...centralProvs, ...CENTRAL_LUZON_PROVINCES])],
-  );
+  map.set(CENTRAL_LUZON, [
+    ...new Set([...centralProvs, ...CENTRAL_LUZON_PROVINCES]),
+  ]);
 
   return map;
 }
@@ -368,7 +370,8 @@ export default function CheckoutPage() {
   function setRegion(region) {
     setForm((f) => {
       const nextProvinces = PROVINCES_BY_REGION[region] || [];
-      const keepProvince = f.region === region && nextProvinces.includes(f.province);
+      const keepProvince =
+        f.region === region && nextProvinces.includes(f.province);
       return {
         ...f,
         region,
