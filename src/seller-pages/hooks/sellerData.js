@@ -32,7 +32,7 @@ export const REGIONS = [
       },
     ],
   },
-  {
+    {
     name: 'Region III (Central Luzon)',
     provinces: [
       {
@@ -40,6 +40,49 @@ export const REGIONS = [
         cities: [
           { name: 'City of San Fernando', postal: '2000', barangays: ['Dolores', 'San Agustin', 'Sindalan', 'Telabastagan'] },
           { name: 'Angeles City', postal: '2009', barangays: ['Balibago', 'Malabanias', 'Pampang', 'Pulung Maragul'] },
+        ],
+      },
+      {
+        name: 'Zambales',
+        cities: [
+          { name: 'Olongapo City', postal: '2200', barangays: ['East Tapinac', 'Gordon Heights', 'New Cabalan', 'West Bajac-Bajac'] },
+          { name: 'Iba', postal: '2201', barangays: ['Bangantalinga', 'Lipay', 'Palanginan', 'Poblacion'] },
+          { name: 'Subic', postal: '2209', barangays: ['Calapandayan', 'Mangan-Vaca', 'Matain', 'Wawandue'] },
+        ],
+      },
+      {
+        name: 'Bulacan',
+        cities: [
+          { name: 'Malolos', postal: '3000', barangays: ['Atlantica', 'Longos', 'Mojon', 'San Pablo'] },
+          { name: 'Meycauayan', postal: '3020', barangays: ['Bancal', 'Camalig', 'Lawang Bato', 'Malhacan'] },
+        ],
+      },
+      {
+        name: 'Tarlac',
+        cities: [
+          { name: 'Tarlac City', postal: '2300', barangays: ['Matatalaib', 'San Nicolas', 'San Roque', 'Sto. Cristo'] },
+          { name: 'Concepcion', postal: '2316', barangays: ['Alfonso', 'San Jose', 'Sta. Rosa', 'Tinang'] },
+        ],
+      },
+      {
+        name: 'Bataan',
+        cities: [
+          { name: 'Balanga', postal: '2100', barangays: ['Cupang Proper', 'Poblacion', 'Puerto Rivas', 'Tenejero'] },
+          { name: 'Mariveles', postal: '2105', barangays: ['Alas-asin', 'Baseco Country', 'Camaya', 'Poblacion'] },
+        ],
+      },
+      {
+        name: 'Nueva Ecija',
+        cities: [
+          { name: 'Cabanatuan City', postal: '3100', barangays: ['Daan Sarile', 'Mabini Extension', 'Sangitan', 'Sumacab Este'] },
+          { name: 'San Jose City', postal: '3121', barangays: ['A. Pascual', 'Malasin', 'Palestina', 'R. Eugenio'] },
+        ],
+      },
+      {
+        name: 'Aurora',
+        cities: [
+          { name: 'Baler', postal: '3200', barangays: ['Pingit', 'Sabang', 'Suklayin', 'Zabali'] },
+          { name: 'Maria Aurora', postal: '3202', barangays: ['Bazal', 'Debucao', 'Poblacion', 'Quirino'] },
         ],
       },
     ],

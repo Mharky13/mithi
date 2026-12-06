@@ -153,6 +153,12 @@ final class SellerApplicationUserRepository
     {
     }
 
+    private function tableColumns(string $table): array
+    {
+        $statement = $this->database->query("SHOW COLUMNS FROM `{$table}`");
+        return $statement === false ? [] : $statement->fetchAll(PDO::FETCH_COLUMN);
+    }
+
     public function findActiveUser(int $userId): ?array
     {
         $query = $this->database->prepare(
@@ -166,13 +172,40 @@ final class SellerApplicationUserRepository
 
     public function findCustomer(int $userId): ?array
     {
+        $customerCols = $this->tableColumns('CUSTOMERS');
+        $hasFirstLast = in_array('first_name', $customerCols, true) && in_array('last_name', $customerCols, true);
+
+        if ($hasFirstLast) {
+            $query = $this->database->prepare(
+                'SELECT customer_ID, customer_Phone, first_name, last_name FROM CUSTOMERS WHERE user_ID = :user_id LIMIT 1'
+            );
+            $query->execute(['user_id' => $userId]);
+            $customer = $query->fetch();
+            if ($customer === false) {
+                return null;
+            }
+            $customer['first_name'] = (string) ($customer['first_name'] ?? '');
+            $customer['last_name'] = (string) ($customer['last_name'] ?? '');
+            $customer['full_name'] = AuthService::formatFullName($customer['first_name'], $customer['last_name']);
+            return $customer;
+        }
+
         $query = $this->database->prepare(
             'SELECT customer_ID, customer_Phone, customer_FN, customer_LN FROM CUSTOMERS WHERE user_ID = :user_id LIMIT 1'
         );
         $query->execute(['user_id' => $userId]);
         $customer = $query->fetch();
+        if ($customer === false) {
+            return null;
+        }
 
-        return $customer === false ? null : $customer;
+        $firstName = (string) ($customer['customer_FN'] ?? '');
+        $lastName = (string) ($customer['customer_LN'] ?? '');
+        $customer['first_name'] = $firstName;
+        $customer['last_name'] = $lastName;
+        $customer['full_name'] = AuthService::formatFullName($firstName, $lastName);
+
+        return $customer;
     }
 
     public function findAdminId(int $userId): ?int
@@ -193,18 +226,33 @@ final class SellerApplicationUserRepository
         );
         $update->execute(['user_id' => $userId]);
 
-        $insert = $this->database->prepare("
-            INSERT INTO SELLERS
-                (user_ID, sellerPhone, sellerEmail, sellerFN, sellerLN, sellerStoreName)
-            VALUES
-                (:user_id, :phone, :email, :first_name, :last_name, :store_name)
-        ");
+        $firstName = (string) ($customer['first_name'] ?? $customer['customer_FN'] ?? '');
+        $lastName = (string) ($customer['last_name'] ?? $customer['customer_LN'] ?? '');
+        $sellerCols = $this->tableColumns('SELLERS');
+        $usesSplitCols = in_array('first_name', $sellerCols, true) && in_array('last_name', $sellerCols, true);
+
+        if ($usesSplitCols) {
+            $insert = $this->database->prepare("
+                INSERT INTO SELLERS
+                    (user_ID, sellerPhone, sellerEmail, first_name, last_name, sellerStoreName)
+                VALUES
+                    (:user_id, :phone, :email, :first_name, :last_name, :store_name)
+            ");
+        } else {
+            $insert = $this->database->prepare("
+                INSERT INTO SELLERS
+                    (user_ID, sellerPhone, sellerEmail, sellerFN, sellerLN, sellerStoreName)
+                VALUES
+                    (:user_id, :phone, :email, :first_name, :last_name, :store_name)
+            ");
+        }
+
         $insert->execute([
             'user_id' => $userId,
             'phone' => $customer['customer_Phone'] ?? '',
             'email' => $user['user_Email'],
-            'first_name' => $customer['customer_FN'] ?? '',
-            'last_name' => $customer['customer_LN'] ?? '',
+            'first_name' => $firstName,
+            'last_name' => $lastName,
             'store_name' => $storeName,
         ]);
     }

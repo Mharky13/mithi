@@ -585,9 +585,9 @@ export default function CustomerProfilePage() {
       <Navbar username={user.name} />
       <Toast message={toast.message} type={toast.type} onClose={() => setToast({ message: '', type: 'info' })} />
 
-      <main style={{ maxWidth: 1400, margin: '40px auto', padding: '0 clamp(14px,3vw,40px)' }}>
+      <main className="profile-page">
         {/* Breadcrumbs */}
-        <nav aria-label="Breadcrumb" style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 20 }}>
+        <nav aria-label="Breadcrumb" style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
           <a href="/home" style={{ color: 'var(--slate)', textDecoration: 'none' }}>Home</a>
           <span style={{ margin: '0 8px' }}>&gt;</span>
           <span style={{ color: 'var(--slate-d)', fontWeight: 600 }}>My Account</span>
@@ -616,12 +616,7 @@ export default function CustomerProfilePage() {
             }}
           >
             {/* Cover */}
-            <div
-              style={{
-                height: 120,
-                background: 'linear-gradient(135deg, #FF9548 0%, #FF661A 55%)',
-              }}
-            />
+            <div className="profile-cover" />
 
             {/* Profile info */}
             <div style={{ padding: '0 clamp(16px,4vw,32px) 32px', marginTop: -40, position: 'relative' }}>

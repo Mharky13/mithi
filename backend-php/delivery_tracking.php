@@ -13,6 +13,12 @@ function deliveryRespond(int $status, array $body): never
     exit;
 }
 
+function nextDeliveryId(PDO $pdo, string $table): int
+{
+    $stmt = $pdo->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
+    return (int) ($stmt ? $stmt->fetchColumn() : 1);
+}
+
 try {
     (new SessionManager())->start();
     $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
@@ -28,12 +34,59 @@ try {
             deliveryRespond(400, ['success' => false, 'message' => 'Malformed JSON request.', 'data' => []]);
         }
         $action = is_string($input['action'] ?? null) ? trim($input['action']) : '';
-        if ($action !== 'cancel') {
+        if (!in_array($action, ['cancel', 'confirm_received'], true)) {
             deliveryRespond(400, ['success' => false, 'message' => 'Unsupported delivery action.', 'data' => []]);
         }
         $orderNo = is_string($input['order_no'] ?? null) ? trim($input['order_no']) : '';
         if ($orderNo === '') {
-            deliveryRespond(422, ['success' => false, 'message' => 'Choose an order to cancel.', 'data' => []]);
+            deliveryRespond(422, ['success' => false, 'message' => 'Choose an order first.', 'data' => []]);
+        }
+
+        if ($action === 'confirm_received') {
+            try {
+                $pdo->beginTransaction();
+                $find = $pdo->prepare(
+                    'SELECT id, status FROM orders WHERE order_no = :order_no AND user_id = :user_id LIMIT 1 FOR UPDATE'
+                );
+                $find->execute(['order_no' => $orderNo, 'user_id' => (int) $userId]);
+                $order = $find->fetch();
+                if (!$order) {
+                    $pdo->rollBack();
+                    deliveryRespond(404, ['success' => false, 'message' => 'Order not found.', 'data' => []]);
+                }
+                if ($order['status'] === 'delivered') {
+                    $pdo->rollBack();
+                    deliveryRespond(200, ['success' => true, 'message' => 'Order is already marked as delivered.', 'data' => ['order_no' => $orderNo, 'status' => 'delivered']]);
+                }
+                if (!in_array($order['status'], ['shipped', 'out_for_delivery'], true)) {
+                    $pdo->rollBack();
+                    deliveryRespond(409, ['success' => false, 'message' => 'Only shipped orders can be confirmed as received.', 'data' => []]);
+                }
+
+                $orderId = (int) $order['id'];
+                $historyId = nextDeliveryId($pdo, 'order_status_history');
+                $pdo->prepare("UPDATE orders SET status = 'delivered', payment_status = 'paid', updated_at = NOW() WHERE id = :id")
+                    ->execute(['id' => $orderId]);
+                $pdo->prepare("UPDATE deliveries SET status = 'delivered', delivered_at = COALESCE(delivered_at, NOW()) WHERE order_id = :id")
+                    ->execute(['id' => $orderId]);
+                $pdo->prepare("UPDATE payments SET status = 'paid', paid_at = COALESCE(paid_at, NOW()) WHERE order_id = :id AND status = 'pending'")
+                    ->execute(['id' => $orderId]);
+                $pdo->prepare("INSERT INTO order_status_history (id, order_id, status, note) VALUES (:id, :order_id, 'delivered', 'Confirmed received by customer')")
+                    ->execute(['id' => $historyId, 'order_id' => $orderId]);
+
+                $pdo->commit();
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $error;
+            }
+
+            deliveryRespond(200, [
+                'success' => true,
+                'message' => 'Thank you! Order marked as delivered.',
+                'data' => ['order_no' => $orderNo, 'status' => 'delivered'],
+            ]);
         }
 
         try {
@@ -77,6 +130,7 @@ try {
                 ]);
             }
 
+            $historyId = nextDeliveryId($pdo, 'order_status_history');
             $pdo->prepare(
                 "UPDATE orders
                  SET status = 'cancelled',
@@ -87,8 +141,8 @@ try {
             $pdo->prepare("UPDATE payments SET status = 'refunded' WHERE order_id = :id AND status = 'paid'")
                 ->execute(['id' => $orderId]);
             $pdo->prepare(
-                "INSERT INTO order_status_history (order_id, status, note) VALUES (:id, 'cancelled', 'Cancelled by customer')"
-            )->execute(['id' => $orderId]);
+                "INSERT INTO order_status_history (id, order_id, status, note) VALUES (:id, :order_id, 'cancelled', 'Cancelled by customer')"
+            )->execute(['id' => $historyId, 'order_id' => $orderId]);
 
             $pdo->commit();
         } catch (Throwable $error) {
@@ -113,11 +167,18 @@ try {
         $params['order_no'] = $asOf;
     }
 
+    $delCols = $pdo->query('SHOW COLUMNS FROM deliveries')->fetchAll(PDO::FETCH_COLUMN);
+    $hasGps = in_array('current_lat', $delCols, true) && in_array('current_lng', $delCols, true);
+    $gpsSelect = $hasGps ? ', d.current_lat, d.current_lng' : ', NULL AS current_lat, NULL AS current_lng';
+
     $stmt = $pdo->prepare("
         SELECT
             o.id,
             o.order_no,
             o.status,
+            o.subtotal,
+            o.discount,
+            o.shipping_fee,
             o.total,
             o.payment_status,
             o.created_at,
@@ -134,6 +195,7 @@ try {
             d.status AS delivery_status,
             d.shipped_at,
             d.delivered_at
+            {$gpsSelect}
         FROM orders o
         LEFT JOIN deliveries d ON d.order_id = o.id
         WHERE o.user_id = :user_id{$filter}
@@ -143,9 +205,35 @@ try {
     $stmt->execute($params);
     $orders = $stmt->fetchAll();
 
+    $storeCols = $pdo->query('SHOW COLUMNS FROM stores')->fetchAll(PDO::FETCH_COLUMN);
+    $storeProvSql = in_array('province', $storeCols, true) ? "COALESCE(s.province, '')" : "''";
+    $storeCitySql = in_array('city', $storeCols, true) ? "COALESCE(s.city, '')" : "''";
+    $storeRegSql = in_array('region', $storeCols, true) ? "COALESCE(s.region, '')" : "''";
+
     $itemStmt = $pdo->prepare("
-        SELECT product_name, size, color, unit_price, quantity, subtotal
-        FROM order_items WHERE order_id = :order_id ORDER BY id ASC
+        SELECT
+            oi.product_id,
+            oi.product_name,
+            oi.size,
+            oi.color,
+            oi.unit_price,
+            oi.quantity,
+            oi.subtotal,
+            COALESCE(s.name, 'Mithi Seller') AS store_name,
+            {$storeCitySql} AS store_city,
+            {$storeProvSql} AS store_province,
+            {$storeRegSql} AS store_region,
+            (
+                SELECT pi.url FROM product_images pi
+                WHERE pi.product_id = oi.product_id
+                ORDER BY pi.sort_order ASC, pi.id ASC
+                LIMIT 1
+            ) AS image_url
+        FROM order_items oi
+        LEFT JOIN products p ON p.id = oi.product_id
+        LEFT JOIN stores s ON s.id = p.store_id
+        WHERE oi.order_id = :order_id
+        ORDER BY oi.id ASC
     ");
     $historyStmt = $pdo->prepare("
         SELECT status, note, created_at FROM order_status_history
@@ -156,14 +244,22 @@ try {
     foreach ($orders as $order) {
         $itemStmt->execute(['order_id' => $order['id']]);
         $historyStmt->execute(['order_id' => $order['id']]);
-
+        $fetchedItems = $itemStmt->fetchAll();
         $result[] = [
             'id' => (int) $order['id'],
             'order_no' => $order['order_no'],
             'status' => $order['status'],
+            'subtotal' => (float) ($order['subtotal'] ?? $order['total']),
+            'discount' => (float) ($order['discount'] ?? 0),
+            'shipping_fee' => (float) ($order['shipping_fee'] ?? 0),
             'total' => (float) $order['total'],
             'payment_status' => $order['payment_status'],
             'created_at' => $order['created_at'],
+            'origin' => [
+                'city' => $fetchedItems[0]['store_city'] ?? '',
+                'province' => $fetchedItems[0]['store_province'] ?? '',
+                'region' => $fetchedItems[0]['store_region'] ?? '',
+            ],
             'ship_to' => [
                 'name' => $order['ship_name'],
                 'phone' => $order['ship_phone'],
@@ -180,15 +276,20 @@ try {
                 'status' => $order['delivery_status'],
                 'shipped_at' => $order['shipped_at'],
                 'delivered_at' => $order['delivered_at'],
+                'lat' => $order['current_lat'] !== null ? (float) $order['current_lat'] : null,
+                'lng' => $order['current_lng'] !== null ? (float) $order['current_lng'] : null,
             ],
             'items' => array_map(static fn(array $row): array => [
+                'product_id' => (int) $row['product_id'],
                 'name' => $row['product_name'],
                 'size' => $row['size'],
                 'color' => $row['color'],
                 'unit_price' => (float) $row['unit_price'],
                 'quantity' => (int) $row['quantity'],
                 'subtotal' => (float) $row['subtotal'],
-            ], $itemStmt->fetchAll()),
+                'store_name' => $row['store_name'],
+                'image_url' => $row['image_url'],
+            ], $fetchedItems),
             'timeline' => array_map(static fn(array $row): array => [
                 'status' => $row['status'],
                 'note' => $row['note'],

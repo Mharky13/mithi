@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../database.php';
 require_once __DIR__ . '/../Auth.php';
+require_once __DIR__ . '/../OrderDeliveryUpdater.php';
 
 final class SellerProductApi
 {
@@ -86,6 +87,12 @@ final class SellerProductApi
         return $_POST;
     }
 
+    private function nextId(string $table): int
+    {
+        $stmt = $this->db->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
+        return (int) ($stmt->fetchColumn() ?: 1);
+    }
+
     private function ownProduct(int $productId): array
     {
         $this->requireStore();
@@ -159,8 +166,9 @@ final class SellerProductApi
                 $this->fail(500, 'Could not save the uploaded image.');
             }
             $this->db->prepare(
-                'INSERT INTO product_images (product_id, url, alt, sort_order) VALUES (:p, :u, :a, :s)'
+                'INSERT INTO product_images (id, product_id, url, alt, sort_order) VALUES (:id, :p, :u, :a, :s)'
             )->execute([
+                'id' => $this->nextId('product_images'),
                 'p' => $productId,
                 'u' => '/api/images/seller-products/' . $name,
                 'a' => null,
@@ -177,311 +185,331 @@ final class SellerProductApi
         return $saved;
     }
 
-        private function requireStore(): array
-        {
+    private function requireStore(): array
+    {
+        if ($this->store === null) {
+            $this->fail(409, 'Set up your store before continuing.');
+        }
+        return $this->store;
+    }
+
+    private function requireCsrf(array $input): void
+    {
+        $submitted = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? $input['csrf_token'] ?? '';
+        $stored = $_SESSION['csrf_token'] ?? '';
+        if (
+            !is_string($submitted)
+            || !is_string($stored)
+            || $stored === ''
+            || $submitted === ''
+            || !hash_equals($stored, $submitted)
+        ) {
+            $this->fail(403, 'Your session expired. Refresh the page and try again.');
+        }
+    }
+
+    private function storePayload(): array
+    {
+        $user = $this->db->prepare('SELECT first_name, last_name, email, phone FROM users WHERE id = :id LIMIT 1');
+        $user->execute(['id' => $this->userId]);
+        $account = $user->fetch();
+        $address = $this->db->prepare(
+            "SELECT first_name, last_name, phone, region, province, city, barangay, postal_code, street
+             FROM addresses WHERE user_id = :id AND label = 'Seller Pickup' ORDER BY id DESC LIMIT 1"
+        );
+        $address->execute(['id' => $this->userId]);
+        return [
+            'store' => $this->store,
+            'user' => $account ?: null,
+            'address' => $address->fetch() ?: null,
+        ];
+    }
+
+    private function saveStoreLogo(): ?array
+    {
+        $file = $_FILES['logo'] ?? null;
+        if ($file === null) {
+            return null;
+        }
+        if (!is_array($file)) {
+            $this->fail(422, 'Choose a valid shop logo image.');
+        }
+        if ((int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            return null;
+        }
+        if ((int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $this->fail(422, 'Choose a valid shop logo image.');
+        }
+        if ((int) ($file['size'] ?? 0) > self::MAX_IMAGE_SIZE) {
+            $this->fail(422, 'The shop logo must be 5 MB or smaller.');
+        }
+
+        $temporaryPath = (string) ($file['tmp_name'] ?? '');
+        $mime = is_uploaded_file($temporaryPath)
+            ? (new finfo(FILEINFO_MIME_TYPE))->file($temporaryPath)
+            : false;
+        $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        if (!is_string($mime) || !isset($allowed[$mime]) || @getimagesize($temporaryPath) === false) {
+            $this->fail(422, 'Shop logos must be JPEG, PNG, or WebP images.');
+        }
+
+        $name = bin2hex(random_bytes(16)) . '.' . $allowed[$mime];
+        $path = $this->uploadDir() . '/' . $name;
+        if (!move_uploaded_file($temporaryPath, $path)) {
+            $this->fail(500, 'Could not save the shop logo.');
+        }
+
+        return [
+            'url' => '/api/images/seller-products/' . $name,
+            'path' => $path,
+        ];
+    }
+
+    private function saveStore(array $input): never
+    {
+        $name = $this->cleanText('store_name', 120, $input, true);
+        $firstName = $this->cleanText('first_name', 100, $input, true);
+        $lastName = $this->cleanText('last_name', 100, $input, true);
+        $phone = AuthValidator::phone($input['phone'] ?? null);
+        $region = $this->cleanText('region', 100, $input, true);
+        $province = $this->cleanText('province', 100, $input, true);
+        $city = $this->cleanText('city', 100, $input, true);
+        $barangay = $this->cleanText('barangay', 100, $input, true);
+        $postal = $this->cleanText('postal_code', 12, $input, true);
+        $street = $this->cleanText('street', 255, $input, true);
+        $description = $this->cleanText('description', 1000, $input);
+        $storeStatus = strtolower(trim((string) ($input['store_status'] ?? 'active')));
+        if (!in_array($storeStatus, ['active', 'inactive'], true)) {
+            $this->fail(422, 'Choose a valid store status.');
+        }
+        if ($phone === null || !preg_match('/^\d{4,12}$/', $postal)) {
+            $this->fail(422, 'Enter a valid Philippine mobile number and postal code.');
+        }
+
+        $slugBase = strtolower(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $name) ?? '', '-'));
+        $slug = substr($slugBase ?: 'seller-store', 0, 120) . '-' . bin2hex(random_bytes(4));
+        $logoUpload = null;
+        try {
+            $logoUpload = $this->saveStoreLogo();
+            $this->db->beginTransaction();
             if ($this->store === null) {
-                $this->fail(409, 'Set up your store before continuing.');
-            }
-            return $this->store;
-        }
-
-        private function requireCsrf(array $input): void
-        {
-            $submitted = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? $input['csrf_token'] ?? '';
-            $stored = $_SESSION['csrf_token'] ?? '';
-            if (
-                !is_string($submitted)
-                || !is_string($stored)
-                || $stored === ''
-                || $submitted === ''
-                || !hash_equals($stored, $submitted)
-            ) {
-                $this->fail(403, 'Your session expired. Refresh the page and try again.');
-            }
-        }
-
-        private function storePayload(): array
-        {
-            $user = $this->db->prepare('SELECT name, email, phone FROM users WHERE id = :id LIMIT 1');
-            $user->execute(['id' => $this->userId]);
-            $account = $user->fetch();
-            $address = $this->db->prepare(
-                "SELECT full_name, phone, region, province, city, barangay, postal_code, street
-                 FROM addresses WHERE user_id = :id AND label = 'Seller Pickup' ORDER BY id DESC LIMIT 1"
-            );
-            $address->execute(['id' => $this->userId]);
-            return [
-                'store' => $this->store,
-                'user' => $account ?: null,
-                'address' => $address->fetch() ?: null,
-            ];
-        }
-
-        private function saveStoreLogo(): ?array
-        {
-            $file = $_FILES['logo'] ?? null;
-            if ($file === null) {
-                return null;
-            }
-            if (!is_array($file)) {
-                $this->fail(422, 'Choose a valid shop logo image.');
-            }
-            if ((int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
-                return null;
-            }
-            if ((int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-                $this->fail(422, 'Choose a valid shop logo image.');
-            }
-            if ((int) ($file['size'] ?? 0) > self::MAX_IMAGE_SIZE) {
-                $this->fail(422, 'The shop logo must be 5 MB or smaller.');
-            }
-
-            $temporaryPath = (string) ($file['tmp_name'] ?? '');
-            $mime = is_uploaded_file($temporaryPath)
-                ? (new finfo(FILEINFO_MIME_TYPE))->file($temporaryPath)
-                : false;
-            $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-            if (!is_string($mime) || !isset($allowed[$mime]) || @getimagesize($temporaryPath) === false) {
-                $this->fail(422, 'Shop logos must be JPEG, PNG, or WebP images.');
-            }
-
-            $name = bin2hex(random_bytes(16)) . '.' . $allowed[$mime];
-            $path = $this->uploadDir() . '/' . $name;
-            if (!move_uploaded_file($temporaryPath, $path)) {
-                $this->fail(500, 'Could not save the shop logo.');
-            }
-
-            return [
-                'url' => '/api/images/seller-products/' . $name,
-                'path' => $path,
-            ];
-        }
-
-        private function saveStore(array $input): never
-        {
-            $name = $this->cleanText('store_name', 120, $input, true);
-            $fullName = $this->cleanText('full_name', 150, $input, true);
-            $phone = AuthValidator::phone($input['phone'] ?? null);
-            $region = $this->cleanText('region', 100, $input, true);
-            $province = $this->cleanText('province', 100, $input, true);
-            $city = $this->cleanText('city', 100, $input, true);
-            $barangay = $this->cleanText('barangay', 100, $input, true);
-            $postal = $this->cleanText('postal_code', 12, $input, true);
-            $street = $this->cleanText('street', 255, $input, true);
-            $description = $this->cleanText('description', 1000, $input);
-            $storeStatus = strtolower(trim((string) ($input['store_status'] ?? 'active')));
-            if (!in_array($storeStatus, ['active', 'inactive'], true)) {
-                $this->fail(422, 'Choose a valid store status.');
-            }
-            if ($phone === null || !preg_match('/^\d{4,12}$/', $postal)) {
-                $this->fail(422, 'Enter a valid Philippine mobile number and postal code.');
-            }
-
-            $slugBase = strtolower(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $name) ?? '', '-'));
-            $slug = substr($slugBase ?: 'seller-store', 0, 120) . '-' . bin2hex(random_bytes(4));
-            $logoUpload = null;
-            try {
-                $logoUpload = $this->saveStoreLogo();
-                $this->db->beginTransaction();
-                if ($this->store === null) {
-                    $this->db->prepare(
-                        "INSERT INTO stores (owner_id, name, slug, description, region, status)
-                         VALUES (:owner_id, :name, :slug, :description, :region, :status)"
-                    )->execute([
-                        'owner_id' => $this->userId,
-                        'name' => $name,
-                        'slug' => $slug,
-                        'description' => $description === '' ? null : $description,
-                        'region' => $region,
-                        'status' => $storeStatus,
-                    ]);
-                    $storeId = (int) $this->db->lastInsertId();
-                } else {
-                    $storeId = (int) $this->store['id'];
-                    $this->db->prepare(
-                        'UPDATE stores SET name = :name, description = :description, region = :region, status = :status WHERE id = :id AND owner_id = :owner_id'
-                    )->execute([
-                        'name' => $name,
-                        'description' => $description === '' ? null : $description,
-                        'region' => $region,
-                        'status' => $storeStatus,
-                        'id' => (int) $this->store['id'],
-                        'owner_id' => $this->userId,
-                    ]);
-                }
-                if ($logoUpload !== null) {
-                    $this->db->prepare(
-                        'UPDATE stores SET logo_url = :logo_url WHERE id = :id AND owner_id = :owner_id'
-                    )->execute([
-                        'logo_url' => $logoUpload['url'],
-                        'id' => $storeId,
-                        'owner_id' => $this->userId,
-                    ]);
-                }
-
-                $this->db->prepare('UPDATE users SET phone = :phone WHERE id = :id')
-                    ->execute(['phone' => $phone, 'id' => $this->userId]);
-                $existingAddress = $this->db->prepare(
-                    "SELECT id FROM addresses WHERE user_id = :id AND label = 'Seller Pickup' ORDER BY id DESC LIMIT 1"
-                );
-                $existingAddress->execute(['id' => $this->userId]);
-                $addressId = $existingAddress->fetchColumn();
-                $addressData = [
-                    'full_name' => $fullName,
-                    'phone' => $phone,
+                $storeId = $this->nextId('stores');
+                $this->db->prepare(
+                    "INSERT INTO stores (id, owner_id, name, slug, description, region, status)
+                     VALUES (:id, :owner_id, :name, :slug, :description, :region, :status)"
+                )->execute([
+                    'id' => $storeId,
+                    'owner_id' => $this->userId,
+                    'name' => $name,
+                    'slug' => $slug,
+                    'description' => $description === '' ? null : $description,
                     'region' => $region,
-                    'province' => $province,
-                    'city' => $city,
-                    'barangay' => $barangay,
-                    'postal_code' => $postal,
-                    'street' => $street,
-                ];
-                if ($addressId === false) {
-                    $this->db->prepare(
-                        "INSERT INTO addresses
-                            (user_id, label, full_name, phone, region, province, city, barangay, postal_code, street, is_default)
-                         VALUES
-                            (:user_id, 'Seller Pickup', :full_name, :phone, :region, :province, :city, :barangay, :postal_code, :street, 0)"
-                    )->execute(['user_id' => $this->userId] + $addressData);
-                } else {
-                    $this->db->prepare(
-                        "UPDATE addresses SET full_name = :full_name, phone = :phone, region = :region,
-                            province = :province, city = :city, barangay = :barangay, postal_code = :postal_code, street = :street
-                         WHERE id = :id AND user_id = :user_id"
-                    )->execute($addressData + ['id' => (int) $addressId, 'user_id' => $this->userId]);
-                }
-                if ($this->role === 'customer') {
-                    $promote = $this->db->prepare(
-                        "UPDATE users SET role = 'seller'
-                         WHERE id = :id AND LOWER(role) = 'customer' AND LOWER(status) = 'active'"
-                    );
-                    $promote->execute(['id' => $this->userId]);
-                    if ($promote->rowCount() !== 1) {
-                        throw new RuntimeException('The customer account could not be activated as a seller.');
-                    }
-                }
-                $this->db->commit();
-            } catch (Throwable $error) {
-                if ($this->db->inTransaction()) {
-                    $this->db->rollBack();
-                }
-                if ($logoUpload !== null && is_file($logoUpload['path']) && !unlink($logoUpload['path'])) {
-                    error_log('Could not remove an unsaved shop logo upload.');
-                }
-                error_log('Seller store save failed: ' . $error->getMessage());
-                $this->fail(500, 'Could not save your store details. Please try again.');
+                    'status' => $storeStatus,
+                ]);
+            } else {
+                $storeId = (int) $this->store['id'];
+                $this->db->prepare(
+                    'UPDATE stores SET name = :name, description = :description, region = :region, status = :status WHERE id = :id AND owner_id = :owner_id'
+                )->execute([
+                    'name' => $name,
+                    'description' => $description === '' ? null : $description,
+                    'region' => $region,
+                    'status' => $storeStatus,
+                    'id' => $storeId,
+                    'owner_id' => $this->userId,
+                ]);
+            }
+            if ($logoUpload !== null) {
+                $this->db->prepare(
+                    'UPDATE stores SET logo_url = :logo_url WHERE id = :id AND owner_id = :owner_id'
+                )->execute([
+                    'logo_url' => $logoUpload['url'],
+                    'id' => $storeId,
+                    'owner_id' => $this->userId,
+                ]);
+            }
+
+            $this->db->prepare('UPDATE users SET first_name = :first_name, last_name = :last_name, phone = :phone WHERE id = :id')
+                ->execute([
+                    'first_name' => $firstName,
+                    'last_name' => $lastName,
+                    'phone' => $phone,
+                    'id' => $this->userId,
+                ]);
+
+            $existingAddress = $this->db->prepare(
+                "SELECT id FROM addresses WHERE user_id = :id AND label = 'Seller Pickup' ORDER BY id DESC LIMIT 1"
+            );
+            $existingAddress->execute(['id' => $this->userId]);
+            $addressId = $existingAddress->fetchColumn();
+            $addressData = [
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'phone' => $phone,
+                'region' => $region,
+                'province' => $province,
+                'city' => $city,
+                'barangay' => $barangay,
+                'postal_code' => $postal,
+                'street' => $street,
+            ];
+            if ($addressId === false) {
+                $this->db->prepare(
+                    "INSERT INTO addresses
+                        (id, user_id, label, first_name, last_name, phone, region, province, city, barangay, postal_code, street, is_default)
+                     VALUES
+                        (:id, :user_id, 'Seller Pickup', :first_name, :last_name, :phone, :region, :province, :city, :barangay, :postal_code, :street, 0)"
+                )->execute(['id' => $this->nextId('addresses'), 'user_id' => $this->userId] + $addressData);
+            } else {
+                $this->db->prepare(
+                    "UPDATE addresses SET first_name = :first_name, last_name = :last_name, phone = :phone, region = :region,
+                        province = :province, city = :city, barangay = :barangay, postal_code = :postal_code, street = :street
+                     WHERE id = :id AND user_id = :user_id"
+                )->execute($addressData + ['id' => (int) $addressId, 'user_id' => $this->userId]);
             }
             if ($this->role === 'customer') {
-                $this->role = 'seller';
+                $promote = $this->db->prepare(
+                    "UPDATE users SET role = 'seller'
+                     WHERE id = :id AND LOWER(role) = 'customer' AND LOWER(status) = 'active'"
+                );
+                $promote->execute(['id' => $this->userId]);
+                if ($promote->rowCount() !== 1) {
+                    throw new RuntimeException('The customer account could not be activated as a seller.');
+                }
             }
-
-            $stmt = $this->db->prepare(
-                'SELECT id, name, slug, description, region, logo_url, status FROM stores WHERE owner_id = :id ORDER BY id ASC LIMIT 1'
-            );
-            $stmt->execute(['id' => $this->userId]);
-            $this->store = $stmt->fetch() ?: null;
-            $this->ok($this->storePayload());
+            $this->db->commit();
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            if ($logoUpload !== null && is_file($logoUpload['path']) && !unlink($logoUpload['path'])) {
+                error_log('Could not remove an unsaved shop logo upload.');
+            }
+            error_log('Seller store save failed: ' . $error->getMessage());
+            $this->fail(500, 'Could not save your store details. Please try again.');
+        }
+        if ($this->role === 'customer') {
+            $this->role = 'seller';
         }
 
-        private function sellerOrders(): never
-        {
-            $store = $this->requireStore();
-            $query = $this->db->prepare("
-                SELECT o.id, o.order_no, o.status, o.total, o.created_at, o.ship_name,
-                       COUNT(oi.id) AS item_count, COALESCE(SUM(oi.subtotal), 0) AS seller_total
-                FROM orders o
-                INNER JOIN order_items oi ON oi.order_id = o.id
-                INNER JOIN products p ON p.id = oi.product_id
-                WHERE p.store_id = :store_id
-                GROUP BY o.id, o.order_no, o.status, o.total, o.created_at, o.ship_name
-                ORDER BY o.created_at DESC, o.id DESC
-                LIMIT 100
-            ");
-            $query->execute(['store_id' => (int) $store['id']]);
-            $this->ok(['items' => array_map(static fn(array $row): array => [
-                'id' => $row['order_no'],
-                'date' => $row['created_at'],
-                'buyer' => $row['ship_name'],
-                'items' => (int) $row['item_count'],
-                'total' => (float) $row['seller_total'],
-                'status' => $row['status'],
-            ], $query->fetchAll())]);
-        }
+        $stmt = $this->db->prepare(
+            'SELECT id, name, slug, description, region, logo_url, status FROM stores WHERE owner_id = :id ORDER BY id ASC LIMIT 1'
+        );
+        $stmt->execute(['id' => $this->userId]);
+        $this->store = $stmt->fetch() ?: null;
+        $this->ok($this->storePayload());
+    }
 
-        private function sellerReports(): never
-        {
-            $store = $this->requireStore();
-            Database::ensureProfileImage($this->db);
-            $query = $this->db->prepare("
-                SELECT
-                    (SELECT COUNT(*) FROM products p
-                     WHERE p.store_id = :products_store AND p.status <> 'inactive') AS product_count,
-                    (SELECT COALESCE(SUM(i.quantity), 0) FROM inventory i
-                     INNER JOIN products p ON p.id = i.product_id
-                     WHERE p.store_id = :inventory_store AND p.status <> 'inactive') AS stock_count,
-                    (SELECT COUNT(DISTINCT o.id) FROM orders o
-                     INNER JOIN order_items oi ON oi.order_id = o.id
-                     INNER JOIN products p ON p.id = oi.product_id
-                     WHERE p.store_id = :orders_store AND o.status <> 'cancelled') AS order_count,
-                    (SELECT COALESCE(SUM(oi.subtotal), 0) FROM orders o
-                     INNER JOIN order_items oi ON oi.order_id = o.id
-                     INNER JOIN products p ON p.id = oi.product_id
-                     WHERE p.store_id = :sales_store AND o.status = 'delivered') AS sales_total
-            ");
-            $storeId = (int) $store['id'];
-            $query->execute([
-                'products_store' => $storeId,
-                'inventory_store' => $storeId,
-                'orders_store' => $storeId,
-                'sales_store' => $storeId,
-            ]);
-            $summary = $query->fetch() ?: [
-                'product_count' => 0,
-                'stock_count' => 0,
-                'order_count' => 0,
-                'sales_total' => 0,
-            ];
-            $reviewsQuery = $this->db->prepare("
-                SELECT r.id, r.rating, r.comment, r.created_at,
-                       p.id AS product_id, p.name AS product_name,
-                       (SELECT pi.url FROM product_images pi
-                        WHERE pi.product_id = p.id
-                        ORDER BY pi.sort_order ASC, pi.id ASC LIMIT 1) AS product_image,
-                       u.name AS reviewer, u.profile_image_url AS reviewer_photo,
-                       s.name AS seller_name, s.logo_url AS seller_profile
-                FROM reviews r
-                INNER JOIN products p ON p.id = r.product_id
-                INNER JOIN users u ON u.id = r.user_id
-                INNER JOIN stores s ON s.id = p.store_id
-                WHERE p.store_id = :store_id
-                ORDER BY r.created_at DESC, r.id DESC
-                LIMIT 100
-            ");
-            $reviewsQuery->execute(['store_id' => $storeId]);
-            $summary['reviews'] = array_map(static fn(array $review): array => [
-                'id' => (int) $review['id'],
-                'rating' => (int) $review['rating'],
-                'comment' => $review['comment'],
-                'created_at' => $review['created_at'],
-                'product_id' => (int) $review['product_id'],
-                'product_name' => $review['product_name'],
-                'product_image' => $review['product_image'],
-                'reviewer' => $review['reviewer'],
-                'reviewer_photo' => $review['reviewer_photo'],
-                'seller_name' => $review['seller_name'],
-                'seller_profile' => $review['seller_profile'],
-            ], $reviewsQuery->fetchAll());
-            $this->ok($summary);
-        }
+    private function sellerOrders(): never
+    {
+        $store = $this->requireStore();
+        $query = $this->db->prepare("
+            SELECT o.id, o.order_no, o.status, o.payment_status, o.total, o.created_at,
+                   o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
+                   d.carrier, d.tracking_no,
+                   COUNT(oi.id) AS item_count, COALESCE(SUM(oi.subtotal), 0) AS seller_total
+            FROM orders o
+            INNER JOIN order_items oi ON oi.order_id = o.id
+            INNER JOIN products p ON p.id = oi.product_id
+            LEFT JOIN deliveries d ON d.order_id = o.id
+            WHERE p.store_id = :store_id
+            GROUP BY o.id, o.order_no, o.status, o.payment_status, o.total, o.created_at,
+                     o.ship_name, o.ship_phone, o.ship_city, o.ship_province, d.carrier, d.tracking_no
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT 100
+        ");
+        $query->execute(['store_id' => (int) $store['id']]);
+        $this->ok(['items' => array_map(static fn(array $row): array => [
+            'id' => $row['order_no'],
+            'date' => $row['created_at'],
+            'buyer' => $row['ship_name'],
+            'phone' => $row['ship_phone'],
+            'destination' => trim(($row['ship_city'] ?? '') . ', ' . ($row['ship_province'] ?? ''), ', '),
+            'items' => (int) $row['item_count'],
+            'total' => (float) $row['seller_total'],
+            'payment_status' => $row['payment_status'],
+            'status' => $row['status'],
+            'carrier' => $row['carrier'] ?? '',
+            'tracking_no' => $row['tracking_no'] ?? '',
+        ], $query->fetchAll())]);
+    }
 
-        private function sellerNotifications(): never
-        {
-            $query = $this->db->prepare(
-                'SELECT id, title, message, kind, is_read, created_at FROM notifications WHERE user_id = :id ORDER BY created_at DESC, id DESC LIMIT 100'
-            );
-            $query->execute(['id' => $this->userId]);
-            $this->ok(['items' => $query->fetchAll()]);
-        }
+    private function sellerReports(): never
+    {
+        $store = $this->requireStore();
+        Database::ensureProfileImage($this->db);
+        $query = $this->db->prepare("
+            SELECT
+                (SELECT COUNT(*) FROM products p
+                 WHERE p.store_id = :products_store AND p.status <> 'inactive') AS product_count,
+                (SELECT COALESCE(SUM(i.quantity), 0) FROM inventory i
+                 INNER JOIN products p ON p.id = i.product_id
+                 WHERE p.store_id = :inventory_store AND p.status <> 'inactive') AS stock_count,
+                (SELECT COUNT(DISTINCT o.id) FROM orders o
+                 INNER JOIN order_items oi ON oi.order_id = o.id
+                 INNER JOIN products p ON p.id = oi.product_id
+                 WHERE p.store_id = :orders_store AND o.status <> 'cancelled') AS order_count,
+                (SELECT COALESCE(SUM(oi.subtotal), 0) FROM orders o
+                 INNER JOIN order_items oi ON oi.order_id = o.id
+                 INNER JOIN products p ON p.id = oi.product_id
+                 WHERE p.store_id = :sales_store AND o.status = 'delivered') AS sales_total
+        ");
+        $storeId = (int) $store['id'];
+        $query->execute([
+            'products_store' => $storeId,
+            'inventory_store' => $storeId,
+            'orders_store' => $storeId,
+            'sales_store' => $storeId,
+        ]);
+        $summary = $query->fetch() ?: [
+            'product_count' => 0,
+            'stock_count' => 0,
+            'order_count' => 0,
+            'sales_total' => 0,
+        ];
+        $reviewsQuery = $this->db->prepare("
+            SELECT r.id, r.rating, r.comment, r.created_at,
+                   p.id AS product_id, p.name AS product_name,
+                   (SELECT pi.url FROM product_images pi
+                    WHERE pi.product_id = p.id
+                    ORDER BY pi.sort_order ASC, pi.id ASC LIMIT 1) AS product_image,
+                   u.first_name, u.last_name, u.profile_image_url AS reviewer_photo,
+                   s.name AS seller_name, s.logo_url AS seller_profile
+            FROM reviews r
+            INNER JOIN products p ON p.id = r.product_id
+            INNER JOIN users u ON u.id = r.user_id
+            INNER JOIN stores s ON s.id = p.store_id
+            WHERE p.store_id = :store_id
+            ORDER BY r.created_at DESC, r.id DESC
+            LIMIT 100
+        ");
+        $reviewsQuery->execute(['store_id' => $storeId]);
+        $summary['reviews'] = array_map(static fn(array $review): array => [
+            'id' => (int) $review['id'],
+            'rating' => (int) $review['rating'],
+            'comment' => $review['comment'],
+            'created_at' => $review['created_at'],
+            'product_id' => (int) $review['product_id'],
+            'product_name' => $review['product_name'],
+            'product_image' => $review['product_image'],
+            'first_name' => (string) ($review['first_name'] ?? ''),
+            'last_name' => (string) ($review['last_name'] ?? ''),
+            'reviewer' => AuthService::formatFullName($review['first_name'] ?? '', $review['last_name'] ?? ''),
+            'reviewer_photo' => $review['reviewer_photo'],
+            'seller_name' => $review['seller_name'],
+            'seller_profile' => $review['seller_profile'],
+        ], $reviewsQuery->fetchAll());
+        $this->ok($summary);
+    }
+
+    private function sellerNotifications(): never
+    {
+        $query = $this->db->prepare(
+            'SELECT id, title, message, kind, is_read, created_at FROM notifications WHERE user_id = :id ORDER BY created_at DESC, id DESC LIMIT 100'
+        );
+        $query->execute(['id' => $this->userId]);
+        $this->ok(['items' => $query->fetchAll()]);
+    }
 
     private function cleanText(string $key, int $max, array $input, bool $required = false): string
     {
@@ -619,6 +647,9 @@ final class SellerProductApi
         }
         if ($action === 'archive') {
             $this->archiveProduct($input);
+        }
+        if ($action === 'update_order_status') {
+            $this->updateOrderStatus($input);
         }
         if ($action === 'read_notification') {
             $id = filter_var($input['id'] ?? null, FILTER_VALIDATE_INT);
@@ -794,12 +825,14 @@ final class SellerProductApi
         }
         $this->db->beginTransaction();
         try {
+            $productId = $this->nextId('products');
             $this->db->prepare(
                 'INSERT INTO products
-                    (store_id, category_id, name, slug, description, base_price, sale_price, status)
+                    (id, store_id, category_id, name, slug, description, base_price, sale_price, status)
                  VALUES
-                    (:store_id, :category_id, :name, :slug, :description, :price, :sale_price, :status)'
+                    (:id, :store_id, :category_id, :name, :slug, :description, :price, :sale_price, :status)'
             )->execute([
+                'id' => $productId,
                 'store_id' => (int) $store['id'],
                 'category_id' => $categoryId,
                 'name' => $name,
@@ -809,24 +842,24 @@ final class SellerProductApi
                 'sale_price' => $salePrice,
                 'status' => $status,
             ]);
-            $productId = (int) $this->db->lastInsertId();
 
             foreach ($variants as $index => $variant) {
+                $variantId = $this->nextId('product_variants');
                 $this->db->prepare(
                     'INSERT INTO product_variants
-                        (product_id, sku, size, color, price_override, is_active)
-                     VALUES (:product_id, :sku, :size, :color, :price, 1)'
+                        (id, product_id, sku, size, color, price_override, is_active)
+                     VALUES (:id, :product_id, :sku, :size, :color, :price, 1)'
                 )->execute([
+                    'id' => $variantId,
                     'product_id' => $productId,
                     'sku' => sprintf('MTH-%d-%02d', $productId, $index + 1),
                     'size' => $variant['name'],
                     'color' => $variant['description'] === '' ? null : $variant['description'],
                     'price' => $variant['price'],
                 ]);
-                $variantId = (int) $this->db->lastInsertId();
                 $this->db->prepare(
-                    'INSERT INTO inventory (product_id, variant_id, quantity) VALUES (:p, :v, :q)'
-                )->execute(['p' => $productId, 'v' => $variantId, 'q' => $variant['stock']]);
+                    'INSERT INTO inventory (id, product_id, variant_id, quantity) VALUES (:id, :p, :v, :q)'
+                )->execute(['id' => $this->nextId('inventory'), 'p' => $productId, 'v' => $variantId, 'q' => $variant['stock']]);
             }
 
             $this->saveImages($productId);
@@ -965,28 +998,29 @@ final class SellerProductApi
                         $inventoryId = $inventory->fetchColumn();
                         if ($inventoryId === false) {
                             $this->db->prepare(
-                                'INSERT INTO inventory (product_id, variant_id, quantity) VALUES (:p, :v, :q)'
-                            )->execute(['p' => $id, 'v' => $variantId, 'q' => $variant['stock']]);
+                                'INSERT INTO inventory (id, product_id, variant_id, quantity) VALUES (:id, :p, :v, :q)'
+                            )->execute(['id' => $this->nextId('inventory'), 'p' => $id, 'v' => $variantId, 'q' => $variant['stock']]);
                         } else {
                             $this->db->prepare('UPDATE inventory SET quantity = :q WHERE id = :id')
                                 ->execute(['q' => $variant['stock'], 'id' => $inventoryId]);
                         }
                     } else {
+                        $variantId = $this->nextId('product_variants');
                         $this->db->prepare(
                             'INSERT INTO product_variants
-                                (product_id, sku, size, color, price_override, is_active)
-                             VALUES (:product_id, :sku, :size, :color, :price, 1)'
+                                (id, product_id, sku, size, color, price_override, is_active)
+                             VALUES (:id, :product_id, :sku, :size, :color, :price, 1)'
                         )->execute([
+                            'id' => $variantId,
                             'product_id' => $id,
                             'sku' => 'MTH-' . $id . '-' . strtoupper(bin2hex(random_bytes(4))),
                             'size' => $variant['name'],
                             'color' => $variant['description'] === '' ? null : $variant['description'],
                             'price' => $variant['price'],
                         ]);
-                        $variantId = (int) $this->db->lastInsertId();
                         $this->db->prepare(
-                            'INSERT INTO inventory (product_id, variant_id, quantity) VALUES (:p, :v, :q)'
-                        )->execute(['p' => $id, 'v' => $variantId, 'q' => $variant['stock']]);
+                            'INSERT INTO inventory (id, product_id, variant_id, quantity) VALUES (:id, :p, :v, :q)'
+                        )->execute(['id' => $this->nextId('inventory'), 'p' => $id, 'v' => $variantId, 'q' => $variant['stock']]);
                     }
                 }
 
@@ -1009,8 +1043,8 @@ final class SellerProductApi
                 $inventoryId = $stock->fetchColumn();
                 if ($inventoryId === false) {
                     $this->db->prepare(
-                        'INSERT INTO inventory (product_id, variant_id, quantity) VALUES (:p, NULL, :q)'
-                    )->execute(['p' => $id, 'q' => $quantity]);
+                        'INSERT INTO inventory (id, product_id, variant_id, quantity) VALUES (:id, :p, NULL, :q)'
+                    )->execute(['id' => $this->nextId('inventory'), 'p' => $id, 'q' => $quantity]);
                 } else {
                     $this->db->prepare('UPDATE inventory SET quantity = :q WHERE id = :id')
                         ->execute(['q' => $quantity, 'id' => $inventoryId]);
@@ -1047,8 +1081,8 @@ final class SellerProductApi
         $inventoryId = $stock->fetchColumn();
         if ($inventoryId === false) {
             $this->db->prepare(
-                'INSERT INTO inventory (product_id, variant_id, quantity) VALUES (:p, NULL, :q)'
-            )->execute(['p' => $id, 'q' => $quantity]);
+                'INSERT INTO inventory (id, product_id, variant_id, quantity) VALUES (:id, :p, NULL, :q)'
+            )->execute(['id' => $this->nextId('inventory'), 'p' => $id, 'q' => $quantity]);
         } else {
             $this->db->prepare('UPDATE inventory SET quantity = :q WHERE id = :id')
                 ->execute(['q' => $quantity, 'id' => $inventoryId]);
@@ -1080,6 +1114,33 @@ final class SellerProductApi
         $this->db->prepare('UPDATE products SET status = :status, updated_at = NOW() WHERE id = :id')
             ->execute(['status' => 'inactive', 'id' => $id]);
         $this->ok(['product_id' => $id, 'status' => 'inactive']);
+    }
+
+    private function updateOrderStatus(array $input): never
+    {
+        $store = $this->requireStore();
+        $orderNo = (string) ($input['order_no'] ?? '');
+        $status = (string) ($input['status'] ?? '');
+        $carrier = (string) ($input['carrier'] ?? '');
+        $trackingNo = (string) ($input['tracking_no'] ?? '');
+        $note = (string) ($input['note'] ?? '');
+
+        try {
+            $result = OrderDeliveryUpdater::update(
+                $this->db,
+                $orderNo,
+                $status,
+                $carrier,
+                $trackingNo,
+                $note,
+                (int) $store['id']
+            );
+            $this->ok($result);
+        } catch (Throwable $e) {
+            $code = $e->getCode();
+            $httpStatus = ($code >= 400 && $code < 500) ? $code : 500;
+            $this->fail($httpStatus, $e->getMessage());
+        }
     }
 }
 

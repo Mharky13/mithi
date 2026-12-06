@@ -13,10 +13,16 @@ final class CheckoutRejected extends RuntimeException
 
 final class CheckoutProcessor
 {
-    private const PAYMENT_METHODS = ['cod', 'gcash', 'card'];
+    private const PAYMENT_METHODS = ['cod'];
 
     public function __construct(private PDO $conn)
     {
+    }
+
+    private function nextId(string $table): int
+    {
+        $stmt = $this->conn->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
+        return (int) ($stmt ? $stmt->fetchColumn() : 1);
     }
 
     public static function activeCoupons(PDO $conn): array
@@ -46,42 +52,128 @@ final class CheckoutProcessor
         return $coupons;
     }
 
-    private const FREE_SHIPPING_REGIONS = ['zambales'];
-    private const NEARBY_SHIPPING_REGIONS = ['bataan'];
-    private const NEARBY_SHIPPING_DISCOUNT = 0.15;
-
-    private function applyShippingRules(array $rate, string $region, float $subtotal): array
+    private function loadShippingRateMap(): array
     {
-        $key = strtolower(trim($region));
-        $near = in_array($key, self::FREE_SHIPPING_REGIONS, true);
-        $nearby = !$near && in_array($key, self::NEARBY_SHIPPING_REGIONS, true);
+        $map = [];
+        foreach ($this->conn->query(
+            'SELECT region, method, base_fee, free_over, eta_min_days, eta_max_days FROM shipping_rates WHERE is_active = 1 ORDER BY id ASC'
+        ) as $row) {
+            $map[strtolower(trim((string) $row['region']))] = [
+                'region' => (string) $row['region'],
+                'method' => (string) $row['method'],
+                'base_fee' => (float) $row['base_fee'],
+                'free_over' => $row['free_over'] === null ? null : (float) $row['free_over'],
+                'eta_min_days' => (int) $row['eta_min_days'],
+                'eta_max_days' => (int) $row['eta_max_days'],
+            ];
+        }
+        return $map;
+    }
 
-        $fee = (float) $rate['base_fee'];
-        if ($near) {
-            $fee = 0.0;
-        } else {
-            if ($nearby) {
-                $fee *= 1 - self::NEARBY_SHIPPING_DISCOUNT;
+    private function normalizeRegionName(string $region, string $province = ''): string
+    {
+        $r = strtolower(trim($region));
+        $p = strtolower(trim($province));
+
+        if ($r === '' && in_array($p, ['zambales', 'bataan', 'pampanga', 'tarlac', 'bulacan', 'nueva ecija', 'aurora'], true)) {
+            return 'central luzon';
+        }
+        if (str_contains($r, 'central luzon') || $r === 'region iii' || $r === 'region 3') {
+            return 'central luzon';
+        }
+        if (str_contains($r, 'ncr') || str_contains($r, 'metro manila') || $p === 'metro manila') {
+            return 'ncr';
+        }
+        return $r;
+    }
+
+    private function calculateSellerShipping(array $items, string $buyerProvince, string $buyerRegion): array
+    {
+        $rates = $this->loadShippingRateMap();
+        $defaultRate = $rates['default'] ?? ['base_fee' => 50.0, 'free_over' => 2000.0, 'eta_min_days' => 3, 'eta_max_days' => 7, 'method' => 'Standard'];
+        $sameProvRate = $rates['zambales'] ?? ['base_fee' => 50.0, 'free_over' => 1500.0, 'eta_min_days' => 1, 'eta_max_days' => 3, 'method' => 'Standard'];
+        $sameRegRate = $rates['bataan'] ?? ['base_fee' => 70.0, 'free_over' => 2000.0, 'eta_min_days' => 2, 'eta_max_days' => 4, 'method' => 'Standard'];
+        $farRate = $rates['ncr'] ?? ['base_fee' => 120.0, 'free_over' => 3000.0, 'eta_min_days' => 3, 'eta_max_days' => 6, 'method' => 'Standard'];
+
+        $bProv = strtolower(trim($buyerProvince));
+        $bRegNorm = $this->normalizeRegionName($buyerRegion, $buyerProvince);
+
+        $byStore = [];
+        foreach ($items as $item) {
+            $sid = (int) ($item['store_id'] ?? 0);
+            if (!isset($byStore[$sid])) {
+                $byStore[$sid] = [
+                    'store_id' => $sid,
+                    'store_name' => (string) ($item['store_name'] ?? 'Mithi Seller'),
+                    'store_province' => (string) ($item['store_province'] ?: 'Zambales'),
+                    'store_region' => (string) ($item['store_region'] ?: 'Region III (Central Luzon)'),
+                    'subtotal' => 0.0,
+                    'item_qty' => 0,
+                ];
             }
-            if ($rate['free_over'] !== null && $subtotal >= (float) $rate['free_over']) {
-                $fee = 0.0;
+            $byStore[$sid]['subtotal'] += (float) ($item['subtotal'] ?? 0);
+            $byStore[$sid]['item_qty'] += max(1, (int) ($item['quantity'] ?? 1));
+        }
+
+        $totalFee = 0.0;
+        $breakdown = [];
+        foreach ($byStore as $group) {
+            $sProv = strtolower(trim($group['store_province']));
+            $sRegNorm = $this->normalizeRegionName($group['store_region'], $group['store_province']);
+
+            if ($bProv !== '' && $sProv !== '' && $bProv === $sProv) {
+                $tier = $sameProvRate;
+                $tierLabel = 'Same province (' . $group['store_province'] . ')';
+            } elseif ($bRegNorm !== '' && $sRegNorm !== '' && $bRegNorm === $sRegNorm) {
+                $tier = $sameRegRate;
+                $tierLabel = 'Same region (' . $group['store_province'] . ' → ' . $buyerProvince . ')';
+            } else {
+                $tier = ($bRegNorm === 'ncr' || ($bRegNorm !== '' && $sRegNorm !== '' && $bRegNorm !== $sRegNorm))
+                    ? $farRate
+                    : $defaultRate;
+                $tierLabel = 'Inter-region (' . $group['store_province'] . ' → ' . ($buyerProvince ?: $buyerRegion) . ')';
             }
+
+            $baseFee = (float) $tier['base_fee'];
+            $insuredExcess = max(0.0, $group['subtotal'] - 1000.0);
+            $insuranceFee = round($insuredExcess * 0.01, 2);
+            $extraQtyFee = max(0, $group['item_qty'] - 1) * 10.0;
+
+            $fee = round($baseFee + $insuranceFee + $extraQtyFee, 2);
+            $totalFee += $fee;
+
+            $breakdown[] = [
+                'store_id' => $group['store_id'],
+                'store_name' => $group['store_name'],
+                'origin' => $group['store_province'],
+                'tier' => $tierLabel,
+                'base_fee' => $baseFee,
+                'insurance_fee' => $insuranceFee,
+                'extra_qty_fee' => $extraQtyFee,
+                'fee' => $fee,
+                'eta' => $tier['eta_min_days'] . '–' . $tier['eta_max_days'] . ' days',
+            ];
         }
 
         return [
-            'fee' => round($fee, 2),
-            'near' => $near,
-            'nearby' => $nearby,
-            'discount' => $nearby ? self::NEARBY_SHIPPING_DISCOUNT : 0.0,
+            'fee' => round($totalFee, 2),
+            'breakdown' => $breakdown,
         ];
     }
 
-    public function info(int $userId): array
+    public function info(int $userId, ?int $requestedCartId = null): array
     {
-        $cartStmt = $this->conn->prepare(
-            "SELECT id FROM carts WHERE user_id = :user_id AND status = 'active' ORDER BY id DESC LIMIT 1"
-        );
-        $cartStmt->execute(['user_id' => $userId]);
+        if ($requestedCartId !== null && $requestedCartId > 0) {
+            $cartStmt = $this->conn->prepare(
+                "SELECT id FROM carts WHERE id = :cart_id AND user_id = :user_id AND status = 'active' LIMIT 1"
+            );
+            $cartStmt->execute(['cart_id' => $requestedCartId, 'user_id' => $userId]);
+        } else {
+            $cartStmt = $this->conn->prepare(
+                "SELECT id FROM carts WHERE user_id = :user_id AND status = 'active' ORDER BY id ASC LIMIT 1"
+            );
+            $cartStmt->execute(['user_id' => $userId]);
+        }
         $cartId = $cartStmt->fetchColumn();
 
         $subtotal = 0.0;
@@ -93,64 +185,97 @@ final class CheckoutProcessor
             $subtotal = round((float) $sumStmt->fetchColumn(), 2);
         }
 
-        $rates = [];
-        foreach ($this->conn->query(
-            'SELECT region, method, base_fee, free_over, eta_min_days, eta_max_days FROM shipping_rates WHERE is_active = 1 ORDER BY id ASC'
-        ) as $row) {
-            $rules = $this->applyShippingRules($row, (string) $row['region'], $subtotal);
-            $rates[] = [
-                'region' => $row['region'],
-                'method' => $row['method'],
-                'base_fee' => (float) $row['base_fee'],
-                'free_over' => $row['free_over'] === null ? null : (float) $row['free_over'],
-                'eta_min_days' => (int) $row['eta_min_days'],
-                'eta_max_days' => (int) $row['eta_max_days'],
-                'fee' => $rules['fee'],
-                'near' => $rules['near'],
-                'nearby' => $rules['nearby'],
-                'discount' => $rules['discount'],
-            ];
-        }
+        $rates = array_values($this->loadShippingRateMap());
+        $addresses = $this->savedAddresses($userId);
 
         return [
             'subtotal' => $subtotal,
             'regions' => $rates,
             'coupons' => self::activeCoupons($this->conn),
-            'address' => $this->savedAddress($userId),
+            'address' => $addresses[0] ?? null,
+            'addresses' => $addresses,
         ];
     }
 
-    private function savedAddress(int $userId): ?array
+    private function ensureAddressPaymentColumn(): void
+    {
+        $col = $this->conn->query("SHOW COLUMNS FROM addresses LIKE 'preferred_payment'")->fetch();
+        if ($col === false) {
+            $this->conn->exec("ALTER TABLE addresses ADD COLUMN preferred_payment VARCHAR(20) NULL DEFAULT 'cod'");
+        }
+    }
+
+    private function savedAddresses(int $userId): array
     {
         $details = Database::ensureAddressDetails($this->conn);
-        $columns = 'label, full_name, phone, region, province, city, barangay, postal_code, street'
-            . ($details ? ', house_no, subdivision, landmark' : '');
+        $this->ensureAddressPaymentColumn();
+
+        $addrCols = $this->conn->query('SHOW COLUMNS FROM addresses')->fetchAll(PDO::FETCH_COLUMN);
+        $hasSplitName = in_array('first_name', $addrCols, true) && in_array('last_name', $addrCols, true);
+        $hasFullName = in_array('full_name', $addrCols, true);
+
+        $selectParts = ['id', 'label'];
+        if ($hasSplitName) {
+            $selectParts[] = 'first_name';
+            $selectParts[] = 'last_name';
+        }
+        if ($hasFullName) {
+            $selectParts[] = 'full_name';
+        }
+        $selectParts = array_merge($selectParts, ['phone', 'region', 'province', 'city', 'barangay', 'postal_code', 'street', 'preferred_payment']);
+        if ($details) {
+            $selectParts = array_merge($selectParts, ['house_no', 'subdivision', 'landmark']);
+        }
+
         $stmt = $this->conn->prepare(
-            "SELECT {$columns} FROM addresses WHERE user_id = :user_id ORDER BY is_default DESC, id DESC LIMIT 1"
+            'SELECT ' . implode(', ', $selectParts) . ' FROM addresses WHERE user_id = :user_id ORDER BY is_default DESC, id DESC LIMIT 15'
         );
         $stmt->execute(['user_id' => $userId]);
-        $row = $stmt->fetch();
-        if ($row === false) {
-            return null;
+
+        $list = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $firstName = trim((string) ($row['first_name'] ?? ''));
+            $lastName = trim((string) ($row['last_name'] ?? ''));
+            $fullName = trim((string) ($row['full_name'] ?? ''));
+
+            if ($hasSplitName && ($firstName !== '' || $lastName !== '')) {
+                $fullName = trim($firstName . ' ' . $lastName);
+            } elseif ($fullName !== '' && ($firstName === '' && $lastName === '')) {
+                $parts = preg_split('/\s+/', $fullName, 2) ?: [];
+                $firstName = $parts[0] ?? '';
+                $lastName = $parts[1] ?? '';
+            }
+
+            $list[] = [
+                'id' => (int) $row['id'],
+                'label' => (string) ($row['label'] ?: 'Home'),
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'full_name' => $fullName,
+                'phone' => (string) ($row['phone'] ?? ''),
+                'region' => (string) ($row['region'] ?? ''),
+                'province' => (string) ($row['province'] ?? ''),
+                'city' => (string) ($row['city'] ?? ''),
+                'barangay' => (string) ($row['barangay'] ?? ''),
+                'postal_code' => (string) ($row['postal_code'] ?? ''),
+                'street' => (string) ($row['street'] ?? ''),
+                'house_no' => (string) ($row['house_no'] ?? ''),
+                'subdivision' => (string) ($row['subdivision'] ?? ''),
+                'landmark' => (string) ($row['landmark'] ?? ''),
+                'preferred_payment' => (string) ($row['preferred_payment'] ?: 'cod'),
+            ];
         }
-        return [
-            'full_name' => (string) ($row['full_name'] ?? ''),
-            'phone' => (string) ($row['phone'] ?? ''),
-            'region' => (string) ($row['region'] ?? ''),
-            'province' => (string) ($row['province'] ?? ''),
-            'city' => (string) ($row['city'] ?? ''),
-            'barangay' => (string) ($row['barangay'] ?? ''),
-            'postal_code' => (string) ($row['postal_code'] ?? ''),
-            'street' => (string) ($row['street'] ?? ''),
-            'house_no' => (string) ($row['house_no'] ?? ''),
-            'subdivision' => (string) ($row['subdivision'] ?? ''),
-            'landmark' => (string) ($row['landmark'] ?? ''),
-        ];
+        return $list;
     }
 
     private function saveAddress(int $userId, array $ship): void
     {
         $details = Database::ensureAddressDetails($this->conn);
+        $this->ensureAddressPaymentColumn();
+
+        $addrCols = $this->conn->query('SHOW COLUMNS FROM addresses')->fetchAll(PDO::FETCH_COLUMN);
+        $hasSplitName = in_array('first_name', $addrCols, true) && in_array('last_name', $addrCols, true);
+        $hasFullName = in_array('full_name', $addrCols, true);
 
         $cut = static function (array $ship, string $key, int $max): ?string {
             $value = trim((string) ($ship[$key] ?? ''));
@@ -160,7 +285,18 @@ final class CheckoutProcessor
             return mb_substr($value, 0, $max);
         };
 
-        $name = $cut($ship, 'name', 120) ?? '';
+        $firstName = $cut($ship, 'first_name', 60) ?? '';
+        $lastName = $cut($ship, 'last_name', 60) ?? '';
+        $name = $cut($ship, 'name', 120) ?? trim($firstName . ' ' . $lastName);
+
+        if ($firstName === '' && $lastName === '' && $name !== '') {
+            $parts = preg_split('/\s+/', $name, 2) ?: [];
+            $firstName = $parts[0] ?? '';
+            $lastName = $parts[1] ?? '';
+        } elseif ($name === '') {
+            $name = trim($firstName . ' ' . $lastName);
+        }
+
         $phone = $cut($ship, 'phone', 20);
         $region = $cut($ship, 'region', 100);
         $province = $cut($ship, 'province', 100);
@@ -172,9 +308,15 @@ final class CheckoutProcessor
             ? $streetName
             : $cut($ship, 'street', 255);
 
+        $addressId = filter_var($ship['addressId'] ?? null, FILTER_VALIDATE_INT);
+        $label = $cut($ship, 'addressLabel', 40) ?? 'Home';
+        $preferredPayment = in_array(strtolower(trim((string) ($ship['paymentMethod'] ?? 'cod'))), ['cod', 'gcash', 'card'], true)
+            ? strtolower(trim((string) $ship['paymentMethod']))
+            : 'cod';
+
         $params = [
             'user_id' => $userId,
-            'full_name' => $name,
+            'label' => $label,
             'phone' => $phone ?? '',
             'region' => $region ?? '',
             'province' => $province ?? '',
@@ -182,50 +324,75 @@ final class CheckoutProcessor
             'barangay' => $barangay ?? '',
             'postal_code' => $postal,
             'street' => $street ?? '',
+            'preferred_payment' => $preferredPayment,
         ];
 
-        $existing = $this->conn->prepare(
-            'SELECT id FROM addresses WHERE user_id = :user_id ORDER BY is_default DESC, id DESC LIMIT 1'
-        );
-        $existing->execute(['user_id' => $userId]);
-        $addressId = $existing->fetchColumn();
-
+        if ($hasSplitName) {
+            $params['first_name'] = $firstName;
+            $params['last_name'] = $lastName;
+        }
+        if ($hasFullName) {
+            $params['full_name'] = $name;
+        }
         if ($details) {
             $params['house_no'] = $cut($ship, 'houseNo', 50);
             $params['subdivision'] = $cut($ship, 'subdivision', 100);
             $params['landmark'] = $cut($ship, 'landmark', 100);
         }
 
-        if ($addressId !== false) {
-            $sets = 'full_name = :full_name, phone = :phone, region = :region, province = :province,
-                     city = :city, barangay = :barangay, postal_code = :postal_code, street = :street, is_default = 1';
+        if ($addressId !== false && $addressId !== null && $addressId > 0) {
+            $sets = ['label = :label'];
+            if ($hasSplitName) {
+                $sets[] = 'first_name = :first_name';
+                $sets[] = 'last_name = :last_name';
+            }
+            if ($hasFullName) {
+                $sets[] = 'full_name = :full_name';
+            }
+            $sets = array_merge($sets, [
+                'phone = :phone',
+                'region = :region',
+                'province = :province',
+                'city = :city',
+                'barangay = :barangay',
+                'postal_code = :postal_code',
+                'street = :street',
+                'preferred_payment = :preferred_payment',
+                'is_default = 1',
+            ]);
             if ($details) {
-                $sets .= ', house_no = :house_no, subdivision = :subdivision, landmark = :landmark';
+                $sets[] = 'house_no = :house_no';
+                $sets[] = 'subdivision = :subdivision';
+                $sets[] = 'landmark = :landmark';
             }
             $params['id'] = (int) $addressId;
-            $this->conn->prepare("UPDATE addresses SET {$sets} WHERE id = :id AND user_id = :user_id")
+            $this->conn->prepare('UPDATE addresses SET ' . implode(', ', $sets) . ' WHERE id = :id AND user_id = :user_id')
                 ->execute($params);
             return;
         }
 
+        $params['id'] = $this->nextId('addresses');
+        $columns = ['id', 'user_id', 'label'];
+        $placeholders = [':id', ':user_id', ':label'];
+        if ($hasSplitName) {
+            $columns[] = 'first_name';
+            $columns[] = 'last_name';
+            $placeholders[] = ':first_name';
+            $placeholders[] = ':last_name';
+        }
+        if ($hasFullName) {
+            $columns[] = 'full_name';
+            $placeholders[] = ':full_name';
+        }
+        $columns = array_merge($columns, ['phone', 'region', 'province', 'city', 'barangay', 'postal_code', 'street', 'preferred_payment', 'is_default']);
+        $placeholders = array_merge($placeholders, [':phone', ':region', ':province', ':city', ':barangay', ':postal_code', ':street', ':preferred_payment', '1']);
         if ($details) {
-            $this->conn->prepare(
-                "INSERT INTO addresses
-                    (user_id, label, full_name, phone, region, province, city, barangay, postal_code,
-                     street, house_no, subdivision, landmark, is_default)
-                 VALUES
-                    (:user_id, 'Home', :full_name, :phone, :region, :province, :city, :barangay,
-                     :postal_code, :street, :house_no, :subdivision, :landmark, 1)"
-            )->execute($params);
-            return;
+            $columns = array_merge($columns, ['house_no', 'subdivision', 'landmark']);
+            $placeholders = array_merge($placeholders, [':house_no', ':subdivision', ':landmark']);
         }
 
         $this->conn->prepare(
-            "INSERT INTO addresses
-                (user_id, label, full_name, phone, region, province, city, barangay, postal_code, street, is_default)
-             VALUES
-                (:user_id, 'Home', :full_name, :phone, :region, :province, :city, :barangay,
-                 :postal_code, :street, 1)"
+            'INSERT INTO addresses (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')'
         )->execute($params);
     }
 
@@ -234,9 +401,9 @@ final class CheckoutProcessor
         array $ship,
         string $paymentMethod,
         string $couponCode = '',
-        ?array $cartItemIds = null
-    ): array
-    {
+        ?array $cartItemIds = null,
+        ?int $requestedCartId = null
+    ): array {
         if ($userId <= 0) {
             return ['success' => false, 'message' => 'Please log in first.', 'order_no' => null];
         }
@@ -246,10 +413,22 @@ final class CheckoutProcessor
             return ['success' => false, 'message' => 'Unsupported payment method.', 'order_no' => null];
         }
 
-        foreach (['name', 'street', 'city', 'province', 'postalCode'] as $field) {
+        $hasSplitName = trim((string) ($ship['first_name'] ?? '')) !== ''
+            && trim((string) ($ship['last_name'] ?? '')) !== '';
+        $hasCombinedName = trim((string) ($ship['name'] ?? '')) !== '';
+        if (!$hasSplitName && !$hasCombinedName) {
+            return ['success' => false, 'message' => 'Complete all required checkout details.', 'order_no' => null];
+        }
+
+        foreach (['street', 'city', 'province', 'postalCode'] as $field) {
             if (trim((string) ($ship[$field] ?? '')) === '') {
                 return ['success' => false, 'message' => 'Complete all required checkout details.', 'order_no' => null];
             }
+        }
+
+        $recipientName = trim((string) ($ship['name'] ?? ''));
+        if ($recipientName === '') {
+            $recipientName = trim(trim((string) ($ship['first_name'] ?? '')) . ' ' . trim((string) ($ship['last_name'] ?? '')));
         }
 
         Database::ensureAddressDetails($this->conn);
@@ -257,14 +436,26 @@ final class CheckoutProcessor
         try {
             $this->conn->beginTransaction();
 
-            $cartStmt = $this->conn->prepare(
-                "SELECT id FROM carts WHERE user_id = :user_id AND status = 'active' ORDER BY id DESC LIMIT 1 FOR UPDATE"
-            );
-            $cartStmt->execute(['user_id' => $userId]);
+            if ($requestedCartId !== null && $requestedCartId > 0) {
+                $cartStmt = $this->conn->prepare(
+                    "SELECT id FROM carts WHERE id = :cart_id AND user_id = :user_id AND status = 'active' LIMIT 1 FOR UPDATE"
+                );
+                $cartStmt->execute(['cart_id' => $requestedCartId, 'user_id' => $userId]);
+            } else {
+                $cartStmt = $this->conn->prepare(
+                    "SELECT id FROM carts WHERE user_id = :user_id AND status = 'active' ORDER BY id ASC LIMIT 1 FOR UPDATE"
+                );
+                $cartStmt->execute(['user_id' => $userId]);
+            }
             $cartId = $cartStmt->fetchColumn();
+
             if ($cartId === false) {
                 throw new CheckoutRejected('Your cart is empty.');
             }
+
+            $storeCols = $this->conn->query('SHOW COLUMNS FROM stores')->fetchAll(PDO::FETCH_COLUMN);
+            $sProvCol = in_array('province', $storeCols, true) ? "COALESCE(s.province, 'Zambales')" : "'Zambales'";
+            $sRegCol = in_array('region', $storeCols, true) ? "COALESCE(s.region, 'Region III (Central Luzon)')" : "'Region III (Central Luzon)'";
 
             $itemsStmt = $this->conn->prepare("
                 SELECT
@@ -273,20 +464,26 @@ final class CheckoutProcessor
                     ci.unit_price,
                     p.id AS product_id,
                     p.name AS product_name,
+                    p.store_id,
+                    COALESCE(s.name, 'Mithi Seller') AS store_name,
+                    {$sProvCol} AS store_province,
+                    {$sRegCol} AS store_region,
                     v.size,
                     v.color,
                     (
                         SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0)
                         FROM inventory i
                         WHERE i.product_id = p.id
-                          AND (ci.variant_id IS NULL OR i.variant_id = ci.variant_id)
+                        AND (ci.variant_id IS NULL OR i.variant_id = ci.variant_id)
                     ) AS stock
                 FROM cart_items ci
                 INNER JOIN products p ON p.id = ci.product_id
+                LEFT JOIN stores s ON s.id = p.store_id
                 LEFT JOIN product_variants v ON v.id = ci.variant_id
                 WHERE ci.cart_id = :cart_id
                 FOR UPDATE
             ");
+
             $itemsStmt->execute(['cart_id' => $cartId]);
             $cartItems = $itemsStmt->fetchAll();
 
@@ -338,27 +535,12 @@ final class CheckoutProcessor
             }
             unset($item);
 
-            $shippingFee = 0.0;
-            $shippingArea = trim((string) ($ship['province'] ?? ''));
-            if ($shippingArea === '') {
-                $shippingArea = trim((string) ($ship['region'] ?? ''));
-            }
-            if ($shippingArea === '') {
-                $shippingArea = 'Zambales';
-            }
-            $rateStmt = $this->conn->prepare(
-                'SELECT region, base_fee, free_over FROM shipping_rates WHERE region = :region AND is_active = 1 ORDER BY id ASC LIMIT 1'
+            $shipCalc = $this->calculateSellerShipping(
+                $items,
+                (string) ($ship['province'] ?? ''),
+                (string) ($ship['region'] ?? '')
             );
-            $rateStmt->execute(['region' => $shippingArea]);
-            $rate = $rateStmt->fetch();
-            if (!$rate) {
-                $rateStmt->execute(['region' => 'Default']);
-                $rate = $rateStmt->fetch();
-            }
-            if ($rate) {
-                $shippingFee = $this->applyShippingRules($rate, $shippingArea, $subtotal)['fee'];
-            }
-
+            $shippingFee = $shipCalc['fee'];
             $subtotal = round($subtotal, 2);
 
             $discount = 0.0;
@@ -405,42 +587,43 @@ final class CheckoutProcessor
 
             $paymentStatus = $paymentMethod === 'cod' ? 'unpaid' : 'paid';
             $orderNo = 'MTH-' . gmdate('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+            $orderId = $this->nextId('orders');
 
             $orderStmt = $this->conn->prepare("
                 INSERT INTO orders
-                    (order_no, user_id, status, subtotal, discount, shipping_fee, tax, total,
+                    (id, order_no, user_id, status, subtotal, discount, shipping_fee, tax, total,
                      ship_name, ship_phone, ship_region, ship_province, ship_city,
                      ship_barangay, ship_postal, ship_street, payment_status, coupon_id)
                 VALUES
-                    (:order_no, :user_id, 'pending', :subtotal, :discount, :shipping_fee, 0, :total,
+                    (:id, :order_no, :user_id, 'pending', :subtotal, :discount, :shipping_fee, 0, :total,
                      :ship_name, :ship_phone, :ship_region, :ship_province, :ship_city,
                      :ship_barangay, :ship_postal, :ship_street, :payment_status, :coupon_id)
             ");
             $orderStmt->execute([
+                'id' => $orderId,
                 'order_no' => $orderNo,
                 'user_id' => $userId,
                 'subtotal' => $subtotal,
                 'discount' => $discount,
                 'shipping_fee' => $shippingFee,
                 'total' => $total,
-                'ship_name' => trim((string) $ship['name']),
+                'ship_name' => $recipientName,
                 'ship_phone' => trim((string) ($ship['phone'] ?? '')),
                 'ship_region' => trim((string) ($ship['region'] ?? '')),
-                'ship_province' => trim((string) $ship['province']),
-                'ship_city' => trim((string) $ship['city']),
+                'ship_province' => trim((string) ($ship['province'] ?? '')),
+                'ship_city' => trim((string) ($ship['city'] ?? '')),
                 'ship_barangay' => trim((string) ($ship['barangay'] ?? '')),
-                'ship_postal' => trim((string) $ship['postalCode']),
-                'ship_street' => trim((string) $ship['street']),
+                'ship_postal' => trim((string) ($ship['postalCode'] ?? '')),
+                'ship_street' => trim((string) ($ship['street'] ?? '')),
                 'payment_status' => $paymentStatus,
                 'coupon_id' => $couponId,
             ]);
-            $orderId = (int) $this->conn->lastInsertId();
 
             $itemStmt = $this->conn->prepare("
                 INSERT INTO order_items
-                    (order_id, product_id, variant_id, product_name, size, color, unit_price, quantity, subtotal)
+                    (id, order_id, product_id, variant_id, product_name, size, color, unit_price, quantity, subtotal)
                 VALUES
-                    (:order_id, :product_id, :variant_id, :product_name, :size, :color, :unit_price, :quantity, :subtotal)
+                    (:id, :order_id, :product_id, :variant_id, :product_name, :size, :color, :unit_price, :quantity, :subtotal)
             ");
             $stockStmt = $this->conn->prepare("
                 UPDATE inventory
@@ -461,6 +644,7 @@ final class CheckoutProcessor
                 $variantId = $variantId === false || $variantId === null ? null : (int) $variantId;
 
                 $itemStmt->execute([
+                    'id' => $this->nextId('order_items'),
                     'order_id' => $orderId,
                     'product_id' => $item['product_id'],
                     'variant_id' => $variantId,
@@ -485,17 +669,24 @@ final class CheckoutProcessor
             }
 
             $this->conn->prepare(
-                "INSERT INTO order_status_history (order_id, status, note) VALUES (:order_id, 'pending', 'Order placed')"
-            )->execute(['order_id' => $orderId]);
+                "INSERT INTO order_status_history (id, order_id, status, note) VALUES (:id, :order_id, 'pending', 'Order placed')"
+            )->execute([
+                'id' => $this->nextId('order_status_history'),
+                'order_id' => $orderId,
+            ]);
 
             $this->conn->prepare(
-                "INSERT INTO deliveries (order_id, status) VALUES (:order_id, 'preparing')"
-            )->execute(['order_id' => $orderId]);
+                "INSERT INTO deliveries (id, order_id, status) VALUES (:id, :order_id, 'preparing')"
+            )->execute([
+                'id' => $this->nextId('deliveries'),
+                'order_id' => $orderId,
+            ]);
 
             $this->conn->prepare("
-                INSERT INTO payments (order_id, method, amount, status, paid_at)
-                VALUES (:order_id, :method, :amount, :status, :paid_at)
+                INSERT INTO payments (id, order_id, method, amount, status, paid_at)
+                VALUES (:id, :order_id, :method, :amount, :status, :paid_at)
             ")->execute([
+                'id' => $this->nextId('payments'),
                 'order_id' => $orderId,
                 'method' => $paymentMethod,
                 'amount' => $total,
@@ -530,9 +721,10 @@ final class CheckoutProcessor
 
             if ($couponId !== null) {
                 $this->conn->prepare(
-                    'INSERT INTO coupon_redemptions (coupon_id, user_id, order_id, discount_amount)
-                     VALUES (:coupon_id, :user_id, :order_id, :discount_amount)'
+                    'INSERT INTO coupon_redemptions (id, coupon_id, user_id, order_id, discount_amount)
+                     VALUES (:id, :coupon_id, :user_id, :order_id, :discount_amount)'
                 )->execute([
+                    'id' => $this->nextId('coupon_redemptions'),
                     'coupon_id' => $couponId,
                     'user_id' => $userId,
                     'order_id' => $orderId,
@@ -678,9 +870,12 @@ final class CheckoutController
                     throw new CheckoutRequestException('Please log in first.', 401);
                 }
 
+                $getCartId = filter_var($_GET['cart_id'] ?? $_GET['cartId'] ?? null, FILTER_VALIDATE_INT);
+                $getCartIdParam = ($getCartId !== false && $getCartId !== null && $getCartId > 0) ? (int) $getCartId : null;
+
                 CheckoutResponse::send(200, [
                     'success' => true,
-                    'data' => (new CheckoutProcessor($pdo))->info((int) $userId),
+                    'data' => (new CheckoutProcessor($pdo))->info((int) $userId, $getCartIdParam),
                 ]);
             }
 
@@ -696,12 +891,24 @@ final class CheckoutController
             if (array_key_exists('cartItemIds', $request) && !is_array($request['cartItemIds'])) {
                 throw new CheckoutRequestException('Selected cart items must be an array.', 400);
             }
-            $userStmt = $pdo->prepare('SELECT name, phone FROM users WHERE id = :id LIMIT 1');
+            $requestedCartId = filter_var($request['cartId'] ?? $request['cart_id'] ?? null, FILTER_VALIDATE_INT);
+            $cartIdParam = ($requestedCartId !== false && $requestedCartId !== null && $requestedCartId > 0)
+                ? (int) $requestedCartId
+                : null;
+
+            $userStmt = $pdo->prepare('SELECT first_name, last_name, phone FROM users WHERE id = :id LIMIT 1');
             $userStmt->execute(['id' => $userId]);
-            $user = $userStmt->fetch() ?: ['name' => '', 'phone' => ''];
+            $user = $userStmt->fetch() ?: ['first_name' => '', 'last_name' => '', 'phone' => ''];
+
+            $firstName = trim((string) ($request['first_name'] ?? $request['firstName'] ?? $user['first_name'] ?? ''));
+            $lastName = trim((string) ($request['last_name'] ?? $request['lastName'] ?? $user['last_name'] ?? ''));
+            $fallbackFullName = trim($firstName . ' ' . $lastName);
+            $recipientName = trim((string) ($request['name'] ?? $fallbackFullName));
 
             $ship = [
-                'name' => trim((string) ($request['name'] ?? $user['name'])),
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'name' => $recipientName,
                 'phone' => trim((string) ($request['phone'] ?? $user['phone'] ?? '')),
                 'street' => trim((string) ($request['address'] ?? $request['street'] ?? '')),
                 'streetName' => trim((string) ($request['street'] ?? '')),
@@ -713,6 +920,9 @@ final class CheckoutController
                 'province' => trim((string) ($request['province'] ?? '')),
                 'region' => trim((string) ($request['region'] ?? '')),
                 'postalCode' => trim((string) ($request['postalCode'] ?? $request['postal_code'] ?? '')),
+                'addressId' => $request['addressId'] ?? null,
+                'addressLabel' => trim((string) ($request['addressLabel'] ?? 'Home')),
+                'paymentMethod' => trim((string) ($request['paymentMethod'] ?? 'cod')),
             ];
 
             $processor = new CheckoutProcessor($pdo);
@@ -721,8 +931,10 @@ final class CheckoutController
                 $ship,
                 (string) ($request['paymentMethod'] ?? ''),
                 (string) ($request['couponCode'] ?? $request['coupon_code'] ?? ''),
-                array_key_exists('cartItemIds', $request) ? $request['cartItemIds'] : null
+                array_key_exists('cartItemIds', $request) ? $request['cartItemIds'] : null,
+                $cartIdParam
             );
+
             CheckoutResponse::send(($result['success'] ?? false) ? 200 : 422, $result);
         } catch (CheckoutRequestException $error) {
             CheckoutResponse::send((int) $error->getCode() ?: 400, [

@@ -198,21 +198,80 @@ export const catalogApi = {
 };
 
 /* ── Cart (shopping_cart.php) ────────────────────────────────────────── */
+/* ── Cart (shopping_cart.php) ────────────────────────────────────────── */
 export const cartApi = {
-  get: () => request('/shopping_cart.php?action=get', { method: 'GET' }),
-  add: (productId, qty = 1, variantId = null) =>
+    get: (cartId = null) =>
+    request(
+      cartId
+        ? `/shopping_cart.php?action=get&cart_id=${encodeURIComponent(cartId)}`
+        : '/shopping_cart.php?action=get',
+      { method: 'GET' }
+    ),
+
+  add: (productId, qty = 1, variantId = null, cartId = null) =>
     request('/shopping_cart.php', {
       method: 'POST',
-      body: { action: 'add', product_id: productId, variant_id: variantId, qty },
+      body: {
+        action: 'add',
+        product_id: productId,
+        qty,
+        ...(variantId == null ? {} : { variant_id: variantId }),
+        ...(cartId == null ? {} : { cart_id: cartId }),
+      },
     }),
-  update: (cartItemId, qty, variantId = null) =>
+  update: (cartItemId, qty, variantId = null, cartId = null) =>
     request('/shopping_cart.php', {
       method: 'POST',
-      body: { action: 'update', cart_item_id: cartItemId, qty, variant_id: variantId },
+      body: {
+        action: 'update',
+        cart_item_id: cartItemId,
+        qty,
+        ...(variantId == null ? {} : { variant_id: variantId }),
+        ...(cartId == null ? {} : { cart_id: cartId }),
+      },
     }),
-  remove: (cartItemId) =>
-    request('/shopping_cart.php', { method: 'POST', body: { action: 'remove', cart_item_id: cartItemId } }),
+  remove: (cartItemId, cartId = null) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: {
+        action: 'remove',
+        cart_item_id: cartItemId,
+        ...(cartId == null ? {} : { cart_id: cartId }),
+      },
+    }),
+  createCart: (name) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: { action: 'create_cart', name },
+    }),
+  renameCart: (cartId, name) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: { action: 'rename_cart', cart_id: cartId, name },
+    }),
+      setBudget: (cartId, budgetLimit) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: { action: 'set_budget', cart_id: cartId, budget_limit: budgetLimit },
+    }),
+
+  deleteCart: (cartId) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: { action: 'delete_cart', cart_id: cartId },
+    }),
+  moveItem: (cartId, cartItemId, targetCartId) =>
+    request('/shopping_cart.php', {
+      method: 'POST',
+      body: {
+        action: 'move_item',
+        cart_id: cartId,
+        cart_item_id: cartItemId,
+        target_cart_id: targetCartId,
+      },
+    }),
 };
+
 
 /* ── Checkout (checkout.php) ─────────────────────────────────────────── */
 export const checkoutApi = {

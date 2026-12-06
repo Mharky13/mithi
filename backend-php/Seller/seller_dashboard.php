@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../database.php';
 require_once __DIR__ . '/../Auth.php';
+require_once __DIR__ . '/OrderDeliveryUpdater.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -50,8 +51,8 @@ try {
     }
     $storeId = (int) $store['id'];
 
-    $productStmt = $db->prepare('SELECT COUNT(*) FROM products WHERE store_id = :s AND status <> :inactive');
-    $productStmt->execute(['s' => $storeId, 'inactive' => 'inactive']);
+    $productStmt = $db->prepare("SELECT COUNT(*) FROM products WHERE store_id = :s AND status <> 'inactive'");
+    $productStmt->execute(['s' => $storeId]);
     $productCount = (int) $productStmt->fetchColumn();
 
     $orderScope = "
@@ -63,7 +64,7 @@ try {
 
     $totalsStmt = $db->prepare(
         "SELECT COUNT(DISTINCT o.id) AS order_count,
-                COALESCE(SUM(CASE WHEN o.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_orders,
+                COUNT(DISTINCT CASE WHEN o.status = 'pending' THEN o.id END) AS pending_orders,
                 COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.subtotal ELSE 0 END), 0) AS revenue
          {$orderScope}"
     );
@@ -73,7 +74,7 @@ try {
     $recentStmt = $db->prepare(
         "SELECT o.id, o.order_no, o.status, o.total, o.created_at
          {$orderScope}
-         GROUP BY o.id
+         GROUP BY o.id, o.order_no, o.status, o.total, o.created_at
          ORDER BY o.created_at DESC, o.id DESC
          LIMIT 5"
     );
@@ -90,16 +91,18 @@ try {
     }
 
     $lowStmt = $db->prepare(
-        'SELECT p.id, p.name, COALESCE(SUM(i.quantity), 0) AS quantity, COALESCE(MAX(i.low_stock_threshold), 5) AS threshold
+        "SELECT p.id, p.name,
+                COALESCE(SUM(i.quantity), 0) AS quantity,
+                COALESCE(MAX(i.low_stock_threshold), 5) AS threshold
          FROM products p
          LEFT JOIN inventory i ON i.product_id = p.id
-         WHERE p.store_id = :s AND p.status = :active
-         GROUP BY p.id
-         HAVING quantity <= threshold
+         WHERE p.store_id = :s AND p.status = 'active'
+         GROUP BY p.id, p.name
+         HAVING COALESCE(SUM(i.quantity), 0) <= COALESCE(MAX(i.low_stock_threshold), 5)
          ORDER BY quantity ASC
-         LIMIT 5'
+         LIMIT 5"
     );
-    $lowStmt->execute(['s' => $storeId, 'active' => 'active']);
+    $lowStmt->execute(['s' => $storeId]);
     $low = [];
     foreach ($lowStmt->fetchAll() as $row) {
         $low[] = [

@@ -1,4 +1,4 @@
-import { useState, useId } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authApi, cartApi, takePendingCart } from '../api/auth';
 import Toast from '../components/shared/Toast';
@@ -18,12 +18,15 @@ const MIN_PW      = 8;
 
 function validate(fields) {
   const errs = {};
-  if (!fields.firstName || !NAME_RE.test(fields.firstName)) errs.firstName = 'Invalid characters';
-  if (!fields.lastName  || !NAME_RE.test(fields.lastName))  errs.lastName  = 'Invalid characters';
-  if (!EMAIL_RE.test(fields.email))                          errs.email     = 'Invalid email / Required';
-  if (!fields.password || fields.password.length < MIN_PW)  errs.password  = `Min ${MIN_PW} characters`;
+  const firstName = fields.firstName.trim();
+  const lastName  = fields.lastName.trim();
+
+  if (!firstName || !NAME_RE.test(firstName))                errs.firstName       = 'Invalid characters';
+  if (!lastName  || !NAME_RE.test(lastName))                 errs.lastName        = 'Invalid characters';
+  if (!EMAIL_RE.test(fields.email.trim()))                   errs.email           = 'Invalid email / Required';
+  if (!fields.password || fields.password.length < MIN_PW)   errs.password        = `Min ${MIN_PW} characters`;
   if (fields.password !== fields.confirmPassword)            errs.confirmPassword = 'Passwords do not match';
-  if (!fields.agreeTerms)                                    errs.agreeTerms = 'Please accept the terms.';
+  if (!fields.agreeTerms)                                    errs.agreeTerms      = 'Please accept the terms.';
   return errs;
 }
 
@@ -31,8 +34,8 @@ function validate(fields) {
 function PasswordField({ id, label, value, onChange, autoComplete, error }) {
   const [show, setShow] = useState(false);
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-bold text-[#475467]">{label}</label>
+    <div className="space-y-0.5 sm:space-y-1">
+      <label htmlFor={id} className="block text-[12px] sm:text-[13px] font-bold text-[#475467]">{label}</label>
       <div className="relative has-toggle" data-field>
         <input
           type={show ? 'text' : 'password'}
@@ -46,7 +49,7 @@ function PasswordField({ id, label, value, onChange, autoComplete, error }) {
         {error && <span className="field-error" role="alert">{error}</span>}
         <button
           type="button"
-          className="pw-toggle absolute top-1/2 right-1 -translate-y-1/2 w-11 h-11 grid place-items-center text-gray-400 hover:text-gray-600"
+          className="pw-toggle absolute top-1/2 right-1 -translate-y-1/2 w-10 h-10 grid place-items-center text-gray-400 hover:text-gray-600"
           onClick={() => setShow(s => !s)}
           aria-label={show ? 'Hide password' : 'Show password'}
           aria-pressed={show}
@@ -61,8 +64,8 @@ function PasswordField({ id, label, value, onChange, autoComplete, error }) {
 /* ── TextField ─────────────────────────────────────────────────────── */
 function TextField({ id, label, type = 'text', placeholder, autoComplete, value, onChange, error }) {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-bold text-[#475467]">{label}</label>
+    <div className="space-y-0.5 sm:space-y-1">
+      <label htmlFor={id} className="block text-[12px] sm:text-[13px] font-bold text-[#475467]">{label}</label>
       <div className="relative" data-field>
         <input
           type={type}
@@ -101,12 +104,24 @@ export default function LoginPage() {
   const [mode, setMode] = useState(searchParams.get('mode') === 'signup' ? 'signup' : 'login');   // 'login' | 'signup'
 
   /* Login state */
-  const [loginEmail, setLoginEmail]       = useState('');
+  const [loginEmail, setLoginEmail]       = useState(() => {
+    try { return localStorage.getItem('mithi_remember_email') || ''; } catch { return ''; }
+  });
   const [loginPw, setLoginPw]             = useState('');
+  const [rememberMe, setRememberMe]       = useState(() => {
+    try { return Boolean(localStorage.getItem('mithi_remember_email')); } catch { return false; }
+  });
   const [loginLoading, setLoginLoading]   = useState(false);
 
   /* Signup state */
-  const [form, setForm]       = useState({ firstName:'', lastName:'', email:'', password:'', confirmPassword:'', agreeTerms:false });
+  const [form, setForm]       = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    agreeTerms: false,
+  });
   const [errors, setErrors]   = useState({});
   const [signupLoading, setSignupLoading] = useState(false);
 
@@ -121,7 +136,14 @@ export default function LoginPage() {
     setLoginLoading(true);
     try {
       const res = await authApi.login(loginEmail, loginPw);
-      try { localStorage.setItem('mithi_user', JSON.stringify(res.user || {})); } catch { /* storage full */ }
+      try {
+        localStorage.setItem('mithi_user', JSON.stringify(res.user || {}));
+        if (rememberMe && loginEmail.trim()) {
+          localStorage.setItem('mithi_remember_email', loginEmail.trim());
+        } else {
+          localStorage.removeItem('mithi_remember_email');
+        }
+      } catch { /* storage full */ }
 
       const pending = takePendingCart();
       if (pending) {
@@ -152,10 +174,15 @@ export default function LoginPage() {
     if (Object.keys(errs).length) { setErrors(errs); return; }
     setErrors({});
     setSignupLoading(true);
+
+    const firstName = form.firstName.trim();
+    const lastName  = form.lastName.trim();
+    const email     = form.email.trim();
+
     try {
-      const res = await authApi.signup(form.firstName, form.lastName, form.email, form.password);
-      showToast(`${res.message} Welcome, ${form.firstName}!`, 'success');
-      setLoginEmail(form.email);
+      const res = await authApi.signup(firstName, lastName, email, form.password);
+      showToast(`${res.message} Welcome, ${firstName}!`, 'success');
+      setLoginEmail(email);
       setMode('login');
     } catch (err) {
       showToast(err.message, 'error');
@@ -167,65 +194,68 @@ export default function LoginPage() {
   function field(key) {
     return {
       value: form[key],
-      onChange: e => { setForm(f => ({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })); setErrors(er => ({ ...er, [key]: '' })); },
+      onChange: e => {
+        setForm(f => ({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+        setErrors(er => ({ ...er, [key]: '' }));
+      },
       error: errors[key],
     };
   }
 
   /* ── render ── */
   return (
-    <div className="login-page min-h-dvh flex p-3 sm:p-4 md:p-8">
+    <div className="login-page min-h-dvh flex md:p-4 lg:p-5">
       <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
 
       <Toast message={toast.message} type={toast.type} onClose={clearToast} />
 
       <main
         data-mode={mode}
-        className="relative my-auto w-full max-w-[75rem] grid gap-5 sm:gap-6 md:gap-8 lg:gap-12
-                   md:grid-cols-[4fr_5fr] lg:grid-cols-2 bg-white rounded-[24px] sm:rounded-[32px]
-                   border border-orange-100/60 shadow-card-glow p-4 sm:p-6 md:p-8 lg:p-11"
+        className="relative w-full min-h-dvh md:min-h-0 md:my-auto md:max-w-[58rem] lg:max-w-[60rem]
+                   flex flex-col md:grid md:grid-cols-[4fr_5fr] lg:grid-cols-[11fr_12fr] md:gap-6 lg:gap-9
+                   bg-white md:rounded-[28px] lg:rounded-[32px] md:border md:border-orange-100/60 md:shadow-card-glow md:p-6 lg:p-7"
         style={{ '--tw-shadow': '0 30px 70px -10px rgba(235,110,40,0.38), 0 15px 35px -10px rgba(0,0,0,0.12)' }}
       >
-        {/* ── LEFT: Banner ── */}
-        <section className="banner relative min-h-[170px] sm:min-h-[220px] md:min-h-[35rem] lg:min-h-[43.75rem]" style={{ containerType:'inline-size' }}>
-          <div className="banner-surface absolute inset-0 rounded-2xl sm:rounded-3xl overflow-hidden" aria-hidden="true">
+        {/* ── LEFT / TOP: Banner ── */}
+        <section className="banner relative md:min-h-[30rem] lg:min-h-[33.5rem]" style={{ containerType:'inline-size' }}>
+          <div className="banner-surface absolute inset-0 md:rounded-3xl overflow-hidden" aria-hidden="true">
             <img src={bannerVineTop}    alt="" className="absolute inset-0 w-full h-full object-cover" />
             <img src={bannerVineBottom} alt="" className="absolute inset-x-0 bottom-0 w-full h-auto" />
-            <img src={bannerShadow}     alt="" className={`banner-shadow absolute bottom-0 left-1/2 -translate-x-1/2 w-[60%] md:bottom-[-1%] md:w-[80%] brightness-[0.8] transition-opacity duration-300 ${mode === 'signup' ? 'opacity-0' : 'opacity-100'}`} />
+            <img src={bannerShadow}     alt="" className={`banner-shadow hidden md:block absolute bottom-0 left-1/2 -translate-x-1/2 bottom-[-1%] w-[80%] brightness-[0.8] transition-opacity duration-300 ${mode === 'signup' ? 'opacity-0' : 'opacity-100'}`} />
           </div>
 
-          <div className="relative z-20 p-4 sm:p-5 md:p-9 flex flex-col items-start w-fit max-w-full mx-auto">
+          <div className={`relative z-20 flex flex-col items-start w-fit max-w-[62%] md:max-w-full md:mx-auto md:p-7 lg:p-8 ${mode === 'login' ? 'px-5 py-6 sm:px-7 sm:py-7' : 'px-4 py-3.5 sm:px-6 sm:py-5'}`}>
             <p className="brand-wordmark">Mithi</p>
-            <p className="brand-tagline mt-1 md:mt-2">Tara na, Sis!</p>
+            <p className={`brand-tagline ${mode === 'login' ? 'mt-1 md:mt-2' : 'mt-0.5 md:mt-2'}`}>Tara na, Sis!</p>
           </div>
 
           <img
             src={logov4}
             alt="Mithi tarsier hugging a shopping bag"
-            className={`banner-art absolute z-10 h-auto max-w-none drop-shadow-xl left-1/2 -translate-x-1/2 bottom-0 w-[42%] sm:w-[58%] md:translate-x-0 md:left-[-4%] md:bottom-[3%] md:w-[122%] transition-all duration-300 ${mode === 'signup' ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100'}`}
+            className={`banner-art absolute z-10 h-auto max-w-none drop-shadow-xl right-3 bottom-1 w-[144px] sm:w-[164px] md:right-auto md:left-[-4%] md:bottom-[3%] md:w-[120%] transition-all duration-300 ${mode === 'signup' ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100'}`}
           />
           <img
             src={tarsier}
             alt=""
             aria-hidden="true"
-            className={`banner-art absolute z-10 h-auto max-w-none drop-shadow-xl left-1/2 -translate-x-1/2 bottom-0 w-[34%] sm:w-[44%] md:translate-x-0 md:left-[-6%] md:w-[110%] transition-all duration-300 ${mode === 'login' ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100'}`}
+            className={`banner-art absolute z-10 h-auto max-w-none drop-shadow-xl right-3 bottom-0 w-[82px] sm:w-[102px] md:right-auto md:left-[-6%] md:w-[108%] transition-all duration-300 ${mode === 'login' ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100'}`}
           />
         </section>
 
-        {/* ── RIGHT: Forms ── */}
-        <section className="flex flex-col justify-center md:px-1 lg:px-6 py-2">
+        {/* ── RIGHT / BOTTOM: Forms ── */}
+        <section className={`flex-1 flex flex-col justify-start md:justify-center md:px-1 md:py-1 lg:px-4 ${mode === 'login' ? 'px-5 pt-6 pb-6 sm:px-8 sm:pt-7 sm:pb-8' : 'px-4 pt-3 pb-4 sm:px-7 sm:py-5'}`}>
 
           {/* Login form */}
           {mode === 'login' && (
             <div>
-              <h1 tabIndex={-1} className="text-[1.75rem] md:text-[2.5rem] font-extrabold text-[#475467] tracking-tight flex items-center gap-3">
-                Login na, Sis! <img src={leafColored} alt="" />
+              <h1 tabIndex={-1} className="text-[1.4rem] sm:text-[1.6rem] md:text-[2rem] font-extrabold text-[#475467] tracking-tight flex items-center gap-2">
+                Login na, Sis! <img src={leafColored} alt="" className="w-[14px] h-auto" />
               </h1>
-              <p className="mt-2 mb-6 text-sm text-gray-500 leading-relaxed">
+              <p className="mt-1 mb-4 text-[12px] sm:text-[13px] text-gray-500 leading-snug sm:leading-relaxed">
                 Welcome back! We are thrilled to see you again and help you pick up right where you left off.
               </p>
 
-              <form className="space-y-4" noValidate onSubmit={handleLogin}>
+              <form className="space-y-3" noValidate onSubmit={handleLogin}>
                 <TextField
                   id="email" label="Your Email or Username" placeholder="name@example.com or username"
                   autoComplete="username" value={loginEmail} onChange={e => setLoginEmail(e.target.value)}
@@ -234,10 +264,24 @@ export default function LoginPage() {
                   id="password" label="Your Password" value={loginPw}
                   onChange={e => setLoginPw(e.target.value)} autoComplete="current-password"
                 />
-                <div className="flex flex-wrap items-center justify-between gap-x-4 text-xs">
-                  <button type="button" className="inline-flex items-center min-h-[44px] text-[#475467] underline font-medium hover:text-orange-600">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => showToast('Password reset is not available yet. Please contact Mithi support.', 'info')}
+                    className="login-link-btn inline-flex items-center py-0.5 text-[#475467] underline font-medium hover:text-orange-600"
+                  >
                     Forgot your Password?
                   </button>
+                  <label className="inline-flex items-center gap-2 py-0.5 cursor-pointer select-none text-[#475467] font-medium">
+                    <input
+                      type="checkbox"
+                      id="rememberMe"
+                      className="check"
+                      checked={rememberMe}
+                      onChange={e => setRememberMe(e.target.checked)}
+                    />
+                    <span>Remember me?</span>
+                  </label>
                 </div>
                 <button type="submit" className="btn-primary" disabled={loginLoading}>
                   <span>{loginLoading ? 'Logging in…' : 'Login'}</span>
@@ -250,24 +294,24 @@ export default function LoginPage() {
           {/* Signup form */}
           {mode === 'signup' && (
             <div>
-              <h1 tabIndex={-1} className="text-[1.75rem] md:text-[2.5rem] font-extrabold text-[#475467] tracking-tight flex items-center gap-3">
-                Sign up na, Sis! <img src={leafColored} alt="" />
+              <h1 tabIndex={-1} className="text-[1.4rem] sm:text-[1.6rem] md:text-[2rem] font-extrabold text-[#475467] tracking-tight flex items-center gap-2">
+                Sign up na, Sis! <img src={leafColored} alt="" className="w-[14px] h-auto" />
               </h1>
-              <p className="mt-2 mb-5 text-sm text-gray-500 leading-relaxed">
+              <p className="mt-0.5 mb-2.5 sm:mt-1 sm:mb-3 text-[12px] sm:text-[13px] text-gray-500 leading-snug sm:leading-relaxed">
                 Welcome to our community! Explore collections and enjoy effortless shopping!
               </p>
 
-              <form className="space-y-3.5" noValidate onSubmit={handleSignup}>
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-3">
-                  <TextField id="firstName" label="Your First Name" placeholder="Juan" autoComplete="given-name"  {...field('firstName')} />
+              <form className="space-y-2" noValidate onSubmit={handleSignup}>
+                <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                  <TextField id="firstName" label="Your First Name" placeholder="Juan" autoComplete="given-name" {...field('firstName')} />
                   <TextField id="lastName"  label="Your Last Name"  placeholder="Dela Cruz" autoComplete="family-name" {...field('lastName')} />
                 </div>
                 <TextField id="signupEmail" label="Your Email" type="email" placeholder="name@example.com" autoComplete="email" {...field('email')} />
                 <PasswordField id="signupPassword"   label="Your Password"    autoComplete="new-password" {...field('password')} />
                 <PasswordField id="confirmPassword"  label="Confirm Password" autoComplete="new-password" {...field('confirmPassword')} />
 
-                <div className="flex flex-col items-center text-xs">
-                  <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer select-none text-gray-600 font-medium">
+                <div className="flex flex-col items-center text-[11px] sm:text-xs">
+                  <label className="inline-flex items-center gap-2 py-0.5 cursor-pointer select-none text-gray-600 font-medium">
                     <input
                       type="checkbox"
                       id="agreeTerms"
@@ -291,12 +335,12 @@ export default function LoginPage() {
           )}
 
           {/* Social logins */}
-          <div className="relative my-5 flex items-center justify-center">
+          <div className="relative my-2.5 sm:my-3 flex items-center justify-center">
             <div className="absolute inset-x-0 top-1/2 border-t border-gray-200" />
             <span className="relative px-4 bg-white text-[11px] text-gray-400 font-medium">or continue with</span>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
             <button type="button" className="btn-social" aria-label="Continue with Google">
               <GoogleIcon />
             </button>
@@ -309,16 +353,16 @@ export default function LoginPage() {
           </div>
 
           {mode === 'login' ? (
-            <p className="mt-4 text-center text-xs text-gray-500 font-medium">
+            <p className="mt-2 sm:mt-2.5 text-center text-xs text-gray-500 font-medium">
               Don't have an account?{' '}
-              <button type="button" onClick={() => setMode('signup')} className="inline-flex items-center min-h-[44px] px-1 text-orange-500 font-bold hover:underline">
+              <button type="button" onClick={() => setMode('signup')} className="login-link-btn inline-flex items-center px-1 text-orange-500 font-bold hover:underline">
                 Sign Up
               </button>
             </p>
           ) : (
-            <p className="mt-4 text-center text-xs text-gray-500 font-medium">
+            <p className="mt-2 sm:mt-2.5 text-center text-xs text-gray-500 font-medium">
               Already have an account?{' '}
-              <button type="button" onClick={() => setMode('login')} className="inline-flex items-center min-h-[44px] px-1 text-orange-500 font-bold hover:underline">
+              <button type="button" onClick={() => setMode('login')} className="login-link-btn inline-flex items-center px-1 text-orange-500 font-bold hover:underline">
                 Login
               </button>
             </p>

@@ -337,6 +337,30 @@
   .btn-social:hover { background: #cdd2e1; }
   .btn-social:active { transform: scale(.96); }
 
+  .check {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 1.0625rem;
+    height: 1.0625rem;
+    flex: none;
+    border: 1.5px solid #D0D5DD;
+    border-radius: 0.3125rem;
+    background-color: #fff;
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+  }
+  .check:hover { border-color: #FF884D; }
+  .check:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(255,125,60,.2); border-color: #FF884D; }
+  .check:checked {
+    border-color: #FF7E40;
+    background-color: #FF7E40;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5'/%3E%3C/svg%3E");
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 12px 12px;
+  }
+  .check.is-invalid { border-color: #f87171; background-color: rgba(254,242,242,.5); }
+
   .banner-surface {
     background:
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.16'/%3E%3C/svg%3E"),
@@ -648,10 +672,27 @@
   .checkout-aside { position: sticky; top: 110px; }
 
   /* ---- Profile page ---- */
+  .profile-page { max-width: 1400px; margin: 40px auto; padding: 0 clamp(14px,3vw,40px); }
   .profile-layout { display: grid; grid-template-columns: minmax(0,1fr) 280px; gap: 32px; align-items: start; }
   .profile-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
   .profile-mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .profile-aside { position: sticky; top: 100px; }
+  .profile-cover { height: 120px; background: linear-gradient(135deg, #FF9548 0%, #FF661A 55%); }
+
+  /* ---- Delivery status page ---- */
+  .delivery-page { max-width: 1100px; margin: 40px auto; padding: 0 clamp(14px,3vw,40px) 60px; }
+  .delivery-card { background: #fff; border: 1px solid #f0eade; border-radius: 16px; padding: 24px; }
+  .delivery-steps {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 0 18px;
+    padding: 0;
+    list-style: none;
+  }
+  .delivery-step { min-width: 0; }
+  .delivery-step-bar { height: 6px; border-radius: 999px; }
+  .delivery-step-label { margin-top: 6px; font-size: 11px; line-height: 1.25; }
 
   /* ---- Vouchers ---- */
   .btn-outline {
@@ -690,7 +731,20 @@
     .checkout-page { margin-top: 24px; }
   }
   @media (max-width: 640px) {
-    .profile-cols { grid-template-columns: minmax(0,1fr); }
+    .profile-page { margin: 20px auto; }
+    .profile-layout { gap: 18px; }
+    .profile-cols { grid-template-columns: minmax(0,1fr); gap: 22px; }
+    .profile-cover { height: 84px; }
+    .profile-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+    .profile-mini > div:first-child { grid-column: 1 / -1; }
+    .delivery-page { margin: 20px auto; padding-bottom: 24px; }
+    .delivery-card { padding: 16px; }
+    .delivery-steps { gap: 4px; margin-bottom: 16px; }
+    .delivery-step-label { font-size: 9.5px; line-height: 1.2; text-align: center; }
+    .checkout-page { margin: 20px auto 24px; }
+    .checkout-heading { margin-bottom: 16px !important; }
+    .checkout-layout input,
+    .checkout-layout select { min-height: 44px; padding: 10px 12px !important; }
     .cart-item { grid-template-columns: 64px minmax(0,1fr); grid-template-areas: "img info" "qty price"; row-gap: 10px; }
     .cart-item-img { width: 64px; height: 64px; grid-area: img; }
     .cart-item-info { grid-area: info; }
@@ -702,7 +756,6 @@
     .checkout-section { padding: 16px; }
     .checkout-section h2 { margin-bottom: 12px !important; }
     .co-grid { gap: 10px; }
-    .profile-mini { grid-template-columns: 1fr 1fr; }
     .auth-actions { gap: 5px; }
   }
 
@@ -1977,74 +2030,88 @@
   }
 }
 
-/* Customer login: keep the viewport fixed and scale the card to it. */
+/* Customer login & signup page */
 .login-page {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  width: 100%;
-  height: 100vh;
-  height: 100dvh;
-  min-height: 0;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  padding: clamp(8px, 2vw, 24px);
   font-family: 'Montserrat', sans-serif;
   background-color: #F4EEE3;
 }
-.login-page > main {
-  width: 100%;
-  height: min(760px, calc(100dvh - 2 * clamp(8px, 2vw, 24px)));
-  min-height: 0;
-  margin: 0;
-  overflow: hidden;
+.login-page .custom-input {
+  min-height: 2.5rem;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.875rem;
+  border-radius: 0.75rem;
 }
-.login-page .banner { height: 100%; min-height: 0 !important; }
-.login-page > main > section:last-child {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+.login-page .has-toggle .custom-input {
+  padding-right: 2.75rem;
+}
+.login-page .btn-primary {
+  min-height: 2.625rem;
+  padding: 0.6rem 1.25rem;
+  font-size: 0.9375rem;
+}
+.login-page .btn-social {
+  min-height: 2.375rem;
 }
 
 @media (max-width: 767px) {
-  .login-page { padding: 10px; }
-  .login-page > main {
-    height: calc(100dvh - 20px);
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: clamp(112px, 22dvh, 170px) minmax(0, 1fr);
-    gap: 0;
-    padding: 12px;
-    border-radius: 24px;
+  .login-page {
+    padding: 0 !important;
+    align-items: stretch;
+    background-color: #fff;
   }
-  .login-page .banner { height: auto; min-height: 0 !important; }
-  .login-page > main > section:last-child { padding: 12px 6px 8px; }
-  .login-page h1 { font-size: clamp(1.35rem, 6vw, 1.75rem); }
-  .login-page h1 img { width: 26px; height: 26px; }
-  .login-page > main > section:last-child > div > p { margin-top: 4px; margin-bottom: 12px; }
-  .login-page form { display: flex; flex-direction: column; gap: 10px; }
-  .login-page form > * + * { margin-top: 0 !important; }
-  .login-page > main > section:last-child > .relative { margin: 10px 0; }
-  .login-page > main > section:last-child > .grid { gap: 8px; }
-  .login-page > main > section:last-child > p { margin-top: 8px; }
-}
-
-@media (max-width: 767px) and (max-height: 700px) {
-  .login-page > main {
-    grid-template-rows: clamp(92px, 17dvh, 120px) minmax(0, 1fr);
+  .login-page [data-mode="login"] .banner {
+    min-height: 152px;
   }
-  .login-page > main > section:last-child { padding-top: 6px; padding-bottom: 4px; }
-  .login-page > main > section:last-child > div > p { margin-bottom: 8px; font-size: 12px; line-height: 1.35; }
-  .login-page .custom-input { min-height: 44px; padding-top: 9px; padding-bottom: 9px; }
-  .login-page .btn-primary { min-height: 44px; }
-  .login-page > main > section:last-child > .relative { margin: 6px 0; }
-  .login-page > main > section:last-child > p { margin-top: 4px; }
-}
-
-@media (max-width: 390px) and (max-height: 600px) {
-  .login-page > main { grid-template-rows: clamp(76px, 15dvh, 90px) minmax(0, 1fr); }
-  .login-page > main > section:last-child > div > p { display: none; }
-  .login-page > main > section:last-child > .relative { margin: 4px 0; }
+  .login-page [data-mode="signup"] .banner {
+    min-height: 92px;
+  }
+  .login-page .banner-surface {
+    border-radius: 0 0 24px 24px;
+    box-shadow: 0 8px 20px -6px rgba(230, 74, 0, 0.25);
+  }
+  .login-page [data-mode="login"] .brand-wordmark {
+    font-size: clamp(2.05rem, 9.2vw, 2.65rem);
+  }
+  .login-page [data-mode="login"] .brand-tagline {
+    font-size: clamp(0.84rem, 3.3vw, 0.96rem);
+  }
+  .login-page [data-mode="signup"] .brand-wordmark {
+    font-size: clamp(1.75rem, 8vw, 2.35rem);
+  }
+  .login-page [data-mode="signup"] .brand-tagline {
+    font-size: clamp(0.75rem, 3vw, 0.92rem);
+  }
+  .login-page .custom-input {
+    min-height: 2.5rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: 0.75rem;
+  }
+  .login-page [data-mode="login"] .custom-input {
+    min-height: 2.85rem;
+    padding: 0.625rem 0.9rem;
+  }
+  .login-page .pw-toggle {
+    width: 2.5rem;
+    height: 2.5rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+  .login-page .btn-primary {
+    min-height: 2.625rem;
+  }
+  .login-page [data-mode="login"] .btn-primary {
+    min-height: 2.9rem;
+  }
+  .login-page .btn-social {
+    min-height: 2.5rem;
+  }
+  .login-page [data-mode="login"] .btn-social {
+    min-height: 2.75rem;
+  }
+  .login-page .login-link-btn {
+    min-width: auto;
+    min-height: 28px;
+  }
 }

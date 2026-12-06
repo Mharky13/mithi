@@ -28,7 +28,7 @@ final class ApiRequest
         $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
         $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
         if ($contentType === 'application/json') {
-            if ($contentLength > 8192) {
+            if ($contentLength > 32768) {
                 throw new ApiException(413, 'Request is too large.');
             }
             $body = json_decode(file_get_contents('php://input'), true);
@@ -38,7 +38,7 @@ final class ApiRequest
             return $body;
         }
         if ($contentType === 'multipart/form-data') {
-            if ($contentLength > 5_300_000) {
+            if ($contentLength > 5_500_000) {
                 throw new ApiException(413, 'Request is too large.');
             }
             return $_POST;
@@ -54,7 +54,7 @@ final class JsonResponse
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
-        echo json_encode($body, JSON_UNESCAPED_SLASHES);
+        echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
 }
@@ -172,18 +172,34 @@ final class SessionManager
 
 final class AuthService
 {
+    private static bool $throttleTableChecked = false;
+
     public function __construct(
         private PDO $database,
         private SessionManager $sessions
     ) {
-        $this->database->exec(
-            'CREATE TABLE IF NOT EXISTS login_attempts (
-                bucket_key CHAR(64) NOT NULL PRIMARY KEY,
-                attempts INT UNSIGNED NOT NULL DEFAULT 0,
-                window_started_at DATETIME NOT NULL,
-                locked_until DATETIME NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
-        );
+        if (!self::$throttleTableChecked) {
+            $this->database->exec(
+                'CREATE TABLE IF NOT EXISTS login_attempts (
+                    bucket_key CHAR(64) NOT NULL PRIMARY KEY,
+                    attempts INT UNSIGNED NOT NULL DEFAULT 0,
+                    window_started_at DATETIME NOT NULL,
+                    locked_until DATETIME NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
+            );
+            self::$throttleTableChecked = true;
+        }
+    }
+
+    public static function formatFullName(?string $firstName, ?string $lastName): string
+    {
+        return trim(trim((string) $firstName) . ' ' . trim((string) $lastName));
+    }
+
+    public static function nextId(PDO $database, string $table): int
+    {
+        $statement = $database->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
+        return (int) ($statement ? $statement->fetchColumn() : 1);
     }
 
     public function beginLogin(string $identifier, string $password): ApiResult
@@ -191,7 +207,7 @@ final class AuthService
         $keys = $this->throttleKeys($identifier);
         $this->assertNotRateLimited($keys);
         $query = $this->database->prepare(
-            'SELECT id, name, email, password_hash, LOWER(role) AS role, LOWER(status) AS account_status FROM users WHERE email = :email LIMIT 1'
+            'SELECT id, first_name, last_name, email, password_hash, LOWER(role) AS role, LOWER(status) AS account_status FROM users WHERE email = :email LIMIT 1'
         );
         $query->execute(['email' => $identifier]);
         $user = $query->fetch();
@@ -220,11 +236,14 @@ final class AuthService
     {
         try {
             $this->database->beginTransaction();
+            $nextUserId = self::nextId($this->database, 'users');
             $insertUser = $this->database->prepare(
-                "INSERT INTO users (name, email, password_hash, phone, role) VALUES (:name, :email, :password_hash, :phone, :role)"
+                "INSERT INTO users (id, first_name, last_name, email, password_hash, phone, role) VALUES (:id, :first_name, :last_name, :email, :password_hash, :phone, :role)"
             );
             $insertUser->execute([
-                'name' => $firstName . ' ' . $lastName,
+                'id' => $nextUserId,
+                'first_name' => $firstName,
+                'last_name' => $lastName,
                 'email' => $email,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'phone' => $phone,
@@ -302,12 +321,284 @@ final class AuthService
 
     private function publicUser(array $user): array
     {
+        $firstName = (string) ($user['first_name'] ?? '');
+        $lastName = (string) ($user['last_name'] ?? '');
         return [
             'id' => (int) $user['id'],
-            'name' => $user['name'],
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'name' => self::formatFullName($firstName, $lastName),
             'email' => $user['email'],
             'role' => $user['role'],
         ];
+    }
+}
+
+final class ReviewsHandler
+{
+    public const MIN_CHARS = 4;
+    public const MAX_CHARS = 1000;
+
+    public function __construct(private PDO $database)
+    {
+    }
+
+    public function listReviews(int $productId, ?int $viewerId): array
+    {
+        if ($productId <= 0) {
+            throw new ApiException(422, 'Invalid product.');
+        }
+
+        $exists = $this->database->prepare("SELECT 1 FROM products WHERE id = :id AND status = 'active' LIMIT 1");
+        $exists->execute(['id' => $productId]);
+        if ($exists->fetchColumn() === false) {
+            throw new ApiException(404, 'Product not found.');
+        }
+
+        $updatedCol = $this->hasColumn('reviews', 'updated_at') ? 'r.updated_at' : 'NULL AS updated_at';
+        $imageCol = $this->hasColumn('reviews', 'image_url') ? 'r.image_url' : 'NULL AS image_url';
+
+        $stmt = $this->database->prepare("
+            SELECT r.id, r.product_id, r.user_id, r.rating, r.comment, {$imageCol}, r.created_at, {$updatedCol},
+                   u.first_name, u.last_name
+            FROM reviews r
+            INNER JOIN users u ON u.id = r.user_id
+            WHERE r.product_id = :product_id
+            ORDER BY r.created_at DESC, r.id DESC
+        ");
+        $stmt->execute(['product_id' => $productId]);
+        $rows = $stmt->fetchAll();
+
+        $sum = 0;
+        $reviews = [];
+        foreach ($rows as $row) {
+            $rating = (int) $row['rating'];
+            $sum += $rating;
+            $authorId = (int) $row['user_id'];
+            $fullName = AuthService::formatFullName(
+                (string) ($row['first_name'] ?? ''),
+                (string) ($row['last_name'] ?? '')
+            );
+
+            $reviews[] = [
+                'id' => (int) $row['id'],
+                'product_id' => (int) $row['product_id'],
+                'rating' => $rating,
+                'comment' => (string) $row['comment'],
+                'image_url' => $row['image_url'] !== null ? (string) $row['image_url'] : null,
+                'created_at' => (string) $row['created_at'],
+                'updated_at' => $row['updated_at'] !== null ? (string) $row['updated_at'] : null,
+                'author_name' => $fullName !== '' ? $fullName : 'Customer',
+                'is_owner' => $viewerId !== null && $viewerId > 0 && $viewerId === $authorId,
+            ];
+        }
+
+        $count = count($reviews);
+        return [
+            'success' => true,
+            'product_id' => $productId,
+            'average_rating' => $count > 0 ? round($sum / $count, 1) : 0.0,
+            'total_reviews' => $count,
+            'reviews' => $reviews,
+        ];
+    }
+
+    public function createReview(int $userId, array $request): array
+    {
+        $productId = filter_var($request['product_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($productId === false || $productId === null || $productId <= 0) {
+            throw new ApiException(422, 'Invalid product.');
+        }
+
+        [$rating, $comment] = $this->validateRatingAndComment($request);
+
+        $exists = $this->database->prepare("SELECT 1 FROM products WHERE id = :id AND status = 'active' LIMIT 1");
+        $exists->execute(['id' => $productId]);
+        if ($exists->fetchColumn() === false) {
+            throw new ApiException(404, 'Product not found.');
+        }
+
+        $imageUrl = $this->saveOptionalPhoto($_FILES['photo'] ?? null);
+        $hasImageUrl = $this->hasColumn('reviews', 'image_url');
+
+        try {
+            $reviewId = AuthService::nextId($this->database, 'reviews');
+            $cols = ['id', 'product_id', 'user_id', 'rating', 'comment', 'created_at'];
+            $vals = [':id', ':product_id', ':user_id', ':rating', ':comment', 'NOW()'];
+            $params = [
+                'id' => $reviewId,
+                'product_id' => (int) $productId,
+                'user_id' => $userId,
+                'rating' => $rating,
+                'comment' => $comment,
+            ];
+
+            if ($hasImageUrl) {
+                $cols[] = 'image_url';
+                $vals[] = ':image_url';
+                $params['image_url'] = $imageUrl;
+            }
+
+            $this->database->prepare(
+                'INSERT INTO reviews (' . implode(', ', $cols) . ') VALUES (' . implode(', ', $vals) . ')'
+            )->execute($params);
+        } catch (PDOException $error) {
+            if ((string) $error->getCode() === '23000') {
+                throw new ApiException(409, 'You already reviewed this product.');
+            }
+            throw $error;
+        }
+
+        return [
+            'success' => true,
+            'message' => 'Review posted.',
+            'review_id' => $reviewId,
+            'summary' => $this->listReviews((int) $productId, $userId),
+        ];
+    }
+
+    public function updateReview(int $userId, array $request): array
+    {
+        $reviewId = filter_var($request['review_id'] ?? $request['id'] ?? null, FILTER_VALIDATE_INT);
+        if ($reviewId === false || $reviewId === null || $reviewId <= 0) {
+            throw new ApiException(422, 'Invalid review.');
+        }
+
+        [$rating, $comment] = $this->validateRatingAndComment($request);
+
+        $find = $this->database->prepare('SELECT id, product_id, user_id FROM reviews WHERE id = :id LIMIT 1');
+        $find->execute(['id' => $reviewId]);
+        $row = $find->fetch();
+        if (!$row) {
+            throw new ApiException(404, 'Review not found.');
+        }
+        if ((int) $row['user_id'] !== $userId) {
+            throw new ApiException(403, 'You can only edit your own review.');
+        }
+
+        $imageUrl = $this->saveOptionalPhoto($_FILES['photo'] ?? null);
+        $sets = ['rating = :rating', 'comment = :comment'];
+        $params = [
+            'rating' => $rating,
+            'comment' => $comment,
+            'id' => (int) $reviewId,
+            'user_id' => $userId,
+        ];
+
+        if ($this->hasColumn('reviews', 'updated_at')) {
+            $sets[] = 'updated_at = NOW()';
+        }
+        if ($imageUrl !== null && $this->hasColumn('reviews', 'image_url')) {
+            $sets[] = 'image_url = :image_url';
+            $params['image_url'] = $imageUrl;
+        }
+
+        $this->database->prepare(
+            'UPDATE reviews SET ' . implode(', ', $sets) . ' WHERE id = :id AND user_id = :user_id'
+        )->execute($params);
+
+        return [
+            'success' => true,
+            'message' => 'Review updated.',
+            'review_id' => (int) $reviewId,
+            'summary' => $this->listReviews((int) $row['product_id'], $userId),
+        ];
+    }
+
+    public function deleteReview(int $userId, array $request): array
+    {
+        $reviewId = filter_var($request['review_id'] ?? $request['id'] ?? null, FILTER_VALIDATE_INT);
+        if ($reviewId === false || $reviewId === null || $reviewId <= 0) {
+            throw new ApiException(422, 'Invalid review.');
+        }
+
+        $find = $this->database->prepare('SELECT id, product_id, user_id FROM reviews WHERE id = :id LIMIT 1');
+        $find->execute(['id' => $reviewId]);
+        $row = $find->fetch();
+        if (!$row) {
+            throw new ApiException(404, 'Review not found.');
+        }
+        if ((int) $row['user_id'] !== $userId) {
+            throw new ApiException(403, 'You can only delete your own review.');
+        }
+
+        $this->database->prepare('DELETE FROM reviews WHERE id = :id AND user_id = :user_id')
+            ->execute(['id' => (int) $reviewId, 'user_id' => $userId]);
+
+        return [
+            'success' => true,
+            'message' => 'Review deleted.',
+            'review_id' => (int) $reviewId,
+            'summary' => $this->listReviews((int) $row['product_id'], $userId),
+        ];
+    }
+
+    /**
+     * @return array{0: int, 1: string}
+     */
+    private function validateRatingAndComment(array $request): array
+    {
+        $rating = filter_var($request['rating'] ?? null, FILTER_VALIDATE_INT);
+        if ($rating === false || $rating === null || $rating < 1 || $rating > 5) {
+            throw new ApiException(422, 'Choose a rating from 1 to 5 stars.');
+        }
+
+        $comment = is_string($request['comment'] ?? null) ? trim($request['comment']) : '';
+        $len = mb_strlen($comment);
+        if ($len < self::MIN_CHARS || $len > self::MAX_CHARS) {
+            throw new ApiException(422, 'Comment must be ' . self::MIN_CHARS . ' to ' . self::MAX_CHARS . ' characters.');
+        }
+
+        return [(int) $rating, $comment];
+    }
+
+    private function saveOptionalPhoto(?array $file): ?string
+    {
+        if ($file === null || ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            return null;
+        }
+        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+            throw new ApiException(422, 'Could not upload review photo.');
+        }
+        if (!isset($file['tmp_name'], $file['size']) || (int) $file['size'] < 1 || (int) $file['size'] > 5_242_880) {
+            throw new ApiException(422, 'The review photo must be 5 MB or smaller.');
+        }
+
+        $tmp = (string) $file['tmp_name'];
+        $mime = is_uploaded_file($tmp) ? (new finfo(FILEINFO_MIME_TYPE))->file($tmp) : false;
+        $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        $dimensions = @getimagesize($tmp);
+
+        if (
+            !is_string($mime)
+            || !isset($allowed[$mime])
+            || $dimensions === false
+            || $dimensions[0] < 1
+            || $dimensions[1] < 1
+            || $dimensions[0] > 8000
+            || $dimensions[1] > 8000
+        ) {
+            throw new ApiException(422, 'Use a valid JPEG, PNG, or WebP photo.');
+        }
+
+        $dir = __DIR__ . '/images/reviews';
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new ApiException(500, 'Could not prepare the review photo folder.');
+        }
+
+        $filename = bin2hex(random_bytes(16)) . '.' . $allowed[$mime];
+        $path = $dir . DIRECTORY_SEPARATOR . $filename;
+        if (!move_uploaded_file($tmp, $path)) {
+            throw new ApiException(500, 'Could not save the review photo.');
+        }
+
+        return '/api/images/reviews/' . $filename;
+    }
+
+    private function hasColumn(string $table, string $column): bool
+    {
+        $stmt = $this->database->query("SHOW COLUMNS FROM `{$table}` LIKE '{$column}'");
+        return $stmt !== false && $stmt->fetch() !== false;
     }
 }
 
@@ -373,48 +664,30 @@ final class LoginController extends ApiController
         if (in_array($action, ['store_follow_status', 'store_follow', 'store_message'], true)) {
             return $this->storeEngagement($action, $request);
         }
-        if ($action === 'review') {
+        if (in_array($action, ['review_list', 'review', 'review_update', 'review_delete'], true)) {
             $sessions = new SessionManager();
             $sessions->start();
-            $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-            if ($userId === false || $userId === null || $userId <= 0) {
-                throw new ApiException(401, 'Please log in to write a review.');
+            $viewerId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
+            $userId = ($viewerId !== false && $viewerId !== null && $viewerId > 0) ? (int) $viewerId : null;
+            $reviews = new ReviewsHandler(Database::connect());
+
+            if ($action === 'review_list') {
+                $productId = filter_var($request['product_id'] ?? ($_GET['product_id'] ?? null), FILTER_VALIDATE_INT);
+                return new ApiResult(
+                    200,
+                    $reviews->listReviews(($productId !== false && $productId !== null) ? (int) $productId : 0, $userId)
+                );
             }
-            $productId = filter_var($request['product_id'] ?? null, FILTER_VALIDATE_INT);
-            $rating = filter_var($request['rating'] ?? null, FILTER_VALIDATE_INT);
-            $comment = is_string($request['comment'] ?? null) ? trim($request['comment']) : '';
-            if ($productId === false || $productId === null || $productId <= 0) {
-                throw new ApiException(422, 'Invalid product.');
+            if ($userId === null) {
+                throw new ApiException(401, 'Please log in to manage reviews.');
             }
-            if ($rating === false || $rating === null || $rating < 1 || $rating > 5) {
-                throw new ApiException(422, 'Choose a rating from 1 to 5 stars.');
+            if ($action === 'review') {
+                return new ApiResult(201, $reviews->createReview($userId, $request));
             }
-            if (mb_strlen($comment) < 4 || mb_strlen($comment) > 1000) {
-                throw new ApiException(422, 'Comment must be 4 to 1000 characters.');
+            if ($action === 'review_update') {
+                return new ApiResult(200, $reviews->updateReview($userId, $request));
             }
-            $database = Database::connect();
-            $exists = $database->prepare("SELECT 1 FROM products WHERE id = :id AND status = 'active' LIMIT 1");
-            $exists->execute(['id' => $productId]);
-            if ($exists->fetchColumn() === false) {
-                throw new ApiException(404, 'Product not found.');
-            }
-            try {
-                $database->prepare(
-                    'INSERT INTO reviews (product_id, user_id, rating, comment, created_at)
-                     VALUES (:product_id, :user_id, :rating, :comment, NOW())'
-                )->execute([
-                    'product_id' => $productId,
-                    'user_id' => $userId,
-                    'rating' => $rating,
-                    'comment' => $comment,
-                ]);
-            } catch (PDOException $error) {
-                if ((string) $error->getCode() === '23000') {
-                    throw new ApiException(409, 'You already reviewed this product.');
-                }
-                throw $error;
-            }
-            return new ApiResult(201, ['success' => true, 'message' => 'Review posted.']);
+            return new ApiResult(200, $reviews->deleteReview($userId, $request));
         }
         if ($action === 'wishlist_add' || $action === 'wishlist_remove') {
             $sessions = new SessionManager();
@@ -436,14 +709,16 @@ final class LoginController extends ApiController
                 throw new ApiException(404, 'Product not found.');
             }
             if ($action === 'wishlist_add') {
+                $wishlistId = AuthService::nextId($database, 'wishlist');
                 $database->prepare(
-                    'INSERT INTO wishlist (user_id, product_id)
-                     SELECT :user_id, :product_id
+                    'INSERT INTO wishlist (id, user_id, product_id)
+                     SELECT :id, :user_id, :product_id
                      WHERE NOT EXISTS (
                          SELECT 1 FROM wishlist
                          WHERE user_id = :check_user_id AND product_id = :check_product_id
                      )'
                 )->execute([
+                    'id' => $wishlistId,
                     'user_id' => $userId,
                     'product_id' => $productId,
                     'check_user_id' => $userId,
@@ -471,12 +746,29 @@ final class LoginController extends ApiController
             if ($action === 'change_password') {
                 return $this->changePassword($database, (int) $userId, $request);
             }
-            $name = AuthValidator::name($request['name'] ?? null);
-            if ($name === null) {
-                throw new ApiException(422, 'Enter a name using letters only (up to 50 characters).');
+
+            $firstName = AuthValidator::name($request['first_name'] ?? $request['firstName'] ?? null);
+            $lastName = AuthValidator::name($request['last_name'] ?? $request['lastName'] ?? null);
+
+            if ($firstName === null || $lastName === null) {
+                $legacyName = AuthValidator::name($request['name'] ?? null);
+                if ($legacyName === null) {
+                    throw new ApiException(422, 'Enter a valid first and last name using letters only (up to 50 characters each).');
+                }
+                $parts = preg_split('/\s+/', $legacyName, 2) ?: [];
+                $firstName = $parts[0] ?? '';
+                $lastName = $parts[1] ?? '';
+                if ($firstName === '' || $lastName === '') {
+                    throw new ApiException(422, 'Enter both a first name and last name.');
+                }
             }
-            $database->prepare('UPDATE users SET name = :name WHERE id = :id')
-                ->execute(['name' => $name, 'id' => $userId]);
+
+            $database->prepare('UPDATE users SET first_name = :first_name, last_name = :last_name WHERE id = :id')
+                ->execute([
+                    'first_name' => $firstName,
+                    'last_name' => $lastName,
+                    'id' => $userId,
+                ]);
             $payload = $this->profilePayload($database, (int) $userId);
             $payload['message'] = 'Profile updated.';
             return new ApiResult(200, $payload);
@@ -502,6 +794,12 @@ final class LoginController extends ApiController
             throw new ApiException(422, 'Enter a valid email and password.');
         }
         return $this->authService()->beginLogin($identifier, $password);
+    }
+
+    private function tableColumns(PDO $database, string $table): array
+    {
+        $statement = $database->query("SHOW COLUMNS FROM `{$table}`");
+        return $statement === false ? [] : $statement->fetchAll(PDO::FETCH_COLUMN);
     }
 
     private function changePassword(PDO $database, int $userId, array $request): ApiResult
@@ -559,7 +857,6 @@ final class LoginController extends ApiController
 
         $database->beginTransaction();
         try {
-            // Orders are kept for seller/tax records; users.orders FK sets their user_id to NULL.
             $database->prepare(
                 'DELETE ci FROM cart_items ci INNER JOIN carts c ON c.id = ci.cart_id WHERE c.user_id = :id'
             )->execute(['id' => $userId]);
@@ -641,7 +938,7 @@ final class LoginController extends ApiController
     {
         Database::ensureProfileImage($database);
         $query = $database->prepare(
-            'SELECT id, name, email, phone, profile_image_url, LOWER(role) AS role, created_at
+            'SELECT id, first_name, last_name, email, phone, profile_image_url, LOWER(role) AS role, created_at
              FROM users WHERE id = :id LIMIT 1'
         );
         $query->execute(['id' => $userId]);
@@ -671,36 +968,65 @@ final class LoginController extends ApiController
         }
 
         $details = Database::ensureAddressDetails($database);
-        $addressColumns = 'label, full_name, phone, region, province, city, barangay, postal_code, street'
-            . ($details ? ', house_no, subdivision, landmark' : '');
+        $addressCols = $this->tableColumns($database, 'addresses');
+        $hasSplitName = in_array('first_name', $addressCols, true) && in_array('last_name', $addressCols, true);
+        $hasFullName = in_array('full_name', $addressCols, true);
+
+        $selectParts = ['label'];
+        if ($hasSplitName) {
+            $selectParts[] = 'first_name';
+            $selectParts[] = 'last_name';
+        }
+        if ($hasFullName) {
+            $selectParts[] = 'full_name';
+        }
+        $selectParts = array_merge($selectParts, ['phone', 'region', 'province', 'city', 'barangay', 'postal_code', 'street']);
+        if ($details) {
+            $selectParts = array_merge($selectParts, ['house_no', 'subdivision', 'landmark']);
+        }
+
         $addressQuery = $database->prepare(
-            "SELECT {$addressColumns}
-             FROM addresses WHERE user_id = :id ORDER BY is_default DESC, id DESC LIMIT 1"
+            'SELECT ' . implode(', ', $selectParts) . '
+             FROM addresses WHERE user_id = :id ORDER BY is_default DESC, id DESC LIMIT 1'
         );
         $addressQuery->execute(['id' => $userId]);
         $row = $addressQuery->fetch();
-        $address = $row === false ? null : [
-            'label' => $row['label'],
-            'full_name' => $row['full_name'],
-            'phone' => $row['phone'],
-            'region' => $row['region'],
-            'province' => $row['province'],
-            'city' => $row['city'],
-            'barangay' => $row['barangay'],
-            'postal_code' => (string) ($row['postal_code'] ?? ''),
-            'street' => $row['street'],
-            'house_no' => (string) ($row['house_no'] ?? ''),
-            'subdivision' => (string) ($row['subdivision'] ?? ''),
-            'landmark' => (string) ($row['landmark'] ?? ''),
-        ];
+        $address = null;
+        if ($row !== false) {
+            $addrFirst = (string) ($row['first_name'] ?? '');
+            $addrLast = (string) ($row['last_name'] ?? '');
+            $formattedName = $hasSplitName
+                ? AuthService::formatFullName($addrFirst, $addrLast)
+                : (string) ($row['full_name'] ?? '');
+            $address = [
+                'label' => $row['label'],
+                'first_name' => $addrFirst,
+                'last_name' => $addrLast,
+                'full_name' => $formattedName,
+                'phone' => $row['phone'],
+                'region' => $row['region'],
+                'province' => $row['province'],
+                'city' => $row['city'],
+                'barangay' => $row['barangay'],
+                'postal_code' => (string) ($row['postal_code'] ?? ''),
+                'street' => $row['street'],
+                'house_no' => (string) ($row['house_no'] ?? ''),
+                'subdivision' => (string) ($row['subdivision'] ?? ''),
+                'landmark' => (string) ($row['landmark'] ?? ''),
+            ];
+        }
 
         $phone = (string) ($user['phone'] ?? '');
+        $firstName = (string) ($user['first_name'] ?? '');
+        $lastName = (string) ($user['last_name'] ?? '');
 
         return [
             'success' => true,
             'user' => [
                 'id' => (int) $user['id'],
-                'name' => $user['name'],
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'name' => AuthService::formatFullName($firstName, $lastName),
                 'email' => $user['email'],
                 'phone' => $phone,
                 'profile_image_url' => $user['profile_image_url'],
@@ -776,15 +1102,21 @@ final class LoginController extends ApiController
         if ($message === '' || mb_strlen($message) > 1000) {
             throw new ApiException(422, 'Message must be between 1 and 1000 characters.');
         }
-        $senderQuery = $database->prepare('SELECT name FROM users WHERE id = :id LIMIT 1');
+        $senderQuery = $database->prepare('SELECT first_name, last_name FROM users WHERE id = :id LIMIT 1');
         $senderQuery->execute(['id' => $userId]);
-        $senderName = (string) $senderQuery->fetchColumn();
+        $senderRow = $senderQuery->fetch() ?: [];
+        $senderName = AuthService::formatFullName(
+            $senderRow['first_name'] ?? '',
+            $senderRow['last_name'] ?? ''
+        );
+        $notifId = AuthService::nextId($database, 'notifications');
         $database->prepare(
-            'INSERT INTO notifications (user_id, title, message, kind)
-             VALUES (:user_id, :title, :message, :kind)'
+            'INSERT INTO notifications (id, user_id, title, message, kind)
+             VALUES (:id, :user_id, :title, :message, :kind)'
         )->execute([
+            'id' => $notifId,
             'user_id' => (int) $store['owner_id'],
-            'title' => 'Message from ' . $senderName,
+            'title' => 'Message from ' . ($senderName !== '' ? $senderName : 'Customer'),
             'message' => $message,
             'kind' => 'system',
         ]);
@@ -825,9 +1157,11 @@ final class LoginController extends ApiController
             $database->prepare('UPDATE users SET phone = :phone WHERE id = :id')
                 ->execute(['phone' => $phone, 'id' => $userId]);
 
-            $nameQuery = $database->prepare('SELECT name FROM users WHERE id = :id LIMIT 1');
+            $nameQuery = $database->prepare('SELECT first_name, last_name FROM users WHERE id = :id LIMIT 1');
             $nameQuery->execute(['id' => $userId]);
-            $fullName = (string) $nameQuery->fetchColumn();
+            $nameRow = $nameQuery->fetch() ?: [];
+            $firstName = trim((string) ($nameRow['first_name'] ?? ''));
+            $lastName = trim((string) ($nameRow['last_name'] ?? ''));
 
             $existing = $database->prepare(
                 'SELECT id FROM addresses WHERE user_id = :id ORDER BY is_default DESC, id DESC LIMIT 1'
@@ -835,18 +1169,12 @@ final class LoginController extends ApiController
             $existing->execute(['id' => $userId]);
             $addressId = $existing->fetchColumn();
             $details = Database::ensureAddressDetails($database);
+            $addressCols = $this->tableColumns($database, 'addresses');
+            $hasSplitName = in_array('first_name', $addressCols, true) && in_array('last_name', $addressCols, true);
 
             if ($addressId !== false) {
-                $sets = 'full_name = :full_name, phone = :phone, region = :region, province = :province,
-                         city = :city, barangay = :barangay, postal_code = :postal_code, street = :street,
-                         is_default = 1';
-                if ($details) {
-                    $sets .= ', house_no = NULL, subdivision = NULL, landmark = NULL';
-                }
-                $database->prepare(
-                    "UPDATE addresses SET {$sets} WHERE id = :id AND user_id = :user_id"
-                )->execute([
-                    'full_name' => $fullName,
+                $assignments = [];
+                $params = [
                     'phone' => $phone,
                     'region' => $data['region'],
                     'province' => $data['province'],
@@ -856,15 +1184,36 @@ final class LoginController extends ApiController
                     'street' => $data['street'],
                     'id' => $addressId,
                     'user_id' => $userId,
-                ]);
-            } else {
+                ];
+                if ($hasSplitName) {
+                    $assignments[] = 'first_name = :first_name';
+                    $assignments[] = 'last_name = :last_name';
+                    $params['first_name'] = $firstName;
+                    $params['last_name'] = $lastName;
+                }
+                $assignments[] = 'phone = :phone';
+                $assignments[] = 'region = :region';
+                $assignments[] = 'province = :province';
+                $assignments[] = 'city = :city';
+                $assignments[] = 'barangay = :barangay';
+                $assignments[] = 'postal_code = :postal_code';
+                $assignments[] = 'street = :street';
+                $assignments[] = 'is_default = 1';
+                if ($details) {
+                    $assignments[] = 'house_no = NULL';
+                    $assignments[] = 'subdivision = NULL';
+                    $assignments[] = 'landmark = NULL';
+                }
                 $database->prepare(
-                    "INSERT INTO addresses
-                        (user_id, label, full_name, phone, region, province, city, barangay, postal_code, street, is_default)
-                     VALUES (:user_id, 'Home', :full_name, :phone, :region, :province, :city, :barangay, :postal_code, :street, 1)"
-                )->execute([
+                    'UPDATE addresses SET ' . implode(', ', $assignments) . ' WHERE id = :id AND user_id = :user_id'
+                )->execute($params);
+            } else {
+                $newAddressId = AuthService::nextId($database, 'addresses');
+                $columns = ['id', 'user_id', 'label'];
+                $placeholders = [':id', ':user_id', "'Home'"];
+                $params = [
+                    'id' => $newAddressId,
                     'user_id' => $userId,
-                    'full_name' => $fullName,
                     'phone' => $phone,
                     'region' => $data['region'],
                     'province' => $data['province'],
@@ -872,7 +1221,20 @@ final class LoginController extends ApiController
                     'barangay' => $data['barangay'],
                     'postal_code' => $data['postal_code'],
                     'street' => $data['street'],
-                ]);
+                ];
+                if ($hasSplitName) {
+                    $columns[] = 'first_name';
+                    $columns[] = 'last_name';
+                    $placeholders[] = ':first_name';
+                    $placeholders[] = ':last_name';
+                    $params['first_name'] = $firstName;
+                    $params['last_name'] = $lastName;
+                }
+                $columns = array_merge($columns, ['phone', 'region', 'province', 'city', 'barangay', 'postal_code', 'street', 'is_default']);
+                $placeholders = array_merge($placeholders, [':phone', ':region', ':province', ':city', ':barangay', ':postal_code', ':street', '1']);
+                $database->prepare(
+                    'INSERT INTO addresses (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')'
+                )->execute($params);
             }
 
             $database->commit();

@@ -215,9 +215,28 @@ const FIELD_LABEL = {
   marginBottom: 8,
 };
 
+const MAX_REVIEW_IMAGE_BYTES = 2 * 1024 * 1024;
+
+async function postAuthReview(payload) {
+  const response = await fetch('/api/login.php', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.success === false) {
+    const err = new Error(data.message || 'Review request failed.');
+    err.status = response.status;
+    throw err;
+  }
+  return data;
+}
+
 function ProductDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const reviewFileInputRef = useRef(null);
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -233,7 +252,58 @@ function ProductDetailPage() {
   const [related, setRelated] = useState([]);
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewText, setReviewText] = useState('');
+  const [reviewImage, setReviewImage] = useState('');
+  const [editingReviewId, setEditingReviewId] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [userCarts, setUserCarts] = useState([]);
+  const [cartModalOpen, setCartModalOpen] = useState(false);
+  const [newCartName, setNewCartName] = useState('');
+  const [creatingCart, setCreatingCart] = useState(false);
+
+  async function refreshProductAndReviews(productId) {
+    const res = await catalogApi.product(productId);
+    const found = res.data?.[0];
+    if (!found) return null;
+
+    let mergedReviews = found.reviews || [];
+    let summary = found.review_summary || {
+      count: found.review_count ?? 0,
+      average: found.rating ?? 0,
+    };
+
+    try {
+      const listRes = await postAuthReview({ action: 'review_list', product_id: Number(found.id) });
+      if (Array.isArray(listRes.reviews)) {
+        const ownerById = new Map(listRes.reviews.map(r => [Number(r.id), Boolean(r.is_owner)]));
+        const imageById = new Map(listRes.reviews.map(r => [Number(r.id), r.image_url || '']));
+        mergedReviews = (found.reviews || listRes.reviews).map(r => ({
+          ...r,
+          reviewer: r.reviewer || r.author_name || 'Customer',
+          image_url: r.image_url || imageById.get(Number(r.id)) || null,
+          is_owner: ownerById.get(Number(r.id)) ?? Boolean(r.is_owner),
+        }));
+      }
+      if (typeof listRes.total_reviews === 'number') {
+        summary = {
+          count: listRes.total_reviews,
+          average: Number(listRes.average_rating ?? summary.average ?? 0),
+        };
+      }
+    } catch {
+      // Keep product endpoint reviews if review_list is unavailable
+    }
+
+    const updatedProduct = {
+      ...found,
+      rating: summary.average,
+      review_count: summary.count,
+      reviews: mergedReviews,
+      review_summary: summary,
+    };
+    setProduct(updatedProduct);
+    setRelated(res.related || []);
+    return updatedProduct;
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -246,16 +316,17 @@ function ProductDetailPage() {
     setLogoBroken(false);
     setReviewRating(0);
     setReviewText('');
-    catalogApi.product(id)
-      .then(res => {
+    setReviewImage('');
+    if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
+    setEditingReviewId(null);
+
+    refreshProductAndReviews(id)
+      .then(found => {
         if (cancelled) return;
-        const found = res.data?.[0];
         if (!found) {
           setNotFound(true);
           return;
         }
-        setProduct(found);
-        setRelated(res.related || []);
         authApi.profile()
           .then(profile => {
             if (!cancelled) {
@@ -301,19 +372,20 @@ function ProductDetailPage() {
   const currentImage = gallery[Math.min(activeImage, Math.max(0, gallery.length - 1))];
   const wishlisted = wishlistState.productId === Number(product?.id) && wishlistState.saved;
 
-  async function handleCart(buyNow) {
-    if (!product || busy) return;
-    if (variants.length > 0 && !selectedVariant) {
-      setToast({ message: 'Choose an option first.', type: 'info' });
-      return;
-    }
-    if (available <= 0) {
-      setToast({ message: 'This item is out of stock.', type: 'info' });
-      return;
-    }
+  async function executeAddToCart(buyNow, targetCartId = null) {
     setBusy(true);
     try {
-      const cart = await cartApi.add(product.id, qty, selectedVariant ? selectedVariant.id : null);
+      const cart = await cartApi.add(
+        product.id,
+        qty,
+        selectedVariant ? selectedVariant.id : null,
+        targetCartId
+      );
+      if (Array.isArray(cart?.data?.carts)) {
+        setUserCarts(cart.data.carts);
+        const totalBadge = cart.data.carts.reduce((sum, c) => sum + Number(c.item_count || 0), 0);
+        window.dispatchEvent(new CustomEvent('mithi:cart', { detail: { count: totalBadge } }));
+      }
       if (buyNow) {
         const cartItem = (cart.data?.items || []).find(item =>
           Number(item.product_id) === Number(product.id)
@@ -322,10 +394,15 @@ function ProductDetailPage() {
         if (!cartItem) {
           throw new Error('The product was added, but could not be found in your cart. Please check out from your cart.');
         }
-        navigate('/checkout', { state: { cartItemIds: [Number(cartItem.cart_item_id)] } });
+        navigate('/checkout', { state: { cartItemIds: [Number(cartItem.cart_item_id)], cartId: targetCartId } });
         return;
       }
-      setToast({ message: `${product.name} added to cart.`, type: 'success' });
+      const chosenCart = (cart?.data?.carts || userCarts).find(c => Number(c.id) === Number(targetCartId));
+      setCartModalOpen(false);
+      setToast({
+        message: chosenCart ? `${product.name} added to ${chosenCart.name}.` : `${product.name} added to cart.`,
+        type: 'success',
+      });
     } catch (err) {
       if (err.status === 401) {
         stagePendingCart(product);
@@ -336,6 +413,55 @@ function ProductDetailPage() {
       }
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleCart(buyNow) {
+    if (!product || busy) return;
+    if (variants.length > 0 && !selectedVariant) {
+      setToast({ message: 'Choose an option first.', type: 'info' });
+      return;
+    }
+    if (available <= 0) {
+      setToast({ message: 'This item is out of stock.', type: 'info' });
+      return;
+    }
+    if (buyNow) {
+      await executeAddToCart(true, null);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await cartApi.get();
+      setUserCarts(res?.data?.carts || []);
+      setNewCartName('');
+      setCartModalOpen(true);
+    } catch (err) {
+      if (err.status === 401) {
+        stagePendingCart(product);
+        setToast({ message: `Log in and we'll drop ${product.name} straight into your cart.`, type: 'info' });
+        setTimeout(() => navigate('/login'), 700);
+      } else {
+        setToast({ message: err.message, type: 'error' });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateCartAndAdd(e) {
+    e.preventDefault();
+    if (!newCartName.trim() || creatingCart) return;
+    setCreatingCart(true);
+    try {
+      const created = await cartApi.createCart(newCartName.trim());
+      const createdId = created?.data?.active_cart_id;
+      if (Array.isArray(created?.data?.carts)) setUserCarts(created.data.carts);
+      await executeAddToCart(false, createdId);
+    } catch (err) {
+      setToast({ message: err.message || 'Could not create cart.', type: 'error' });
+    } finally {
+      setCreatingCart(false);
     }
   }
 
@@ -366,6 +492,49 @@ function ProductDetailPage() {
     }
   }
 
+  function handleReviewImageChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setToast({ message: 'Please select an image file (JPG, PNG, or WEBP).', type: 'info' });
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_REVIEW_IMAGE_BYTES) {
+      setToast({ message: 'Review photo must be 2 MB or smaller.', type: 'info' });
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setReviewImage(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function clearReviewImage() {
+    setReviewImage('');
+    if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
+  }
+
+  function startEditReview(rv) {
+    setEditingReviewId(Number(rv.id));
+    setReviewRating(Number(rv.rating) || 5);
+    setReviewText(rv.comment || '');
+    setReviewImage(rv.image_url || '');
+    if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
+  }
+
+  function cancelEditReview() {
+    setEditingReviewId(null);
+    setReviewRating(0);
+    setReviewText('');
+    setReviewImage('');
+    if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
+  }
+
   async function submitReview() {
     if (!product || reviewBusy) return;
     if (reviewRating < 1) {
@@ -379,17 +548,54 @@ function ProductDetailPage() {
     }
     setReviewBusy(true);
     try {
-      await authApi.review(product.id, reviewRating, comment);
-      const res = await catalogApi.product(id);
-      const found = res.data?.[0];
-      if (found) setProduct(found);
-      setRelated(res.related || []);
-      setReviewRating(0);
-      setReviewText('');
-      setToast({ message: 'Thanks! Your review is now live.', type: 'success' });
+      if (editingReviewId) {
+        await postAuthReview({
+          action: 'review_update',
+          review_id: editingReviewId,
+          rating: reviewRating,
+          comment,
+          image_url: reviewImage || null,
+        });
+        await refreshProductAndReviews(id);
+        cancelEditReview();
+        setToast({ message: 'Review updated.', type: 'success' });
+      } else {
+        await postAuthReview({
+          action: 'review',
+          product_id: Number(product.id),
+          rating: reviewRating,
+          comment,
+          image_url: reviewImage || null,
+        });
+        await refreshProductAndReviews(id);
+        cancelEditReview();
+        setToast({ message: 'Thanks! Your review is now live.', type: 'success' });
+      }
     } catch (err) {
       if (err.status === 401) {
         setToast({ message: 'Log in to write a review.', type: 'info' });
+        setTimeout(() => navigate('/login'), 700);
+      } else {
+        setToast({ message: err.message, type: 'error' });
+      }
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
+  async function deleteReview(reviewId) {
+    if (!product || reviewBusy) return;
+    setReviewBusy(true);
+    try {
+      await postAuthReview({ action: 'review_delete', review_id: Number(reviewId) });
+      await refreshProductAndReviews(id);
+      if (Number(editingReviewId) === Number(reviewId)) {
+        cancelEditReview();
+      }
+      setToast({ message: 'Review deleted.', type: 'info' });
+    } catch (err) {
+      if (err.status === 401) {
+        setToast({ message: 'Log in to delete a review.', type: 'info' });
         setTimeout(() => navigate('/login'), 700);
       } else {
         setToast({ message: err.message, type: 'error' });
@@ -684,8 +890,8 @@ function ProductDetailPage() {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: 20, alignItems: 'start' }}>
-            <div style={{ background: '#faf7ee', border: '1px solid #efe6d4', borderRadius: 14, padding: 16 }}>
-              <div style={FIELD_LABEL}>Write a review</div>
+            <div style={{ minWidth: 0, background: '#faf7ee', border: '1px solid #efe6d4', borderRadius: 14, padding: 16 }}>
+              <div style={FIELD_LABEL}>{editingReviewId ? 'Edit your review' : 'Write a review'}</div>
               <div style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
                 {[1, 2, 3, 4, 5].map(star => (
                   <button
@@ -693,7 +899,7 @@ function ProductDetailPage() {
                     type="button"
                     onClick={() => setReviewRating(star)}
                     aria-label={`${star} star${star > 1 ? 's' : ''}`}
-                    style={{ fontSize: 26, lineHeight: 1, color: star <= reviewRating ? 'var(--orange)' : '#ddd2bb', padding: 2, cursor: 'pointer' }}
+                    style={{ fontSize: 26, lineHeight: 1, color: star <= reviewRating ? 'var(--orange)' : '#ddd2bb', padding: 2, cursor: 'pointer', background: 'none', border: 0 }}
                   >
                     ★
                   </button>
@@ -706,21 +912,84 @@ function ProductDetailPage() {
                 rows={4}
                 placeholder="Share what you liked about this product…"
                 className="custom-input"
-                style={{ resize: 'vertical', marginBottom: 10 }}
+                style={{ resize: 'vertical', marginBottom: 6, width: '100%', boxSizing: 'border-box' }}
               />
-              <button type="button" className="buy" onClick={submitReview} disabled={reviewBusy} style={{ opacity: reviewBusy ? 0.6 : 1 }}>
-                Post review
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '6px 12px',
+                    borderRadius: 999,
+                    border: '1px solid #eadfc9',
+                    background: '#fff',
+                    color: 'var(--slate-d)',
+                    font: "600 12px/1 'Montserrat', sans-serif",
+                    cursor: reviewBusy ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  <span>+ Add picture</span>
+                  <input
+                    ref={reviewFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    disabled={reviewBusy}
+                    onChange={handleReviewImageChange}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {reviewText.trim().length}/1000
+                </span>
+              </div>
+
+              {reviewImage && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, padding: 8, background: '#fff', borderRadius: 12, border: '1px solid #eadfc9' }}>
+                  <img
+                    src={reviewImage}
+                    alt="Selected review preview"
+                    style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', flex: 'none' }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0, fontSize: 11, color: 'var(--muted)' }}>
+                    Photo attached (max 2 MB)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearReviewImage}
+                    disabled={reviewBusy}
+                    style={{ background: 'none', border: 0, color: '#c0392b', fontSize: 11, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <button type="button" className="buy" onClick={submitReview} disabled={reviewBusy} style={{ opacity: reviewBusy ? 0.6 : 1 }}>
+                  {editingReviewId ? 'Update review' : 'Post review'}
+                </button>
+                {editingReviewId && (
+                  <button
+                    type="button"
+                    onClick={cancelEditReview}
+                    disabled={reviewBusy}
+                    style={{ background: 'none', border: 0, color: 'var(--muted)', fontSize: 12, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div>
+            <div style={{ minWidth: 0 }}>
               {(product.reviews || []).length === 0 ? (
                 <div style={{ border: '1px dashed #e3d8c2', borderRadius: 14, padding: '28px 18px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
                   No comments yet — be the first to share your experience with this product.
                 </div>
               ) : (
                 product.reviews.map(rv => (
-                  <article key={rv.id} style={{ padding: '12px 0', borderBottom: '1px solid #f5efe2' }}>
+                  <article key={rv.id} style={{ padding: '12px 0', borderBottom: '1px solid #f5efe2', minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
                       <span style={{ width: 34, height: 34, borderRadius: '50%', background: 'var(--orange-l)', color: 'var(--orange-d)', display: 'grid', placeItems: 'center', font: "700 12px/1 'Montserrat', sans-serif", flex: 'none' }}>
                         {initials(rv.reviewer)}
@@ -729,13 +998,43 @@ function ProductDetailPage() {
                         <div style={{ font: "600 13px/1.3 'Montserrat', sans-serif", color: 'var(--slate-d)' }}>{rv.reviewer}</div>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>{reviewDate(rv.created_at)}</div>
                       </div>
-                      <span style={{ color: 'var(--orange)', fontSize: 13, letterSpacing: 1 }}>
+                      <span style={{ color: 'var(--orange)', fontSize: 13, letterSpacing: 1, flex: 'none' }}>
                         {[1, 2, 3, 4, 5].map(star => (
                           <span key={star} style={{ opacity: star <= rv.rating ? 1 : 0.25 }}>★</span>
                         ))}
                       </span>
                     </div>
-                    <p style={{ fontSize: 13, color: 'var(--slate-d)', lineHeight: 1.7, margin: 0 }}>{rv.comment}</p>
+                    <p style={{ fontSize: 13, color: 'var(--slate-d)', lineHeight: 1.7, margin: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                      {rv.comment}
+                    </p>
+                    {rv.image_url && (
+                      <img
+                        src={rv.image_url}
+                        alt={`Review photo by ${rv.reviewer}`}
+                        loading="lazy"
+                        style={{ marginTop: 8, maxHeight: 150, borderRadius: 10, objectFit: 'cover', border: '1px solid #f0eade' }}
+                      />
+                    )}
+                    {rv.is_owner && (
+                      <div style={{ display: 'flex', gap: 12, marginTop: 6 }}>
+                        <button
+                          type="button"
+                          onClick={() => startEditReview(rv)}
+                          disabled={reviewBusy}
+                          style={{ background: 'none', border: 0, padding: 0, fontSize: 11, fontWeight: 700, color: 'var(--orange-d)', cursor: 'pointer', textDecoration: 'underline' }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteReview(rv.id)}
+                          disabled={reviewBusy}
+                          style={{ background: 'none', border: 0, padding: 0, fontSize: 11, fontWeight: 700, color: '#c0392b', cursor: 'pointer', textDecoration: 'underline' }}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
                   </article>
                 ))
               )}
@@ -785,6 +1084,90 @@ function ProductDetailPage() {
       <main className="product-detail-page" style={{ maxWidth: 1200, margin: '32px auto', padding: '0 clamp(14px,3vw,40px) 60px' }}>
         {body}
       </main>
+            {cartModalOpen && product && (
+        <div
+          onClick={() => !busy && setCartModalOpen(false)}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(16, 24, 40, 0.55)',
+            display: 'grid', placeItems: 'center', padding: 16, zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: '100%', maxWidth: 420, background: '#fff', borderRadius: 20,
+              border: '1px solid #f0eade', padding: 24, boxShadow: '0 20px 40px rgba(0,0,0,0.18)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h3 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 18, fontWeight: 800, color: 'var(--slate)', margin: 0 }}>
+                Choose a Cart
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCartModalOpen(false)}
+                disabled={busy}
+                style={{ background: 'none', border: 0, fontSize: 18, color: 'var(--muted)', cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 16px' }}>
+              Select where to add <strong style={{ color: 'var(--slate-d)' }}>{product.name}</strong> ({qty}×):
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+              {userCarts.map(c => (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => executeAddToCart(false, c.id)}
+                  style={{
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                    padding: '12px 14px', borderRadius: 12, border: '1px solid #eadfc9',
+                    background: '#fffaf5', cursor: 'pointer', textAlign: 'left',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--slate)' }}>{c.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      {c.item_count} item{Number(c.item_count) === 1 ? '' : 's'} · {peso(c.total || 0)}
+                    </div>
+                  </div>
+                  <span style={{ color: 'var(--orange-d)', fontWeight: 700, fontSize: 13 }}>Add ›</span>
+                </button>
+              ))}
+            </div>
+            {userCarts.length < 6 && (
+              <form onSubmit={handleCreateCartAndAdd} style={{ borderTop: '1px solid #f0eade', paddingTop: 14 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--slate)', marginBottom: 6 }}>
+                  Or create a new cart &amp; add:
+                </label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    placeholder="e.g. Next Payday, Gifts"
+                    value={newCartName}
+                    onChange={e => setNewCartName(e.target.value)}
+                    disabled={busy || creatingCart}
+                    className="custom-input"
+                    style={{ flex: 1, padding: '8px 12px', fontSize: 13 }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy || creatingCart || !newCartName.trim()}
+                    className="buy"
+                    style={{ padding: '8px 14px', fontSize: 13 }}
+                  >
+                    {creatingCart ? 'Adding…' : 'Create'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
       <Footer />
     </>
   );
@@ -988,7 +1371,7 @@ function ShopPage() {
                   {review.product_name}
                 </button>
               </div>
-              <p style={{ fontSize: 13, color: 'var(--slate-d)', lineHeight: 1.65, margin: 0 }}>{review.comment}</p>
+              <p style={{ fontSize: 13, color: 'var(--slate-d)', lineHeight: 1.65, margin: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{review.comment}</p>
             </article>
           ))}
         </section>
@@ -1029,6 +1412,7 @@ function ShopPage() {
           </form>
         </div>
       )}
+
       <Footer />
     </>
   );

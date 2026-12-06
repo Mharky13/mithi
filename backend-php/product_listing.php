@@ -9,6 +9,43 @@ function productListingParam(string $key, string $default = ''): string
     return is_string($value) ? trim($value) : $default;
 }
 
+function formatReviewerName(?string $firstName, ?string $lastName): string
+{
+    $full = trim(trim((string) $firstName) . ' ' . trim((string) $lastName));
+    return $full !== '' ? $full : 'Customer';
+}
+
+function reviewOptionalColumns(PDO $pdo): array
+{
+    static $cache = null;
+    if ($cache !== null) {
+        return $cache;
+    }
+
+    $hasUpdatedAt = false;
+    $hasImageUrl = false;
+    try {
+        $stmt = $pdo->query('SHOW COLUMNS FROM `reviews`');
+        if ($stmt !== false) {
+            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $col) {
+                if ($col === 'updated_at') {
+                    $hasUpdatedAt = true;
+                } elseif ($col === 'image_url') {
+                    $hasImageUrl = true;
+                }
+            }
+        }
+    } catch (Throwable) {
+        // Keep defaults if column inspection is unavailable
+    }
+
+    $cache = [
+        'updated_at' => $hasUpdatedAt,
+        'image_url' => $hasImageUrl,
+    ];
+    return $cache;
+}
+
 $keyword = productListingParam('q');
 $regionInput = productListingParam('region');
 $excludeRegionsRaw = productListingParam('exclude_regions');
@@ -163,8 +200,12 @@ if (!$queryFailed && $storeIdParam !== '') {
             'image' => $row['image'],
         ], $productsStmt->fetchAll());
 
+        $revCols = reviewOptionalColumns($pdo);
+        $updatedSql = $revCols['updated_at'] ? 'r.updated_at' : 'NULL AS updated_at';
+        $imageSql = $revCols['image_url'] ? 'r.image_url' : 'NULL AS image_url';
+
         $reviewsStmt = $pdo->prepare("
-            SELECT r.id, r.rating, r.comment, r.created_at, u.name AS reviewer,
+            SELECT r.id, r.rating, r.comment, {$imageSql}, r.created_at, {$updatedSql}, u.first_name, u.last_name,
                    p.id AS product_id, p.name AS product_name
             FROM reviews r
             INNER JOIN products p ON p.id = r.product_id
@@ -177,8 +218,10 @@ if (!$queryFailed && $storeIdParam !== '') {
             'id' => (int) $row['id'],
             'rating' => (int) $row['rating'],
             'comment' => $row['comment'],
-            'reviewer' => $row['reviewer'],
+            'image_url' => $row['image_url'] !== null ? (string) $row['image_url'] : null,
+            'reviewer' => formatReviewerName($row['first_name'] ?? '', $row['last_name'] ?? ''),
             'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'] !== null ? (string) $row['updated_at'] : null,
             'product_id' => (int) $row['product_id'],
             'product_name' => $row['product_name'],
         ], $reviewsStmt->fetchAll());
@@ -243,7 +286,7 @@ if (!$queryFailed && $productIdParam !== '') {
                 {$detailPriceSql} AS effective_price,
                 (SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0) FROM inventory i WHERE i.product_id = p.id) AS stock
             FROM products p
-            INNER JOIN categories c ON c.id = p.category_id
+            LEFT JOIN categories c ON c.id = p.category_id
             INNER JOIN stores s ON s.id = p.store_id
             WHERE p.id = :id AND p.status = 'active'
             LIMIT 1");
@@ -288,8 +331,12 @@ if (!$queryFailed && $productIdParam !== '') {
             'stock' => (int) $row['stock'],
         ], $variantStmt->fetchAll());
 
+        $revCols = reviewOptionalColumns($pdo);
+        $updatedSql = $revCols['updated_at'] ? 'r.updated_at' : 'NULL AS updated_at';
+        $imageSql = $revCols['image_url'] ? 'r.image_url' : 'NULL AS image_url';
+
         $reviewStmt = $pdo->prepare("
-            SELECT r.id, r.rating, r.comment, r.created_at, u.name AS reviewer
+            SELECT r.id, r.rating, r.comment, {$imageSql}, r.created_at, {$updatedSql}, u.first_name, u.last_name
             FROM reviews r
             INNER JOIN users u ON u.id = r.user_id
             WHERE r.product_id = :id
@@ -300,8 +347,10 @@ if (!$queryFailed && $productIdParam !== '') {
             'id' => (int) $row['id'],
             'rating' => (int) $row['rating'],
             'comment' => $row['comment'],
-            'reviewer' => $row['reviewer'],
+            'image_url' => $row['image_url'] !== null ? (string) $row['image_url'] : null,
+            'reviewer' => formatReviewerName($row['first_name'] ?? '', $row['last_name'] ?? ''),
             'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'] !== null ? (string) $row['updated_at'] : null,
         ], $reviewStmt->fetchAll());
 
         $summaryStmt = $pdo->prepare(
@@ -510,7 +559,7 @@ if (!$queryFailed) {
 
     $fromSql = "
         FROM products p
-        INNER JOIN categories c ON c.id = p.category_id
+        LEFT JOIN categories c ON c.id = p.category_id
         INNER JOIN stores s ON s.id = p.store_id
         LEFT JOIN (
             SELECT product_id, COUNT(*) AS live_review_count, AVG(rating) AS live_rating
