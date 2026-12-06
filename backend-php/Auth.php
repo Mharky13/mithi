@@ -299,8 +299,9 @@ final class AuthService
         }
 
         $this->clearLoginAttempts($keys);
-        $this->sessions->completeLogin((int) $user['id'], $user['role']);
-        return new ApiResult(200, ['success' => true, 'user' => $this->publicUser($user)]);
+        $token = $this->sessions->completeLogin((int) $user['id'], $user['role']);
+        return new ApiResult(200, ['success' => true, 'token' => $token, 'user' => $this->publicUser($user)]);
+
     }
 
     public function signup(
