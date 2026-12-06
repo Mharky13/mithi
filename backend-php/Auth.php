@@ -341,7 +341,22 @@ final class AuthService
             }
             throw $error;
         }
-        return new ApiResult(201, ['success' => true, 'message' => 'Account created.']);
+        $token = $this->sessions->completeLogin((int) $nextUserId, $role);
+return new ApiResult(201, [
+    'success' => true,
+    'message' => 'Account created.',
+    'token' => $token,
+    'user' => [
+        'id' => (int) $nextUserId,
+        'first_name' => $firstName,
+        'last_name' => $lastName,
+        'name' => self::formatFullName($firstName, $lastName),
+        'email' => $email,
+        'phone' => $phone,
+        'role' => $role,
+    ],
+]);
+
     }
 
     private function throttleKeys(string $identifier): array
