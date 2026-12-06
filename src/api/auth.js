@@ -3,7 +3,7 @@
  * Vite proxies /api/* to the PHP server on port 8000.
  */
 
-const API_BASE = import.meta.env.VITE_API_URL || 'https://onrender.com';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
 const PENDING_CART_KEY = 'mithi_pending_cart'
 
 

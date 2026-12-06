@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 $allowedOrigins = [
-    'https://onrender.com',
+    'https://mithi-app.onrender.com',
     'http://localhost:5173',
 ];
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
