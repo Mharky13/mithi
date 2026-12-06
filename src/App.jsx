@@ -218,7 +218,8 @@ const FIELD_LABEL = {
 const MAX_REVIEW_IMAGE_BYTES = 2 * 1024 * 1024;
 
 async function postAuthReview(payload) {
-  const response = await fetch('/api/login.php', {
+  const response = await fetch(`${import.meta.env.VITE_API_URL || 'https://onrender.com'}/login.php`, {
+
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },

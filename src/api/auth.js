@@ -3,8 +3,9 @@
  * Vite proxies /api/* to the PHP server on port 8000.
  */
 
-const API_BASE = '/api';
-const PENDING_CART_KEY = 'mithi_pending_cart';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://onrender.com';
+const PENDING_CART_KEY = 'mithi_pending_cart'
+
 
 /* Remember a product a logged-out shopper tried to add, so login can finish the job. */
 export function stagePendingCart(product) {
@@ -38,6 +39,8 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
   };
   if (formData) opts.body = formData;
   else if (body) opts.body = JSON.stringify(body);
+
+
 
   const res = await fetch(`${API_BASE}${path}`, opts);
   const text = await res.text();
