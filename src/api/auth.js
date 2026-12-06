@@ -71,46 +71,6 @@ export function takePendingCart() {
   }
 }
 
-async function request(path, { method = 'GET', body, formData, headers } = {}) {
-  const opts = {
-    method,
-    credentials: 'include',
-    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
-  };
-  if (formData) opts.body = formData;
-  else if (body) opts.body = JSON.stringify(body);
-
-
-
-  const res = await fetch(`${API_BASE}${path}`, opts);
-  const text = await res.text();
-
-  let json;
-  try {
-    json = JSON.parse(text.replace(/^\uFEFF/, '').trim());
-  } catch {
-    const message = path === '/checkout.php' && res.status === 422
-      ? 'We could not place your order. Please review your cart, delivery details, and voucher, then try again.'
-      : `The server returned an invalid response for ${path} (HTTP ${res.status}).`;
-    const error = new Error(message);
-    error.status = res.status;
-    error.data = { path, contentType: res.headers.get('content-type') || 'unknown' };
-    throw error;
-  }
-
-  if (!res.ok || json.success === false) {
-    const err = new Error(json.message || 'The request could not be completed.');
-    err.status = res.status;
-    err.data   = json;
-    throw err;
-  }
-
-  if (typeof window !== 'undefined' && json?.data && typeof json.data.item_count === 'number') {
-    window.dispatchEvent(new CustomEvent('mithi:cart', { detail: { count: json.data.item_count } }));
-  }
-
-  return json;
-}
 
 /* ── Auth (login.php, mithi.php) ─────────────────────────────────────── */
 export const authApi = {
