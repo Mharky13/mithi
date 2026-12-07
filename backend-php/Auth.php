@@ -10,7 +10,7 @@ if (in_array($origin, $allowedOrigins, true)) {
     header("Access-Control-Allow-Origin: $origin");
     header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
-    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token, X-Auth-Token');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 }
 
@@ -164,21 +164,10 @@ final class SessionManager
         $candidates = [
             $_SERVER['HTTP_AUTHORIZATION'] ?? '',
             $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '',
-            $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '',
         ];
         foreach ($candidates as $val) {
             if (is_string($val) && trim($val) !== '') {
                 return trim($val);
-            }
-        }
-        if (function_exists('apache_request_headers')) {
-            $headers = apache_request_headers();
-            if (is_array($headers)) {
-                foreach ($headers as $k => $v) {
-                    if (strtolower((string) $k) === 'authorization' && is_string($v) && trim($v) !== '') {
-                        return trim($v);
-                    }
-                }
             }
         }
         if (function_exists('getallheaders')) {

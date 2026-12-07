@@ -1,3 +1,4 @@
+
 const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
 const PENDING_CART_KEY = 'mithi_pending_cart';
 const TOKEN_KEY = 'mithi_auth_token';
@@ -15,13 +16,7 @@ export function setAuthToken(token) {
 
 async function getCsrfToken() {
   const res = await sellerApi.csrf();
-  const csrfToken = res?.data?.csrf_token || '';
-  if (!csrfToken) {
-    const err = new Error(res?.message || 'Could not obtain a security token. Refresh and try again.');
-    err.status = res?.status || 403;
-    throw err;
-  }
-  return csrfToken;
+  return res?.data?.csrf_token || res?.csrf_token || '';
 }
 
 async function request(path, { method = 'GET', body, formData, headers } = {}) {
@@ -31,7 +26,7 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
     credentials: 'include',
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}`, 'X-Auth-Token': token } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
   };
@@ -49,18 +44,15 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
     }
   }
 
+  if (!res.ok && typeof data.success === 'undefined') {
+    data.success = false;
+  }
+
   if (data?.token) {
     setAuthToken(data.token);
   }
   if (body?.action === 'logout') {
     setAuthToken(null);
-  }
-
-  if (!res.ok || data?.success === false) {
-    const err = new Error(data?.message || `Request failed (HTTP ${res.status}).`);
-    err.status = res.status;
-    err.data = data;
-    throw err;
   }
 
   return data;
@@ -159,16 +151,11 @@ export const sellerApi = {
       formData.append('csrf_token', csrfToken);
       Object.entries(details).forEach(([key, value]) => formData.append(key, String(value)));
       formData.append('logo', logoFile);
-      return request('/Seller/seller_inventory.php', {
-        method: 'POST',
-        formData,
-        headers: { 'X-CSRF-Token': csrfToken },
-      });
+      return request('/Seller/seller_inventory.php', { method: 'POST', formData });
     }
     return request('/Seller/seller_inventory.php', {
       method: 'POST',
       body: { action: 'save_store', csrf_token: csrfToken, ...details },
-      headers: { 'X-CSRF-Token': csrfToken },
     });
   },
   categories: () => request('/Seller/seller_inventory.php?action=categories', { method: 'GET' }),
@@ -185,7 +172,6 @@ export const sellerApi = {
     return request('/Seller/seller_inventory.php', {
       method: 'POST',
       body: { action: 'update', csrf_token: csrfToken, ...details },
-      headers: { 'X-CSRF-Token': csrfToken },
     });
   },
   createProduct: async (details, images) => {
@@ -195,11 +181,7 @@ export const sellerApi = {
       formData.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
     });
     images.forEach((image) => formData.append('images[]', image));
-    return request('/Seller/seller_inventory.php', {
-      method: 'POST',
-      formData,
-      headers: { 'X-CSRF-Token': csrfToken },
-    });
+    return request('/Seller/seller_inventory.php', { method: 'POST', formData });
   },
   orders: (params = {}) => {
     const qs = new URLSearchParams({ action: 'orders', ...params }).toString();
@@ -212,7 +194,6 @@ export const sellerApi = {
     return request('/Seller/seller_inventory.php', {
       method: 'POST',
       body: { action: 'read_notification', id, csrf_token: csrfToken },
-      headers: { 'X-CSRF-Token': csrfToken },
     });
   },
 };
