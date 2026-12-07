@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import OnboardingShell from "../components/OnboardingShell";
 import Icon from "../components/Icon";
@@ -70,7 +70,7 @@ export default function BusinessInfoPage() {
   const footerNoteRef = useRef(null);
   const agreeRef = useRef(null);
   const uploadsRef = useRef({});
-  const [submitted, setSubmitted] = useState(false);
+  const submittedRef = useRef(false);
 
   useEffect(() => {
     const form = formRef.current;
@@ -93,7 +93,7 @@ export default function BusinessInfoPage() {
     const next = {};
     UPLOAD_IDS.forEach((id) => {
       next[id] = bindUpload(id, () => {
-        if (submitted) render();
+        if (submittedRef.current) render();
       });
     });
     uploadsRef.current = next;
@@ -153,9 +153,11 @@ export default function BusinessInfoPage() {
     };
     syncLocation();
 
+    const errsAgree = (errs) => Boolean(errs.agree);
+
     const render = (force = false) => {
       if (details) details.hidden = later();
-      const errors = force || submitted ? validate() : {};
+      const errors = force || submittedRef.current ? validate() : {};
       const count = Object.keys(errors).length;
       const shown = { ...errors };
       Object.keys(uploadsRef.current).forEach((id) => {
@@ -196,8 +198,6 @@ export default function BusinessInfoPage() {
       return errors;
     };
 
-    const errsAgree = (errs) => Boolean(errs.agree);
-
     const bindLocation = () => {
       const regionEl = $("region");
       const provinceEl = $("province");
@@ -208,14 +208,14 @@ export default function BusinessInfoPage() {
           $("city").value = "";
           $("barangay").value = "";
           syncLocation();
-          if (submitted) render();
+          if (submittedRef.current) render();
         });
       if (provinceEl)
         provinceEl.addEventListener("change", () => {
           $("city").value = "";
           $("barangay").value = "";
           syncLocation();
-          if (submitted) render();
+          if (submittedRef.current) render();
         });
       if (cityEl)
         cityEl.addEventListener("change", () => {
@@ -227,14 +227,14 @@ export default function BusinessInfoPage() {
           );
           syncLocation();
           if (!$("zip")?.value && c) $("zip").value = c.postal;
-          if (submitted) render();
+          if (submittedRef.current) render();
         });
     };
     bindLocation();
 
     const handleSubmit = (e) => {
       e.preventDefault();
-      setSubmitted(true);
+      submittedRef.current = true;
       if (Object.keys(render(true)).length === 0) {
         navigate("/seller/dashboard");
         return;
@@ -243,7 +243,7 @@ export default function BusinessInfoPage() {
     };
 
     const handleInput = () => {
-      if (submitted) render();
+      if (submittedRef.current) render();
     };
 
     const handleChange = () => render();
@@ -260,7 +260,7 @@ export default function BusinessInfoPage() {
       form.removeEventListener("input", handleInput);
       form.removeEventListener("change", handleChange);
     };
-  }, [submitted, navigate]);
+  }, [navigate]);
 
   return (
     <OnboardingShell page="onboarding-business" step="business">

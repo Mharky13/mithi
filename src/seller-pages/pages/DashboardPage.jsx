@@ -121,18 +121,31 @@ export default function DashboardPage() {
 
       try {
         const endpoint = "/api/Seller/seller_inventory.php";
+        const headers = {};
+        try {
+          const token =
+            localStorage.getItem("mithi_token") ||
+            localStorage.getItem("token") ||
+            "";
+          if (token) headers.Authorization = `Bearer ${token}`;
+        } catch {
+          /* ignore storage access errors */
+        }
+
         const csrfRes = await fetch(`${endpoint}?action=csrf`, {
           credentials: "include",
+          headers,
         });
-        const csrfJson = await csrfRes.json();
-        const csrfToken = csrfJson.data?.csrf_token || "";
+        const csrfJson = await csrfRes.json().catch(() => ({}));
+        const csrfToken = csrfJson?.data?.csrf_token || "";
 
         const res = await fetch(endpoint, {
           method: "POST",
           credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            "X-CSRF-Token": csrfToken,
+            ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+            ...headers,
           },
           body: JSON.stringify({
             action: "update_order_status",
@@ -143,9 +156,11 @@ export default function DashboardPage() {
           }),
         });
 
-        const json = await res.json();
-        if (!res.ok || !json.success) {
-          throw new Error(json.message || "Could not push order to dispatch.");
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success) {
+          throw new Error(
+            json?.message || `Could not push order to dispatch (HTTP ${res.status}).`,
+          );
         }
 
         const syncNote =
@@ -277,7 +292,7 @@ function escapeHtml(s) {
     /[&<>"']/g,
     (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
+      c
       ],
   );
 }

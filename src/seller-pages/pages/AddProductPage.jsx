@@ -296,12 +296,12 @@ export default function AddProductPage() {
     return 'Please check: ' + labels.join(', ') + '.';
   }, []);
 
-  const buildRow = useCallback((status) => {
+  const buildRow = useCallback((status, sku = '') => {
     const p = prices();
-    const totalStock = options.reduce((s, o) => s + (o.stock || 0), 0);
+    const totalStock = options.reduce((s, o) => s + (Number(o.stock) || 0), 0);
     const desc = descRef.current ? descRef.current.value.trim() : '';
     return {
-      sku: '',
+      sku,
       name: productName(),
       description: desc.length > 60 ? desc.slice(0, 57) + '…' : desc,
       category: (categoryRef.current ? categoryRef.current.value : '') || 'Uncategorized',
@@ -599,8 +599,8 @@ export default function AddProductPage() {
   useEffect(() => { renderOptions(); }, [renderOptions]);
   useEffect(() => { renderPrefs(); }, [renderPrefs]);
   useEffect(() => { if (submitted) renderErrors(); }, [options, selected, submitted, renderErrors]);
-  useEffect(() => { fitName(); updateDerived(); });
-  useEffect(() => { if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitName); });
+  useEffect(() => { fitName(); updateDerived(); }, [fitName, updateDerived]);
+  useEffect(() => { if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitName); }, [fitName]);
 
   const submit = useCallback(async (mode) => {
     if (submittingRef.current) return;
@@ -621,29 +621,28 @@ export default function AddProductPage() {
     buttons.forEach((button) => { if (button) button.disabled = true; });
     try {
       const pricesForProduct = prices();
-      const quantity = options.reduce((sum, option) => sum + option.stock, 0);
+      const quantity = options.reduce((sum, option) => sum + (Number(option.stock) || 0), 0);
+      const normalizedVariants = options.map((option) => ({
+        name: option.name.trim(),
+        desc: option.desc.trim(),
+        price: Number(option.price),
+        stock: Number(option.stock) || 0,
+      }));
       const result = await sellerApi.createProduct({
         name: productName(),
         description: descRef.current ? descRef.current.value.trim() : '',
         category_id: categoryRef.current.value,
         price: pricesForProduct.length ? Math.min(...pricesForProduct) : 0,
         quantity,
-        variants: options.map((option) => ({
-          name: option.name.trim(),
-          desc: option.desc.trim(),
-          price: Number(option.price),
-          stock: option.stock,
-        })),
+        variants: normalizedVariants,
         status: mode === 'Draft' ? 'draft' : 'active',
       }, photos.filter(Boolean).map((photo) => photo.file));
 
       const savedStatus = result?.data?.status === 'active' ? 'Active' : 'Draft';
-      const row = buildRow(savedStatus);
       const productId = Number(result?.data?.product_id || 0);
-      if (productId > 0) {
-        row.sku = `MTH-${String(productId).padStart(6, '0')}`;
-      }
-      row.status = savedStatus;
+      const sku = productId > 0 ? `MTH-${String(productId).padStart(6, '0')}` : '';
+      const row = buildRow(savedStatus, sku);
+      if (skuRef.current && sku) skuRef.current.value = sku;
       openNotify(row, mode, true);
     } catch (error) {
       const info = extractErrorInfo(error, 'Please try again.');

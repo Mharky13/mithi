@@ -153,8 +153,8 @@ export default function InventoryPage() {
   async function saveProduct(event) {
     event.preventDefault();
     if (!editForm || editBusy) return;
-    setEditBusy(true);
     setEditError('');
+
     const variants = editForm.variants.map((variant) => ({
       id: variant.id,
       name: variant.name.trim(),
@@ -162,6 +162,23 @@ export default function InventoryPage() {
       price: Number(variant.price),
       stock: Number(variant.stock),
     }));
+
+    const invalidVariant = variants.some(
+      (v) =>
+        !v.name ||
+        !Number.isFinite(v.price) ||
+        v.price <= 0 ||
+        !Number.isInteger(v.stock) ||
+        v.stock < 0
+    );
+    if (invalidVariant) {
+      setEditError(
+        'Each option needs a name, a price greater than 0, and a whole-number stock of 0 or more.'
+      );
+      return;
+    }
+
+    setEditBusy(true);
     try {
       await sellerApi.updateProduct({
         id: editingId,
