@@ -1,10 +1,5 @@
-/**
- * API client for the PHP backend in backend-php/.
- * Vite proxies /api/* to the PHP server on port 8000.
- */
-
 const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
-const PENDING_CART_KEY = 'mithi_pending_cart'
+const PENDING_CART_KEY = 'mithi_pending_cart';
 const TOKEN_KEY = 'mithi_auth_token';
 
 export function getAuthToken() {
@@ -18,6 +13,17 @@ export function setAuthToken(token) {
   } catch { /* storage unavailable */ }
 }
 
+async function getCsrfToken() {
+  const res = await sellerApi.csrf();
+  const csrfToken = res?.data?.csrf_token || '';
+  if (!csrfToken) {
+    const err = new Error(res?.message || 'Could not obtain a security token. Refresh and try again.');
+    err.status = res?.status || 403;
+    throw err;
+  }
+  return csrfToken;
+}
+
 async function request(path, { method = 'GET', body, formData, headers } = {}) {
   const token = getAuthToken();
   const opts = {
@@ -25,7 +31,7 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
     credentials: 'include',
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { Authorization: `Bearer ${token}`, 'X-Auth-Token': token } : {}),
       ...headers,
     },
   };
@@ -33,7 +39,15 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
   else if (body) opts.body = JSON.stringify(body);
 
   const res = await fetch(`${API_BASE}${path}`, opts);
-  const data = await res.json();
+  const rawText = await res.text();
+  let data = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { success: false, message: rawText.slice(0, 200) };
+    }
+  }
 
   if (data?.token) {
     setAuthToken(data.token);
@@ -42,10 +56,15 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
     setAuthToken(null);
   }
 
+  if (!res.ok || data?.success === false) {
+    const err = new Error(data?.message || `Request failed (HTTP ${res.status}).`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+
   return data;
 }
-
-
 
 /* Remember a product a logged-out shopper tried to add, so login can finish the job. */
 export function stagePendingCart(product) {
@@ -70,7 +89,6 @@ export function takePendingCart() {
     return null;
   }
 }
-
 
 /* ── Auth (login.php, mithi.php) ─────────────────────────────────────── */
 export const authApi = {
@@ -134,18 +152,23 @@ export const sellerApi = {
   store: () => request('/Seller/seller_inventory.php?action=store', { method: 'GET' }),
   csrf: () => request('/Seller/seller_inventory.php?action=csrf', { method: 'GET' }),
   saveStore: async (details, logoFile = null) => {
-    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    const csrfToken = await getCsrfToken();
     if (logoFile) {
       const formData = new FormData();
       formData.append('action', 'save_store');
       formData.append('csrf_token', csrfToken);
       Object.entries(details).forEach(([key, value]) => formData.append(key, String(value)));
       formData.append('logo', logoFile);
-      return request('/Seller/seller_inventory.php', { method: 'POST', formData });
+      return request('/Seller/seller_inventory.php', {
+        method: 'POST',
+        formData,
+        headers: { 'X-CSRF-Token': csrfToken },
+      });
     }
     return request('/Seller/seller_inventory.php', {
       method: 'POST',
       body: { action: 'save_store', csrf_token: csrfToken, ...details },
+      headers: { 'X-CSRF-Token': csrfToken },
     });
   },
   categories: () => request('/Seller/seller_inventory.php?action=categories', { method: 'GET' }),
@@ -158,20 +181,25 @@ export const sellerApi = {
   product: (id) =>
     request(`/Seller/seller_inventory.php?action=details&id=${encodeURIComponent(id)}`, { method: 'GET' }),
   updateProduct: async (details) => {
-    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    const csrfToken = await getCsrfToken();
     return request('/Seller/seller_inventory.php', {
       method: 'POST',
       body: { action: 'update', csrf_token: csrfToken, ...details },
+      headers: { 'X-CSRF-Token': csrfToken },
     });
   },
   createProduct: async (details, images) => {
-    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    const csrfToken = await getCsrfToken();
     const formData = new FormData();
     Object.entries({ action: 'create', csrf_token: csrfToken, ...details }).forEach(([key, value]) => {
       formData.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
     });
     images.forEach((image) => formData.append('images[]', image));
-    return request('/Seller/seller_inventory.php', { method: 'POST', formData });
+    return request('/Seller/seller_inventory.php', {
+      method: 'POST',
+      formData,
+      headers: { 'X-CSRF-Token': csrfToken },
+    });
   },
   orders: (params = {}) => {
     const qs = new URLSearchParams({ action: 'orders', ...params }).toString();
@@ -180,10 +208,11 @@ export const sellerApi = {
   reports: () => request('/Seller/seller_inventory.php?action=reports', { method: 'GET' }),
   notifications: () => request('/Seller/seller_inventory.php?action=notifications', { method: 'GET' }),
   readNotification: async (id) => {
-    const { data: { csrf_token: csrfToken } } = await sellerApi.csrf();
+    const csrfToken = await getCsrfToken();
     return request('/Seller/seller_inventory.php', {
       method: 'POST',
       body: { action: 'read_notification', id, csrf_token: csrfToken },
+      headers: { 'X-CSRF-Token': csrfToken },
     });
   },
 };
@@ -201,9 +230,8 @@ export const catalogApi = {
 };
 
 /* ── Cart (shopping_cart.php) ────────────────────────────────────────── */
-/* ── Cart (shopping_cart.php) ────────────────────────────────────────── */
 export const cartApi = {
-    get: (cartId = null) =>
+  get: (cartId = null) =>
     request(
       cartId
         ? `/shopping_cart.php?action=get&cart_id=${encodeURIComponent(cartId)}`
@@ -252,7 +280,7 @@ export const cartApi = {
       method: 'POST',
       body: { action: 'rename_cart', cart_id: cartId, name },
     }),
-      setBudget: (cartId, budgetLimit) =>
+  setBudget: (cartId, budgetLimit) =>
     request('/shopping_cart.php', {
       method: 'POST',
       body: { action: 'set_budget', cart_id: cartId, budget_limit: budgetLimit },
@@ -274,7 +302,6 @@ export const cartApi = {
       },
     }),
 };
-
 
 /* ── Checkout (checkout.php) ─────────────────────────────────────────── */
 export const checkoutApi = {

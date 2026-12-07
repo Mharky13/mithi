@@ -10,7 +10,7 @@ if (in_array($origin, $allowedOrigins, true)) {
     header("Access-Control-Allow-Origin: $origin");
     header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
-    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token, X-Auth-Token');
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 }
 
@@ -18,9 +18,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
     http_response_code(200);
     exit;
 }
-
-require_once __DIR__ . '/database.php';
-
 
 require_once __DIR__ . '/database.php';
 
@@ -162,19 +159,52 @@ final class SessionManager
         return $b64 . '.' . $sig;
     }
 
+    private function extractBearerHeader(): string
+    {
+        $candidates = [
+            $_SERVER['HTTP_AUTHORIZATION'] ?? '',
+            $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '',
+            $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '',
+        ];
+        foreach ($candidates as $val) {
+            if (is_string($val) && trim($val) !== '') {
+                return trim($val);
+            }
+        }
+        if (function_exists('apache_request_headers')) {
+            $headers = apache_request_headers();
+            if (is_array($headers)) {
+                foreach ($headers as $k => $v) {
+                    if (strtolower((string) $k) === 'authorization' && is_string($v) && trim($v) !== '') {
+                        return trim($v);
+                    }
+                }
+            }
+        }
+        if (function_exists('getallheaders')) {
+            $headers = getallheaders();
+            if (is_array($headers)) {
+                foreach ($headers as $k => $v) {
+                    if (strtolower((string) $k) === 'authorization' && is_string($v) && trim($v) !== '') {
+                        return trim($v);
+                    }
+                }
+            }
+        }
+        return '';
+    }
+
     public function verifyBearerToken(): ?array
     {
-        $header = $_SERVER['HTTP_AUTHORIZATION']
-            ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION']
-            ?? '';
-        if ($header === '' && function_exists('apache_request_headers')) {
-            $headers = apache_request_headers();
-            $header = $headers['Authorization'] ?? $headers['authorization'] ?? '';
-        }
-        if (!preg_match('/^Bearer\s+([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', trim($header), $m)) {
+        $header = $this->extractBearerHeader();
+        if ($header === '') {
             return null;
         }
-        [$full, $b64, $sig] = $m;
+        $rawToken = preg_match('/^Bearer\s+(.+)$/i', $header, $m) ? trim($m[1]) : $header;
+        if (!preg_match('/^([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', $rawToken, $parts)) {
+            return null;
+        }
+        [$full, $b64, $sig] = $parts;
         $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', $b64, $this->signingSecret(), true)), '+/', '-_'), '=');
         if (!hash_equals($expected, $sig)) {
             return null;
@@ -193,6 +223,13 @@ final class SessionManager
     public function start(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
+            if (empty($_SESSION['user_id'])) {
+                $tokenUser = $this->verifyBearerToken();
+                if ($tokenUser !== null) {
+                    $_SESSION['user_id'] = $tokenUser['user_id'];
+                    $_SESSION['user_role'] = $tokenUser['user_role'];
+                }
+            }
             return;
         }
         session_name('mithi_session');
@@ -247,7 +284,6 @@ final class SessionManager
     }
 }
 
-
 final class AuthService
 {
     private static bool $throttleTableChecked = false;
@@ -301,7 +337,6 @@ final class AuthService
         $this->clearLoginAttempts($keys);
         $token = $this->sessions->completeLogin((int) $user['id'], $user['role']);
         return new ApiResult(200, ['success' => true, 'token' => $token, 'user' => $this->publicUser($user)]);
-
     }
 
     public function signup(
@@ -311,8 +346,7 @@ final class AuthService
         string $password,
         ?string $phone = null,
         string $role = 'customer'
-    ): ApiResult
-    {
+    ): ApiResult {
         try {
             $this->database->beginTransaction();
             $nextUserId = self::nextId($this->database, 'users');
@@ -342,21 +376,20 @@ final class AuthService
             throw $error;
         }
         $token = $this->sessions->completeLogin((int) $nextUserId, $role);
-return new ApiResult(201, [
-    'success' => true,
-    'message' => 'Account created.',
-    'token' => $token,
-    'user' => [
-        'id' => (int) $nextUserId,
-        'first_name' => $firstName,
-        'last_name' => $lastName,
-        'name' => self::formatFullName($firstName, $lastName),
-        'email' => $email,
-        'phone' => $phone,
-        'role' => $role,
-    ],
-]);
-
+        return new ApiResult(201, [
+            'success' => true,
+            'message' => 'Account created.',
+            'token' => $token,
+            'user' => [
+                'id' => (int) $nextUserId,
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'name' => self::formatFullName($firstName, $lastName),
+                'email' => $email,
+                'phone' => $phone,
+                'role' => $role,
+            ],
+        ]);
     }
 
     private function throttleKeys(string $identifier): array
