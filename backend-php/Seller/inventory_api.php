@@ -1,18 +1,24 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/../Backend/database.php';
-require_once __DIR__ . '/../Backend/Auth.php';
+require_once __DIR__ . '/../backend-php/database.php';
+require_once __DIR__ . '/../backend-php/Auth.php';
 require_once __DIR__ . '/inventory_Service.php';
 
 use App\Inventory\InventoryService;
 
 function inventoryRespond(bool $success, string $message, array $data = [], int $status = 200): never
 {
+    if (ob_get_level() > 0) {
+        ob_clean();
+    }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode(['success' => $success, 'message' => $message] + $data);
+    echo json_encode(
+        ['success' => $success, 'message' => $message] + $data,
+        JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+    );
     exit;
 }
 
@@ -35,24 +41,26 @@ function inventoryInput(): array
     return $_POST;
 }
 
-function inventorySellerId(PDO $database, int $userId): int
+function inventoryStoreId(PDO $database, int $userId): int
 {
     $query = $database->prepare("
-        SELECT s.seller_ID
-        FROM USERS u
-        INNER JOIN SELLERS s ON s.user_ID = u.user_ID
-        WHERE u.user_ID = :user_id
-          AND LOWER(TRIM(u.user_Role)) = 'seller'
-          AND LOWER(TRIM(u.user_Status)) = 'active'
+        SELECT st.id
+        FROM users u
+        INNER JOIN stores st ON st.owner_id = u.id
+        WHERE u.id = :user_id
+          AND LOWER(TRIM(u.role)) = 'seller'
+          AND LOWER(TRIM(u.status)) = 'active'
+          AND LOWER(TRIM(st.status)) = 'active'
+        ORDER BY st.id ASC
         LIMIT 1
     ");
     $query->execute(['user_id' => $userId]);
-    $sellerId = $query->fetchColumn();
-    if ($sellerId === false) {
-        inventoryRespond(false, 'An active seller account is required.', [], 403);
+    $storeId = $query->fetchColumn();
+    if ($storeId === false) {
+        inventoryRespond(false, 'An active seller account and shop are required.', [], 403);
     }
 
-    return (int) $sellerId;
+    return (int) $storeId;
 }
 
 function inventoryRequireCsrf(array $input): void
@@ -93,12 +101,12 @@ function handleInventoryApi(): never
         }
 
         $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-        if ($userId === false || $userId <= 0) {
+        if ($userId === false || $userId === null || $userId <= 0) {
             inventoryRespond(false, 'Please log in first.', [], 401);
         }
 
         $database = Database::connect();
-        $sellerId = inventorySellerId($database, (int) $userId);
+        $storeId = inventoryStoreId($database, (int) $userId);
         $service = new InventoryService($database);
 
         if ($method === 'GET' && $action === 'list') {
@@ -112,8 +120,8 @@ function handleInventoryApi(): never
             if (!is_string($keyword) || !is_string($state)) {
                 inventoryRespond(false, 'Invalid inventory filters.', [], 422);
             }
-            $result = $service->listForSeller(
-                $sellerId,
+            $result = $service->listForStore(
+                $storeId,
                 $page,
                 $pageSize,
                 trim($keyword),
@@ -126,12 +134,12 @@ function handleInventoryApi(): never
             inventoryRequireCsrf($input);
             $inventoryId = filter_var($input['inventory_id'] ?? null, FILTER_VALIDATE_INT);
             $reason = $input['reason'] ?? '';
-            if ($inventoryId === false || $inventoryId <= 0 || !is_string($reason)) {
+            if ($inventoryId === false || $inventoryId === null || $inventoryId <= 0 || !is_string($reason)) {
                 inventoryRespond(false, 'Invalid inventory update.', [], 422);
             }
             $result = $service->updateStock(
-                $inventoryId,
-                $sellerId,
+                (int) $inventoryId,
+                $storeId,
                 $input['quantity'] ?? null,
                 $reason,
                 $input['low_stock_threshold'] ?? null
@@ -141,6 +149,8 @@ function handleInventoryApi(): never
 
         header('Allow: GET, POST');
         inventoryRespond(false, 'Invalid action or HTTP method.', [], 405);
+    } catch (ApiException $error) {
+        inventoryRespond(false, $error->getMessage(), [], $error->status);
     } catch (InvalidArgumentException $error) {
         inventoryRespond(false, $error->getMessage(), [], 422);
     } catch (\App\Inventory\InventoryException $error) {
