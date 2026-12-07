@@ -142,7 +142,7 @@ export default function VouchersPage() {
       <main className="voucher-page" style={{ maxWidth: 1600, margin: '0 auto', padding: '40px clamp(14px,3vw,40px) 60px' }}>
         {/* Hero */}
         <section style={{ textAlign: 'center', marginBottom: 40 }}>
-          <h1 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 'clamp(28px,4vw,40px)', fontWeight: 900, color: 'var(--slate)', marginBottom: 12 }}>
+          <h1 style={{ fontSize: 'clamp(28px,4vw,40px)', fontWeight: 900, color: 'var(--slate)', marginBottom: 12 }}>
             Vouchers mo, Sis
           </h1>
           <p style={{ fontSize: 15, color: 'var(--muted)' }}>
@@ -167,7 +167,6 @@ export default function VouchersPage() {
                 padding: '10px 20px',
                 border: 0,
                 background: 'none',
-                fontFamily: "'Montserrat', sans-serif",
                 fontWeight: 600,
                 fontSize: 14,
                 color: activeTab === tab ? 'var(--orange)' : 'var(--muted)',

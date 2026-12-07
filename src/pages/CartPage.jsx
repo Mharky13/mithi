@@ -1,9 +1,10 @@
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import Footer from "../components/shared/Footer";
 import Toast from "../components/shared/Toast";
-import { cartApi, authApi } from "../api/auth";
+import { cartApi, authApi, requestMithiApi } from "../api/auth";
 
 function CartItem({
   item,
@@ -67,9 +68,9 @@ function CartItem({
           textAlign: "center",
         }}
       >
-        {item.image_url && !failed ? (
+        {resolveMithiMediaUrl(item.image_url) && !failed ? (
           <img
-            src={item.image_url}
+            src={resolveMithiMediaUrl(item.image_url)}
             alt={item.product_name}
             style={{ width: "100%", height: "100%", objectFit: "cover" }}
             onError={() => setFailed(true)}
@@ -367,7 +368,6 @@ function LoginRequired({ message }) {
       <div style={{ fontSize: 48, marginBottom: 16 }}>🔒</div>
       <h1
         style={{
-          fontFamily: "'Montserrat', sans-serif",
           fontSize: 24,
           fontWeight: 700,
           color: "var(--slate)",
@@ -438,7 +438,6 @@ function NewCartModal({ open, onClose, onSubmit, busy }) {
         >
           <h3
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 18,
               fontWeight: 800,
               color: "var(--slate)",
@@ -593,7 +592,6 @@ function DeleteCartModal({ cart, onClose, onConfirm, busy }) {
         >
           <h3
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 18,
               fontWeight: 800,
               color: "var(--slate)",
@@ -719,14 +717,6 @@ export default function CartPage() {
       setSelectedCategory("All");
     }
 
-    const badgeTotal =
-      userCarts.length > 0
-        ? userCarts.reduce((sum, c) => sum + Number(c.item_count || 0), 0)
-        : cartItems.length;
-    window.dispatchEvent(
-      new CustomEvent("mithi:cart", { detail: { count: badgeTotal } }),
-    );
-
     if (selectAll) {
       setSelectedIds(
         new Set(cartItems.map((item) => Number(item.cart_item_id))),
@@ -775,7 +765,7 @@ export default function CartPage() {
       );
     }
 
-    const endpoint = "/api/shopping_cart.php";
+    const endpoint = "/shopping_cart.php";
     const isGet = action === "get";
     const url =
       isGet && payload.cart_id
@@ -786,29 +776,11 @@ export default function CartPage() {
           ? endpoint + "?action=get"
           : endpoint;
 
-    const response = await fetch(url, {
+    return requestMithiApi(url, {
       method: isGet ? "GET" : "POST",
-      credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: isGet ? undefined : JSON.stringify({ action, ...payload }),
+      body: isGet ? undefined : { action, ...payload },
     });
-
-    const text = await response.text();
-    let json;
-    try {
-      json = JSON.parse(text.replace(/^\uFEFF/, "").trim());
-    } catch {
-      throw new Error(
-        "Server returned an invalid response for /api/shopping_cart.php.",
-      );
-    }
-
-    if (!response.ok || json.success === false) {
-      const err = new Error(json.message || "Cart request failed.");
-      err.status = response.status;
-      throw err;
-    }
-    return json;
   }
 
   useEffect(() => {
@@ -1344,7 +1316,6 @@ export default function CartPage() {
           <div style={{ fontSize: 48, marginBottom: 16 }}>🛒</div>
           <h1
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 24,
               fontWeight: 700,
               color: "var(--slate)",
@@ -1436,7 +1407,6 @@ export default function CartPage() {
         >
           <h1
             style={{
-              fontFamily: "'Montserrat Alternates', sans-serif",
               fontSize: "clamp(28px,4vw,36px)",
               fontWeight: 900,
               color: "var(--slate)",
@@ -1552,7 +1522,6 @@ export default function CartPage() {
             <div style={{ fontSize: 40, marginBottom: 12 }}>🛒</div>
             <h2
               style={{
-                fontFamily: "'Montserrat', sans-serif",
                 fontSize: 20,
                 fontWeight: 700,
                 color: "var(--slate)",
@@ -1782,7 +1751,6 @@ export default function CartPage() {
               >
                 <h2
                   style={{
-                    fontFamily: "'Montserrat', sans-serif",
                     fontSize: 20,
                     fontWeight: 700,
                     color: "var(--slate)",

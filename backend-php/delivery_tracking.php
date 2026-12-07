@@ -20,13 +20,25 @@ function nextDeliveryId(PDO $pdo, string $table): int
 }
 
 try {
-    (new SessionManager())->start();
+    $sessions = new SessionManager();
+    $sessions->start();
     $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
     if ($userId === false || $userId === null || $userId <= 0) {
         deliveryRespond(401, ['success' => false, 'message' => 'Please log in first.', 'data' => []]);
     }
 
     $pdo = Database::connect();
+    if ($sessions->activeUserId($pdo) === null) {
+        deliveryRespond(401, ['success' => false, 'message' => 'Please log in first.', 'data' => []]);
+    }
+
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['action'] ?? '') === 'receipt_csrf') {
+        if (isset($_SESSION['bearer_expires_at'])) {
+            deliveryRespond(403, ['success' => false, 'message' => 'Sign in again to confirm receipt.']);
+        }
+        $_SESSION['csrf_token'] ??= bin2hex(random_bytes(32));
+        deliveryRespond(200, ['success' => true, 'data' => ['csrf_token' => $_SESSION['csrf_token']]]);
+    }
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $input = json_decode(file_get_contents('php://input'), true);
@@ -43,6 +55,29 @@ try {
         }
 
         if ($action === 'confirm_received') {
+            if (array_key_exists('delivery_id', $input)) {
+                $token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+                $sessionToken = $_SESSION['csrf_token'] ?? '';
+                if (isset($_SESSION['bearer_expires_at']) || !is_string($token) || !is_string($sessionToken)
+                    || $sessionToken === '' || !hash_equals($sessionToken, $token)) {
+                    deliveryRespond(403, ['success' => false, 'message' => 'Refresh your session before confirming receipt.']);
+                }
+                $deliveryId = filter_var($input['delivery_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($deliveryId === false) {
+                    deliveryRespond(422, ['success' => false, 'message' => 'Choose a valid shipment.']);
+                }
+                require_once __DIR__ . '/Logistics/DeliveryAssignmentService.php';
+                try {
+                    $receipt = (new DeliveryAssignmentService($pdo))->confirmReceipt($deliveryId, $orderNo);
+                    deliveryRespond(200, ['success' => true, 'message' => 'Shipment receipt confirmed.', 'data' => $receipt]);
+                } catch (RuntimeException $error) {
+                    $code = (int) $error->getCode();
+                    if (in_array($code, [401, 403, 404, 409, 422], true)) {
+                        deliveryRespond($code, ['success' => false, 'message' => $error->getMessage()]);
+                    }
+                    throw $error;
+                }
+            }
             try {
                 $pdo->beginTransaction();
                 $find = $pdo->prepare(
@@ -53,6 +88,13 @@ try {
                 if (!$order) {
                     $pdo->rollBack();
                     deliveryRespond(404, ['success' => false, 'message' => 'Order not found.', 'data' => []]);
+                }
+                $shipmentCheck = $pdo->prepare('SELECT id, store_id, status FROM deliveries WHERE order_id = :id FOR UPDATE');
+                $shipmentCheck->execute(['id' => $order['id']]);
+                $lockedShipments = $shipmentCheck->fetchAll();
+                if (count($lockedShipments) > 1 || array_filter($lockedShipments, static fn(array $d): bool => $d['store_id'] !== null)) {
+                    $pdo->rollBack();
+                    deliveryRespond(409, ['success' => false, 'message' => 'This order requires shipment-specific confirmation.', 'data' => []]);
                 }
                 if ($order['status'] === 'delivered') {
                     $pdo->rollBack();
@@ -100,6 +142,13 @@ try {
                 $pdo->rollBack();
                 deliveryRespond(404, ['success' => false, 'message' => 'Order not found.', 'data' => []]);
             }
+            $shipmentCheck = $pdo->prepare('SELECT id, store_id, status FROM deliveries WHERE order_id = :id FOR UPDATE');
+            $shipmentCheck->execute(['id' => $order['id']]);
+            $lockedShipments = $shipmentCheck->fetchAll();
+            if (count($lockedShipments) > 1 || array_filter($lockedShipments, static fn(array $d): bool => $d['store_id'] !== null)) {
+                $pdo->rollBack();
+                deliveryRespond(409, ['success' => false, 'message' => 'This order requires shipment-aware cancellation.', 'data' => []]);
+            }
             if ($order['status'] === 'cancelled') {
                 $pdo->rollBack();
                 deliveryRespond(409, ['success' => false, 'message' => 'This order is already cancelled.', 'data' => []]);
@@ -130,6 +179,7 @@ try {
                 ]);
             }
 
+            $pdo->prepare("UPDATE deliveries SET status = 'cancelled' WHERE order_id = :id")->execute(['id' => $orderId]);
             $historyId = nextDeliveryId($pdo, 'order_status_history');
             $pdo->prepare(
                 "UPDATE orders
@@ -197,7 +247,7 @@ try {
             d.delivered_at
             {$gpsSelect}
         FROM orders o
-        LEFT JOIN deliveries d ON d.order_id = o.id
+        LEFT JOIN deliveries d ON d.id = (SELECT MIN(d0.id) FROM deliveries d0 WHERE d0.order_id = o.id)
         WHERE o.user_id = :user_id{$filter}
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT 50
@@ -212,6 +262,7 @@ try {
 
     $itemStmt = $pdo->prepare("
         SELECT
+            oi.id AS order_item_id,
             oi.product_id,
             oi.product_name,
             oi.size,
@@ -240,11 +291,44 @@ try {
         WHERE order_id = :order_id ORDER BY created_at ASC, id ASC
     ");
 
+    $shipmentStmt = $pdo->prepare("SELECT d.*, s.name AS store_name FROM deliveries d LEFT JOIN stores s ON s.id = d.store_id WHERE d.order_id = :order_id ORDER BY d.id");
+    $linkStmt = $pdo->prepare("SELECT di.order_item_id FROM delivery_items di INNER JOIN order_items oi ON oi.id = di.order_item_id WHERE di.delivery_id = :delivery_id AND oi.order_id = :order_id");
+    $shipmentHistory = $pdo->prepare("SELECT new_status AS status, remarks AS note, created_at FROM delivery_status_history WHERE delivery_id = :id ORDER BY created_at, id");
+    $mapItem = static fn(array $row): array => [
+        'product_id' => (int) $row['product_id'], 'name' => $row['product_name'],
+        'size' => $row['size'], 'color' => $row['color'], 'unit_price' => (float) $row['unit_price'],
+        'quantity' => (int) $row['quantity'], 'subtotal' => (float) $row['subtotal'],
+        'store_name' => $row['store_name'], 'image_url' => $row['image_url'],
+    ];
     $result = [];
     foreach ($orders as $order) {
         $itemStmt->execute(['order_id' => $order['id']]);
         $historyStmt->execute(['order_id' => $order['id']]);
         $fetchedItems = $itemStmt->fetchAll();
+        $shipmentStmt->execute(['order_id' => $order['id']]);
+        $shipmentRows = $shipmentStmt->fetchAll();
+        $shipments = [];
+        foreach ($shipmentRows as $d) {
+            $legacy = $d['store_id'] === null;
+            $linkStmt->execute(['delivery_id' => $d['id'], 'order_id' => $order['id']]);
+            $linked = array_fill_keys($linkStmt->fetchAll(PDO::FETCH_COLUMN), true);
+            $shipmentItems = $legacy && count($shipmentRows) === 1 ? $fetchedItems : array_values(array_filter($fetchedItems, static fn(array $item): bool => isset($linked[$item['order_item_id']])));
+            $shipmentHistory->execute(['id' => $d['id']]);
+            $shipments[] = [
+                'id' => (int) $d['id'], 'store_id' => $legacy ? null : (int) $d['store_id'],
+                'store_name' => $d['store_name'], 'legacy' => $legacy,
+                'status' => $d['status'], 'carrier' => $d['carrier'], 'tracking_no' => $d['tracking_no'],
+                'shipping_fee' => $d['shipping_fee'] !== null ? (float) $d['shipping_fee'] : ($legacy && count($shipmentRows) === 1 ? (float) $order['shipping_fee'] : null),
+                'cod_amount' => $d['cod_amount'] !== null ? (float) $d['cod_amount'] : null,
+                'pickup_address' => $d['pickup_address'], 'shipped_at' => $d['shipped_at'], 'delivered_at' => $d['delivered_at'],
+                'ready_at' => $d['ready_at'], 'picked_up_at' => $d['picked_up_at'],
+                'confirmed_at' => $d['confirmed_at'], 'lat' => $d['current_lat'] !== null ? (float) $d['current_lat'] : null,
+                'lng' => $d['current_lng'] !== null ? (float) $d['current_lng'] : null,
+                'location_updated_at' => $d['location_updated_at'],
+                'items' => array_map($mapItem, $shipmentItems), 'timeline' => $shipmentHistory->fetchAll(),
+            ];
+        }
+        $multiple = count($shipments) > 1;
         $result[] = [
             'id' => (int) $order['id'],
             'order_no' => $order['order_no'],
@@ -256,9 +340,9 @@ try {
             'payment_status' => $order['payment_status'],
             'created_at' => $order['created_at'],
             'origin' => [
-                'city' => $fetchedItems[0]['store_city'] ?? '',
-                'province' => $fetchedItems[0]['store_province'] ?? '',
-                'region' => $fetchedItems[0]['store_region'] ?? '',
+                'city' => $multiple ? '' : ($fetchedItems[0]['store_city'] ?? ''),
+                'province' => $multiple ? '' : ($fetchedItems[0]['store_province'] ?? ''),
+                'region' => $multiple ? '' : ($fetchedItems[0]['store_region'] ?? ''),
             ],
             'ship_to' => [
                 'name' => $order['ship_name'],
@@ -270,14 +354,16 @@ try {
                 'region' => $order['ship_region'],
                 'postal' => $order['ship_postal'],
             ],
+            'shipment_count' => count($shipments),
+            'shipments' => $shipments,
             'delivery' => [
-                'carrier' => $order['carrier'],
-                'tracking_no' => $order['tracking_no'],
-                'status' => $order['delivery_status'],
-                'shipped_at' => $order['shipped_at'],
-                'delivered_at' => $order['delivered_at'],
-                'lat' => $order['current_lat'] !== null ? (float) $order['current_lat'] : null,
-                'lng' => $order['current_lng'] !== null ? (float) $order['current_lng'] : null,
+                'carrier' => $multiple ? null : $order['carrier'],
+                'tracking_no' => $multiple ? null : $order['tracking_no'],
+                'status' => $multiple ? $order['status'] : $order['delivery_status'],
+                'shipped_at' => $multiple ? null : $order['shipped_at'],
+                'delivered_at' => $multiple ? null : $order['delivered_at'],
+                'lat' => !$multiple && $order['current_lat'] !== null ? (float) $order['current_lat'] : null,
+                'lng' => !$multiple && $order['current_lng'] !== null ? (float) $order['current_lng'] : null,
             ],
             'items' => array_map(static fn(array $row): array => [
                 'product_id' => (int) $row['product_id'],

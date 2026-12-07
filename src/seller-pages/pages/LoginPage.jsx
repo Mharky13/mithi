@@ -1,9 +1,10 @@
+import { signedInDestination } from '../../utils/portalDestination';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AuthShell from '../components/AuthShell';
 import { applyErrors as formsApplyErrors } from '../hooks/useForms';
 import { isEmail } from '../hooks/sellerData';
-import { authApi, sellerApi } from '../../api/auth';
+import { authApi } from '../../api/auth';
 import bagBlue from '../../seller/images/bag-blue.png';
 import bagOrange from '../../seller/images/bag-orange.png';
 
@@ -48,12 +49,7 @@ export default function LoginPage() {
       setIsSubmitting(true);
       try {
         const response = await authApi.login(identifier.value.trim(), password.value);
-        if (response.user?.role !== 'seller') {
-          await authApi.logout();
-          throw new Error('This is not a seller account. Create a seller account to continue.');
-        }
-        const storeResponse = await sellerApi.store();
-        navigate(storeResponse.data?.store ? '/seller/dashboard' : '/seller/onboarding/shop');
+        navigate(await signedInDestination(response.user?.role), { replace: true });
       } catch (error) {
         formsApplyErrors(form, { identifier: error.message || 'We could not sign you in. Please try again.' });
       } finally {

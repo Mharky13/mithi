@@ -3,26 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/database.php';
 
-
-function normalizeBackendImages(mixed $data): mixed
-{
-    $baseUrl = 'https://mithi-kgae.onrender.com/';
-    if (is_array($data)) {
-        foreach ($data as $key => $value) {
-            if (is_string($value) && in_array($key, ['image', 'url', 'image_url', 'store_logo', 'logo_url'], true)) {
-                if ($value !== '' && !str_starts_with($value, 'http://') && !str_starts_with($value, 'https://') && !str_starts_with($value, 'data:')) {
-                    $clean = preg_replace('#^/?api/#', '', ltrim($value, '/'));
-                    $data[$key] = $baseUrl . $clean;
-                }
-            } elseif (is_array($value)) {
-                $data[$key] = normalizeBackendImages($value);
-            }
-        }
-    }
-    return $data;
-}
-
-
 function productListingParam(string $key, string $default = ''): string
 {
     $value = $_GET[$key] ?? $default;

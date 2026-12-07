@@ -1,3 +1,4 @@
+import { signedInDestination } from '../utils/portalDestination';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authApi, cartApi, takePendingCart } from '../api/auth';
@@ -145,6 +146,10 @@ export default function LoginPage() {
         }
       } catch { /* storage full */ }
 
+      if (res.user?.role !== 'customer') {
+        navigate(await signedInDestination(res.user?.role), { replace: true });
+        return;
+      }
       const pending = takePendingCart();
       if (pending) {
         try {

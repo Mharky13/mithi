@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/../backend-php/database.php';
-require_once __DIR__ . '/../backend-php/Auth.php';
+require_once __DIR__ . '/../database.php';
+require_once __DIR__ . '/../Auth.php';
 require_once __DIR__ . '/inventory_Service.php';
 
 use App\Inventory\InventoryService;
@@ -85,15 +85,6 @@ function handleInventoryApi(): never
         $sessions->start();
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-        if ($method === 'GET' && ($_GET['action'] ?? '') === 'csrf') {
-            if (empty($_SESSION['csrf_token'])) {
-                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-            }
-            inventoryRespond(true, 'CSRF token generated.', [
-                'csrf_token' => $_SESSION['csrf_token'],
-            ]);
-        }
-
         $input = $method === 'POST' ? inventoryInput() : $_GET;
         $action = $input['action'] ?? $_GET['action'] ?? '';
         if (!is_string($action)) {
@@ -107,6 +98,16 @@ function handleInventoryApi(): never
 
         $database = Database::connect();
         $storeId = inventoryStoreId($database, (int) $userId);
+
+        if ($method === 'GET' && ($_GET['action'] ?? '') === 'csrf') {
+            if (empty($_SESSION['csrf_token'])) {
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+            }
+            inventoryRespond(true, 'CSRF token generated.', [
+                'csrf_token' => $_SESSION['csrf_token'],
+            ]);
+        }
+
         $service = new InventoryService($database);
 
         if ($method === 'GET' && $action === 'list') {

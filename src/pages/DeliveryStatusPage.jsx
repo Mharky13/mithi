@@ -1,3 +1,5 @@
+import { formatPhilippineTime } from '../utils/philippineTime';
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import L from 'leaflet';
@@ -5,6 +7,8 @@ import 'leaflet/dist/leaflet.css';
 import Navbar from '../components/shared/Navbar';
 import Footer from '../components/shared/Footer';
 import Toast from '../components/shared/Toast';
+import { CustomerShipment } from '../components/shared/CustomerShipments';
+import { independentShipments, shipmentStatus } from '../components/shared/customerShipmentData';
 import { deliveryApi } from '../api/auth';
 
 const STEPS = [
@@ -89,7 +93,16 @@ async function fetchRoadRoute(start, end) {
   }
 }
 
-function LiveRouteMap({ order }) {
+function shipmentCoordinates(delivery) {
+  if (delivery?.lat == null || delivery?.lng == null) return null;
+  const lat = Number(delivery.lat);
+  const lon = Number(delivery.lng);
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+    ? { lat, lon }
+    : null;
+}
+
+function LiveRouteMap({ order, shipment }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const [statusText, setStatusText] = useState('Locating route coordinates…');
@@ -98,28 +111,26 @@ function LiveRouteMap({ order }) {
   const originLabel = [order.origin?.city, order.origin?.province].filter(Boolean).join(', ') || 'Seller Origin';
   const destLabel = [order.ship_to?.barangay, order.ship_to?.city, order.ship_to?.province].filter(Boolean).join(', ') || 'Destination';
 
-  const originQuery = [order.origin?.city, order.origin?.province, order.origin?.region, 'Philippines'].filter(Boolean).join(', ');
-  const destQuery = [order.ship_to?.barangay, order.ship_to?.city, order.ship_to?.province, 'Philippines'].filter(Boolean).join(', ');
-
-  const liveCoords =
-    order.delivery?.lat != null && order.delivery?.lng != null
-      ? { lat: Number(order.delivery.lat), lon: Number(order.delivery.lng) }
-      : null;
+  const originQuery = [order.origin?.city, order.origin?.province, order.origin?.region].filter(Boolean).join(', ');
+  const destQuery = [order.ship_to?.barangay, order.ship_to?.city, order.ship_to?.province].filter(Boolean).join(', ');
+  const { lat, lng } = (shipment ?? order.delivery) ?? {};
+  const shipmentId = shipment?.id;
+  const hasGps = Boolean(shipmentCoordinates({ lat, lng }));
 
   useEffect(() => {
     let cancelled = false;
 
     async function renderLeafletMap() {
-      const [oCoords, dCoords] = await Promise.all([
-        geocodePlace(originQuery || [order.origin?.province, 'Philippines'].filter(Boolean).join(', ')),
-        geocodePlace(destQuery || [order.ship_to?.city, order.ship_to?.province, 'Philippines'].filter(Boolean).join(', ')),
+      setRouteMeta(null);
+      const liveCoords = shipmentCoordinates({ lat, lng });
+      const [oCoords, dCoords] = shipmentId != null ? [null, null] : await Promise.all([
+        geocodePlace(originQuery && `${originQuery}, Philippines`),
+        geocodePlace(destQuery && `${destQuery}, Philippines`),
       ]);
 
       if (cancelled || !mapContainerRef.current) return;
 
-      const start = oCoords || dCoords || liveCoords;
-      const end = dCoords || oCoords || liveCoords;
-      if (!start || !end) {
+      if (!oCoords && !dCoords && !liveCoords) {
         setStatusText('Map coordinates unavailable for this address.');
         return;
       }
@@ -148,47 +159,33 @@ function LiveRouteMap({ order }) {
         maxZoom: 19,
       }).addTo(map);
 
-      const linePoints = road?.latLngs || [
-        [start.lat, start.lon],
-        [end.lat, end.lon],
-      ];
-
-      const routeLine = L.polyline(linePoints, {
-        color: '#ea580c',
-        weight: 4,
-        opacity: 0.85,
-        dashArray: road ? undefined : '6, 8',
-      }).addTo(map);
+      const bounds = L.latLngBounds([]);
+      if (road) {
+        const line = L.polyline(road.latLngs, { color: '#ea580c', weight: 4, opacity: 0.85 }).addTo(map);
+        bounds.extend(line.getBounds());
+      }
 
       if (oCoords) {
         L.marker([oCoords.lat, oCoords.lon], { icon: createPinIcon('🏪', '#334155') })
           .addTo(map)
-          .bindPopup(`<strong>Seller Origin</strong><br/>${originLabel}`);
+          .bindPopup('Seller origin');
+        bounds.extend([oCoords.lat, oCoords.lon]);
       }
 
       if (dCoords) {
         L.marker([dCoords.lat, dCoords.lon], { icon: createPinIcon('🏠', '#2f8a68') })
           .addTo(map)
-          .bindPopup(`<strong>Delivery Address</strong><br/>${destLabel}`);
+          .bindPopup('Delivery address');
+        bounds.extend([dCoords.lat, dCoords.lon]);
       }
 
-      let riderPos;
-      if (liveCoords && Number.isFinite(liveCoords.lat) && Number.isFinite(liveCoords.lon)) {
-        riderPos = [liveCoords.lat, liveCoords.lon];
-      } else {
-        const progress = order.status === 'out_for_delivery' ? 0.85 : order.status === 'shipped' ? 0.5 : 0.1;
-        const pointIdx = Math.min(linePoints.length - 1, Math.floor((linePoints.length - 1) * progress));
-        riderPos = linePoints[pointIdx];
+      if (liveCoords) {
+        const riderPosition = [liveCoords.lat, liveCoords.lon];
+        L.marker(riderPosition, { icon: createPinIcon('&#9679;', '#ea580c') })
+          .addTo(map).bindPopup('Last reported rider location');
+        bounds.extend(riderPosition);
       }
-
-      L.marker(riderPos, { icon: createPinIcon('🛵', '#ea580c', true) })
-        .addTo(map)
-        .bindPopup(
-          `<strong>${order.delivery?.carrier || 'Mithi Courier'}</strong><br/>` +
-          `${order.status === 'out_for_delivery' ? 'Arriving soon' : order.status === 'shipped' ? 'In transit' : 'Preparing at seller'}`
-        );
-
-      map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
     }
 
     renderLeafletMap();
@@ -200,23 +197,19 @@ function LiveRouteMap({ order }) {
         mapInstanceRef.current = null;
       }
     };
-  }, [originQuery, destQuery, order.status, order.delivery?.lat, order.delivery?.lng]);
+  }, [originQuery, destQuery, shipmentId, lat, lng]);
 
   return (
     <div style={{ marginBottom: 16, borderRadius: 12, overflow: 'hidden', border: '1px solid #f0eade', background: '#fbf9f4' }}>
       <div style={{ padding: '10px 14px', fontSize: 12, fontWeight: 600, color: 'var(--slate-d)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
         <span>
-          🚚 <strong>{originLabel}</strong> → <strong>{destLabel}</strong>
-          {routeMeta ? ` · ~${routeMeta.distanceKm} km` : ''}
+          {shipment ? shipment.store_name || "Shipment location" : (
+            <><strong>{originLabel}</strong> &rarr; <strong>{destLabel}</strong></>
+          )}
+          {routeMeta && <span> &middot; ~{routeMeta.distanceKm} km</span>}
         </span>
-        <span style={{ color: 'var(--orange-d)', fontWeight: 700 }}>
-          {liveCoords
-            ? '● Live GPS Rider Pin'
-            : order.status === 'out_for_delivery'
-              ? 'Rider nearby — arriving soon'
-              : order.status === 'shipped'
-                ? 'In transit along route'
-                : 'Seller preparing parcel'}
+        <span style={{ color: "var(--orange-d)", fontWeight: 700 }}>
+          {hasGps ? "Last reported GPS location" : "Rider GPS unavailable"}
         </span>
       </div>
       <div style={{ position: 'relative', width: '100%', height: 260 }}>
@@ -232,8 +225,8 @@ function LiveRouteMap({ order }) {
 }
 
 const peso = n => '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 });
-const dateFmt = v => (v ? new Date(v.replace(' ', 'T')).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
-const dateTimeFmt = v => (v ? new Date(v.replace(' ', 'T')).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+const dateFmt = v => formatPhilippineTime(v, { dateStyle: 'medium' });
+const dateTimeFmt = v => formatPhilippineTime(v);
 
 export default function DeliveryStatusPage() {
   const [orders, setOrders] = useState([]);
@@ -308,33 +301,28 @@ export default function DeliveryStatusPage() {
     }
   }
 
-  async function handleConfirmReceived(order) {
-    setConfirmingId(order.id);
+  async function handleConfirmReceived(order, shipment) {
+    setConfirmingId(shipment ? 'shipment-' + shipment.id : order.id);
     try {
-      const res = await fetch('/backend-php/delivery_status.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ action: 'confirm_received', order_no: order.order_no }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.message || 'Could not confirm order receipt.');
-      }
+      const json = await deliveryApi.confirmReceived(order.order_no, shipment?.id);
       await loadOrders();
       setToast({ message: json.message || 'Order marked as delivered!', type: 'success' });
     } catch (err) {
-      setToast({ message: err.message, type: 'error' });
+      if (err.status === 401) setAuthRequired(true);
+      else setToast({ message: err.message, type: 'error' });
     } finally {
       setConfirmingId(null);
     }
   }
 
-  function handleCopy(text, label) {
+  async function handleCopy(text, label) {
     if (!text) return;
-    navigator.clipboard?.writeText(text)
-      .then(() => setToast({ message: `${label} (${text}) copied!`, type: 'success' }))
-      .catch(() => {});
+    try {
+      await navigator.clipboard.writeText(text);
+      setToast({ message: label + ' copied!', type: 'success' });
+    } catch {
+      setToast({ message: 'Could not copy. You can select and copy the number manually.', type: 'error' });
+    }
   }
 
   const currentIndex = status => {
@@ -356,7 +344,8 @@ export default function DeliveryStatusPage() {
 
     if (!q) return true;
     const matchOrderNo = order.order_no?.toLowerCase().includes(q);
-    const matchTrack = order.delivery?.tracking_no?.toLowerCase().includes(q);
+    const matchTrack = order.delivery?.tracking_no?.toLowerCase().includes(q) ||
+      independentShipments(order).some(shipment => shipment.tracking_no?.toLowerCase().includes(q));
     const matchItem = (order.items || []).some(it => it.name?.toLowerCase().includes(q));
     return matchOrderNo || matchTrack || matchItem;
   });
@@ -373,7 +362,7 @@ export default function DeliveryStatusPage() {
         </nav>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
-          <h1 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 'clamp(24px,4vw,34px)', fontWeight: 900, color: 'var(--slate)', margin: 0 }}>
+          <h1 style={{ fontSize: 'clamp(24px,4vw,34px)', fontWeight: 900, color: 'var(--slate)', margin: 0 }}>
             Delivery Status
           </h1>
           {orders.length > 0 && (
@@ -455,7 +444,10 @@ export default function DeliveryStatusPage() {
             const idx = currentIndex(order.status);
             const cancelled = order.status === 'cancelled';
             const mapOpen = !!openMapIds[order.id];
-            const canTrackMap = TRACKABLE.includes(order.status);
+            const shipments = independentShipments(order);
+            const hasShipments = shipments.length > 0;
+            const supportsOrderActions = !hasShipments && (order.shipment_count ?? 0) < 2;
+            const canTrackMap = !hasShipments && TRACKABLE.includes(order.status);
 
             return (
               <div
@@ -470,7 +462,7 @@ export default function DeliveryStatusPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontFamily: "'Montserrat', sans-serif", fontWeight: 800, fontSize: 17, color: 'var(--slate)' }}>
+                      <span style={{ fontWeight: 800, fontSize: 17, color: 'var(--slate)' }}>
                         {order.order_no}
                       </span>
                       <button
@@ -530,7 +522,7 @@ export default function DeliveryStatusPage() {
                   </div>
                 </div>
 
-                {!cancelled && (
+                {!hasShipments && !cancelled && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
                     {STEPS.map((step, i) => {
                       const done = i <= idx;
@@ -556,31 +548,33 @@ export default function DeliveryStatusPage() {
                 {mapOpen && canTrackMap && <LiveRouteMap order={order} />}
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 16, marginBottom: 16 }}>
-                  <div style={{ background: 'var(--cream)', borderRadius: 12, padding: 14 }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 6 }}>Courier</div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--slate-d)' }}>{order.delivery?.carrier || 'Awaiting pickup'}</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                      <span style={{ fontSize: 12, color: 'var(--muted)' }}>{order.delivery?.tracking_no || 'Tracking number pending'}</span>
-                      {order.delivery?.tracking_no && (
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(order.delivery.tracking_no, 'Tracking number')}
-                          style={{
-                            fontSize: 10.5,
-                            fontWeight: 700,
-                            padding: '1px 6px',
-                            borderRadius: 5,
-                            border: '1px solid #e2d5be',
-                            background: '#fff',
-                            color: 'var(--slate)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Copy
-                        </button>
-                      )}
+                  {!hasShipments && (
+                    <div style={{ background: 'var(--cream)', borderRadius: 12, padding: 14 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 6 }}>Courier</div>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--slate-d)' }}>{order.delivery?.carrier || 'Awaiting pickup'}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{order.delivery?.tracking_no || 'Tracking number pending'}</span>
+                        {order.delivery?.tracking_no && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(order.delivery.tracking_no, 'Tracking number')}
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: '1px 6px',
+                              borderRadius: 5,
+                              border: '1px solid #e2d5be',
+                              background: '#fff',
+                              color: 'var(--slate)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Copy
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div style={{ background: 'var(--cream)', borderRadius: 12, padding: 14 }}>
                     <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 6 }}>Ship to</div>
@@ -592,8 +586,72 @@ export default function DeliveryStatusPage() {
                   </div>
                 </div>
 
+                {hasShipments && (
+                  <div className="customer-shipments">
+                    <h3>{shipments.length} {shipments.length === 1 ? 'shipment' : 'shipments'}</h3>
+                    {shipments.map(shipment => {
+                      const expanded = openMapIds[order.id] === shipment.id;
+                      const detailsId = `tracking-${order.id}-${shipment.id}`;
+                      return (
+                        <CustomerShipment
+                          key={shipment.id}
+                          shipment={shipment}
+                          onCopy={tracking => handleCopy(tracking, 'Tracking number')}
+                        >
+                          <button
+                            type="button"
+                            className="customer-shipment-details-button"
+                            aria-expanded={expanded}
+                            aria-controls={detailsId}
+                            onClick={() => setOpenMapIds(current => ({ ...current, [order.id]: expanded ? null : shipment.id }))}
+                          >
+                            {expanded ? 'Hide tracking details' : 'View tracking details'}
+                          </button>
+                          {shipment.confirmed_at && <p>Receipt confirmed.</p>}
+                          {shipment.status === 'delivered' && !shipment.confirmed_at && (
+                            <button
+                              type="button"
+                              className="customer-shipment-details-button"
+                              disabled={confirmingId != null}
+                              onClick={() => handleConfirmReceived(order, shipment)}
+                            >
+                              {confirmingId === 'shipment-' + shipment.id ? 'Confirming…' : 'Confirm receipt'}
+                            </button>
+                          )}
+                          <div id={detailsId} hidden={!expanded}>
+                            {expanded && (
+                              <>
+                                {shipment.carrier && <p>Courier <strong>{shipment.carrier}</strong></p>}
+                                <p>Pickup <strong>{shipment.pickup_address || 'Pickup address unavailable'}</strong></p>
+                                <h4>Shipment history</h4>
+                                {shipment.timeline?.length ? (
+                                  <ol className="customer-shipment-history">
+                                    {shipment.timeline.map((event, index) => (
+                                      <li key={event.id ?? index}>
+                                        <strong className="customer-shipment-status">{shipmentStatus(event.status)}</strong>
+                                        {event.note && <span> &middot; {event.note}</span>}
+                                        {event.created_at && <span> &middot; {dateTimeFmt(event.created_at)}</span>}
+                                      </li>
+                                    ))}
+                                  </ol>
+                                ) : <p>No shipment updates yet.</p>}
+                                {shipmentCoordinates(shipment) ? (
+                                  <>
+                                    {shipment.location_updated_at && <p>GPS updated {dateTimeFmt(shipment.location_updated_at)}</p>}
+                                    <LiveRouteMap key={shipment.id} order={order} shipment={shipment} />
+                                  </>
+                                ) : <p>Rider GPS is unavailable for this shipment.</p>}
+                              </>
+                            )}
+                          </div>
+                        </CustomerShipment>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div style={{ fontSize: 13, color: 'var(--slate-d)' }}>
-                  {(order.items || []).map((it, i) => {
+                  {!hasShipments && (order.items || []).map((it, i) => {
                     const variantText = [it.size, it.color].filter(Boolean).join(' · ');
                     return (
                       <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i ? '1px dashed #f0eade' : 0 }}>
@@ -611,8 +669,8 @@ export default function DeliveryStatusPage() {
                             color: 'var(--muted)',
                           }}
                         >
-                          {it.image_url ? (
-                            <img src={it.image_url} alt={it.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          {resolveMithiMediaUrl(it.image_url) ? (
+                            <img src={resolveMithiMediaUrl(it.image_url)} alt={it.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                           ) : (
                             'Mithi'
                           )}
@@ -647,11 +705,11 @@ export default function DeliveryStatusPage() {
                   {Number(order.discount) > 0 && (
                     <span>Discount: <strong style={{ color: '#2f8a68' }}>−{peso(order.discount)}</strong></span>
                   )}
-                  <span>Shipping: <strong style={{ color: 'var(--slate)' }}>{Number(order.shipping_fee) > 0 ? peso(order.shipping_fee) : 'Free'}</strong></span>
-                  <span>Total: <strong style={{ color: 'var(--orange-d)' }}>{peso(order.total)}</strong></span>
+                  <span>Order shipping: <strong style={{ color: 'var(--slate)' }}>{Number(order.shipping_fee) > 0 ? peso(order.shipping_fee) : 'Free'}</strong></span>
+                  <span>Order total: <strong style={{ color: 'var(--orange-d)' }}>{peso(order.total)}</strong></span>
                 </div>
 
-                {order.timeline?.length > 0 && (
+                {!hasShipments && order.timeline?.length > 0 && (
                   <div style={{ marginTop: 14, fontSize: 12, color: 'var(--muted)' }}>
                     {order.timeline.map((t, i) => (
                       <div key={i} style={{ padding: '3px 0' }}>
@@ -662,7 +720,7 @@ export default function DeliveryStatusPage() {
                   </div>
                 )}
 
-                {order.status === 'out_for_delivery' && (
+                {supportsOrderActions && order.status === 'out_for_delivery' && (
                   <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
@@ -684,7 +742,7 @@ export default function DeliveryStatusPage() {
                   </div>
                 )}
 
-                {CANCELABLE.includes(order.status) && (
+                {supportsOrderActions && CANCELABLE.includes(order.status) && (
                   <div style={{ marginTop: 16 }}>
                     {cancelOpenId === order.id ? (
                       <div style={{ background: '#fbf9f4', border: '1px solid #f0eade', borderRadius: 12, padding: 14 }}>

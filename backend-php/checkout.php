@@ -6,6 +6,9 @@ ini_set('log_errors', '1');
 
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/Auth.php';
+require_once __DIR__ . '/Logistics/DeliveryFeeCalculator.php';
+require_once __DIR__ . '/Logistics/DeliveryService.php';
+
 
 final class CheckoutRejected extends RuntimeException
 {
@@ -14,6 +17,27 @@ final class CheckoutRejected extends RuntimeException
 final class CheckoutProcessor
 {
     private const PAYMENT_METHODS = ['cod'];
+    // Development-only feature; never activate against the cloud database.
+    private function multiSellerShipmentsEnabled(): bool
+    {
+        if (getenv('MITHI_DB_MODE', true) === 'integration-test') {
+            Database::requireIntegrationTestConnection($this->conn);
+            return true;
+        }
+
+        if (getenv('MITHI_MULTI_SELLER_SHIPMENTS') !== '1') {
+            return false;
+        }
+        if (!is_file(dirname(__DIR__) . '/.env.local')
+            || getenv('DB_HOST') !== '127.0.0.1'
+            || getenv('DB_PORT') !== '3306'
+            || getenv('DB_NAME') !== 'mithi_dev'
+            || getenv('DB_USER') !== 'root'
+            || $this->conn->query('SELECT DATABASE()')->fetchColumn() !== 'mithi_dev') {
+            throw new RuntimeException('Unsafe multi-seller shipment configuration.');
+        }
+        return true;
+    }
 
     public function __construct(private PDO $conn)
     {
@@ -54,111 +78,44 @@ final class CheckoutProcessor
 
     private function loadShippingRateMap(): array
     {
-        $map = [];
-        foreach ($this->conn->query(
-            'SELECT region, method, base_fee, free_over, eta_min_days, eta_max_days FROM shipping_rates WHERE is_active = 1 ORDER BY id ASC'
-        ) as $row) {
-            $map[strtolower(trim((string) $row['region']))] = [
-                'region' => (string) $row['region'],
-                'method' => (string) $row['method'],
-                'base_fee' => (float) $row['base_fee'],
-                'free_over' => $row['free_over'] === null ? null : (float) $row['free_over'],
-                'eta_min_days' => (int) $row['eta_min_days'],
-                'eta_max_days' => (int) $row['eta_max_days'],
-            ];
-        }
-        return $map;
+        return (new DeliveryFeeCalculator($this->conn))->getShippingRates();
     }
 
-    private function normalizeRegionName(string $region, string $province = ''): string
+    private function calculateSellerShipping(array $items, string $province, string $region): array
     {
-        $r = strtolower(trim($region));
-        $p = strtolower(trim($province));
-
-        if ($r === '' && in_array($p, ['zambales', 'bataan', 'pampanga', 'tarlac', 'bulacan', 'nueva ecija', 'aurora'], true)) {
-            return 'central luzon';
+        try {
+            return (new DeliveryFeeCalculator($this->conn))->calculateMultiSeller(
+                $items, ['province' => $province, 'region' => $region]
+            );
+        } catch (RuntimeException $error) {
+            if (in_array($error->getCode(), [404, 422], true)) {
+                throw new CheckoutRejected($error->getMessage());
+            }
+            throw $error;
         }
-        if (str_contains($r, 'central luzon') || $r === 'region iii' || $r === 'region 3') {
-            return 'central luzon';
-        }
-        if (str_contains($r, 'ncr') || str_contains($r, 'metro manila') || $p === 'metro manila') {
-            return 'ncr';
-        }
-        return $r;
     }
 
-    private function calculateSellerShipping(array $items, string $buyerProvince, string $buyerRegion): array
+    public function quote(int $userId, ?int $cartId, array $ids, string $province, string $region): array
     {
-        $rates = $this->loadShippingRateMap();
-        $defaultRate = $rates['default'] ?? ['base_fee' => 50.0, 'free_over' => 2000.0, 'eta_min_days' => 3, 'eta_max_days' => 7, 'method' => 'Standard'];
-        $sameProvRate = $rates['zambales'] ?? ['base_fee' => 50.0, 'free_over' => 1500.0, 'eta_min_days' => 1, 'eta_max_days' => 3, 'method' => 'Standard'];
-        $sameRegRate = $rates['bataan'] ?? ['base_fee' => 70.0, 'free_over' => 2000.0, 'eta_min_days' => 2, 'eta_max_days' => 4, 'method' => 'Standard'];
-        $farRate = $rates['ncr'] ?? ['base_fee' => 120.0, 'free_over' => 3000.0, 'eta_min_days' => 3, 'eta_max_days' => 6, 'method' => 'Standard'];
-
-        $bProv = strtolower(trim($buyerProvince));
-        $bRegNorm = $this->normalizeRegionName($buyerRegion, $buyerProvince);
-
-        $byStore = [];
-        foreach ($items as $item) {
-            $sid = (int) ($item['store_id'] ?? 0);
-            if (!isset($byStore[$sid])) {
-                $byStore[$sid] = [
-                    'store_id' => $sid,
-                    'store_name' => (string) ($item['store_name'] ?? 'Mithi Seller'),
-                    'store_province' => (string) ($item['store_province'] ?: 'Zambales'),
-                    'store_region' => (string) ($item['store_region'] ?: 'Region III (Central Luzon)'),
-                    'subtotal' => 0.0,
-                    'item_qty' => 0,
-                ];
-            }
-            $byStore[$sid]['subtotal'] += (float) ($item['subtotal'] ?? 0);
-            $byStore[$sid]['item_qty'] += max(1, (int) ($item['quantity'] ?? 1));
+        $stmt = $this->conn->prepare("SELECT id FROM carts WHERE user_id = :uid AND status = 'active'" .
+            ($cartId !== null ? ' AND id = :cid' : '') . ' ORDER BY id ASC LIMIT 1');
+        $params = ['uid' => $userId];
+        if ($cartId !== null) $params['cid'] = $cartId;
+        $stmt->execute($params);
+        $id = $stmt->fetchColumn();
+        if ($id === false) throw new CheckoutRejected('Your cart is empty.');
+        $selected = [];
+        foreach ($ids as $value) {
+            $itemId = is_int($value) || is_string($value) ? filter_var($value, FILTER_VALIDATE_INT) : false;
+            if ($itemId === false || $itemId <= 0) throw new CheckoutRejected('Invalid cart item.');
+            $selected[$itemId] = true;
         }
-
-        $totalFee = 0.0;
-        $breakdown = [];
-        foreach ($byStore as $group) {
-            $sProv = strtolower(trim($group['store_province']));
-            $sRegNorm = $this->normalizeRegionName($group['store_region'], $group['store_province']);
-
-            if ($bProv !== '' && $sProv !== '' && $bProv === $sProv) {
-                $tier = $sameProvRate;
-                $tierLabel = 'Same province (' . $group['store_province'] . ')';
-            } elseif ($bRegNorm !== '' && $sRegNorm !== '' && $bRegNorm === $sRegNorm) {
-                $tier = $sameRegRate;
-                $tierLabel = 'Same region (' . $group['store_province'] . ' → ' . $buyerProvince . ')';
-            } else {
-                $tier = ($bRegNorm === 'ncr' || ($bRegNorm !== '' && $sRegNorm !== '' && $bRegNorm !== $sRegNorm))
-                    ? $farRate
-                    : $defaultRate;
-                $tierLabel = 'Inter-region (' . $group['store_province'] . ' → ' . ($buyerProvince ?: $buyerRegion) . ')';
-            }
-
-            $baseFee = (float) $tier['base_fee'];
-            $insuredExcess = max(0.0, $group['subtotal'] - 1000.0);
-            $insuranceFee = round($insuredExcess * 0.01, 2);
-            $extraQtyFee = max(0, $group['item_qty'] - 1) * 10.0;
-
-            $fee = round($baseFee + $insuranceFee + $extraQtyFee, 2);
-            $totalFee += $fee;
-
-            $breakdown[] = [
-                'store_id' => $group['store_id'],
-                'store_name' => $group['store_name'],
-                'origin' => $group['store_province'],
-                'tier' => $tierLabel,
-                'base_fee' => $baseFee,
-                'insurance_fee' => $insuranceFee,
-                'extra_qty_fee' => $extraQtyFee,
-                'fee' => $fee,
-                'eta' => $tier['eta_min_days'] . '–' . $tier['eta_max_days'] . ' days',
-            ];
-        }
-
-        return [
-            'fee' => round($totalFee, 2),
-            'breakdown' => $breakdown,
-        ];
+        if (!$selected) throw new CheckoutRejected('Select at least one item.');
+        $stmt = $this->conn->prepare('SELECT ci.id AS cart_item_id, ci.quantity, ci.unit_price, p.store_id FROM cart_items ci INNER JOIN products p ON p.id = ci.product_id WHERE ci.cart_id = :id');
+        $stmt->execute(['id' => $id]);
+        $items = array_values(array_filter($stmt->fetchAll(), static fn(array $row): bool => isset($selected[(int) $row['cart_item_id']])));
+        if (count($items) !== count($selected)) throw new CheckoutRejected('Selected items are no longer in your cart.');
+        return $this->calculateSellerShipping($items, $province, $region);
     }
 
     public function info(int $userId, ?int $requestedCartId = null): array
@@ -270,10 +227,10 @@ final class CheckoutProcessor
 
     private function saveAddress(int $userId, array $ship): void
     {
-        $details = Database::ensureAddressDetails($this->conn);
-        $this->ensureAddressPaymentColumn();
-
+        // Schema preparation is performed before the checkout transaction.
+        // Never execute schema-changing helpers while saving the address.
         $addrCols = $this->conn->query('SHOW COLUMNS FROM addresses')->fetchAll(PDO::FETCH_COLUMN);
+        $details = count(array_intersect(['house_no', 'subdivision', 'landmark'], $addrCols)) === 3;
         $hasSplitName = in_array('first_name', $addrCols, true) && in_array('last_name', $addrCols, true);
         $hasFullName = in_array('full_name', $addrCols, true);
 
@@ -402,7 +359,8 @@ final class CheckoutProcessor
         string $paymentMethod,
         string $couponCode = '',
         ?array $cartItemIds = null,
-        ?int $requestedCartId = null
+        ?int $requestedCartId = null,
+        ?float $expectedShippingFee = null
     ): array {
         if ($userId <= 0) {
             return ['success' => false, 'message' => 'Please log in first.', 'order_no' => null];
@@ -431,9 +389,14 @@ final class CheckoutProcessor
             $recipientName = trim(trim((string) ($ship['first_name'] ?? '')) . ' ' . trim((string) ($ship['last_name'] ?? '')));
         }
 
-        Database::ensureAddressDetails($this->conn);
+        if ($this->conn->inTransaction()) {
+            return ['success' => false, 'message' => 'Checkout requires a new transaction.', 'order_no' => null];
+        }
 
         try {
+            // Schema helpers may execute DDL; run them before starting checkout.
+            Database::ensureAddressDetails($this->conn);
+            $this->ensureAddressPaymentColumn();
             $this->conn->beginTransaction();
 
             if ($requestedCartId !== null && $requestedCartId > 0) {
@@ -453,10 +416,6 @@ final class CheckoutProcessor
                 throw new CheckoutRejected('Your cart is empty.');
             }
 
-            $storeCols = $this->conn->query('SHOW COLUMNS FROM stores')->fetchAll(PDO::FETCH_COLUMN);
-            $sProvCol = in_array('province', $storeCols, true) ? "COALESCE(s.province, 'Zambales')" : "'Zambales'";
-            $sRegCol = in_array('region', $storeCols, true) ? "COALESCE(s.region, 'Region III (Central Luzon)')" : "'Region III (Central Luzon)'";
-
             $itemsStmt = $this->conn->prepare("
                 SELECT
                     ci.id AS cart_item_id,
@@ -466,8 +425,6 @@ final class CheckoutProcessor
                     p.name AS product_name,
                     p.store_id,
                     COALESCE(s.name, 'Mithi Seller') AS store_name,
-                    {$sProvCol} AS store_province,
-                    {$sRegCol} AS store_region,
                     v.size,
                     v.color,
                     (
@@ -540,7 +497,10 @@ final class CheckoutProcessor
                 (string) ($ship['province'] ?? ''),
                 (string) ($ship['region'] ?? '')
             );
-            $shippingFee = $shipCalc['fee'];
+            $shippingFee = $shipCalc['shipping_fee'];
+            if ($expectedShippingFee !== null && abs($shippingFee - $expectedShippingFee) > 0.00001) {
+                throw new CheckoutRejected('Shipping fee changed. Refresh checkout and review the new total.');
+            }
             $subtotal = round($subtotal, 2);
 
             $discount = 0.0;
@@ -675,13 +635,6 @@ final class CheckoutProcessor
                 'order_id' => $orderId,
             ]);
 
-            $this->conn->prepare(
-                "INSERT INTO deliveries (id, order_id, status) VALUES (:id, :order_id, 'preparing')"
-            )->execute([
-                'id' => $this->nextId('deliveries'),
-                'order_id' => $orderId,
-            ]);
-
             $this->conn->prepare("
                 INSERT INTO payments (id, order_id, method, amount, status, paid_at)
                 VALUES (:id, :order_id, :method, :amount, :status, :paid_at)
@@ -693,6 +646,17 @@ final class CheckoutProcessor
                 'status' => $paymentMethod === 'cod' ? 'pending' : 'paid',
                 'paid_at' => $paymentMethod === 'cod' ? null : gmdate('Y-m-d H:i:s'),
             ]);
+
+            if ($this->multiSellerShipmentsEnabled()) {
+                (new DeliveryService($this->conn))->createShipments($orderId, $shipCalc);
+            } else {
+                $this->conn->prepare(
+                    "INSERT INTO deliveries (id, order_id, status) VALUES (:id, :order_id, 'preparing')"
+                )->execute([
+                    'id' => $this->nextId('deliveries'),
+                    'order_id' => $orderId,
+                ]);
+            }
 
             if ($isPartialCheckout) {
                 $selectionParams = ['cart_id' => $cartId];
@@ -831,9 +795,9 @@ final class CheckoutController
                 $action = strtolower(trim((string) ($_GET['action'] ?? '')));
 
                 if ($action === 'vouchers') {
-                    $viewerId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
+                    $viewerId = $this->sessions->activeUserId($pdo);
                     $redeemed = [];
-                    if ($viewerId !== false && $viewerId !== null && $viewerId > 0) {
+                    if ($viewerId !== null) {
                         $usedStmt = $pdo->prepare("
                             SELECT c.code, c.type, c.value, c.min_subtotal, c.ends_at,
                                    r.discount_amount, r.created_at
@@ -865,8 +829,8 @@ final class CheckoutController
                     ]);
                 }
 
-                $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-                if ($userId === false || $userId === null || $userId <= 0) {
+                $userId = $this->sessions->activeUserId($pdo);
+                if ($userId === null) {
                     throw new CheckoutRequestException('Please log in first.', 401);
                 }
 
@@ -888,6 +852,9 @@ final class CheckoutController
             }
 
             $pdo = Database::connect();
+            if ($this->sessions->activeUserId($pdo) === null) {
+                throw new CheckoutRequestException('Please log in first.', 401);
+            }
             if (array_key_exists('cartItemIds', $request) && !is_array($request['cartItemIds'])) {
                 throw new CheckoutRequestException('Selected cart items must be an array.', 400);
             }
@@ -895,6 +862,20 @@ final class CheckoutController
             $cartIdParam = ($requestedCartId !== false && $requestedCartId !== null && $requestedCartId > 0)
                 ? (int) $requestedCartId
                 : null;
+
+            if (($request['action'] ?? '') === 'quote') {
+                try {
+                    $quote = (new CheckoutProcessor($pdo))->quote((int) $userId, $cartIdParam,
+                        $request['cartItemIds'] ?? [], (string) ($request['province'] ?? ''), (string) ($request['region'] ?? ''));
+                    CheckoutResponse::send(200, ['success' => true, 'data' => $quote]);
+                } catch (CheckoutRejected $error) {
+                    throw new CheckoutRequestException($error->getMessage(), 422);
+                }
+            }
+            $expectedShippingFee = $request['expectedShippingFee'] ?? null;
+            if ($expectedShippingFee !== null && (!is_numeric($expectedShippingFee) || !is_finite((float) $expectedShippingFee) || (float) $expectedShippingFee < 0)) {
+                throw new CheckoutRequestException('Invalid shipping fee.', 422);
+            }
 
             $userStmt = $pdo->prepare('SELECT first_name, last_name, phone FROM users WHERE id = :id LIMIT 1');
             $userStmt->execute(['id' => $userId]);
@@ -932,7 +913,8 @@ final class CheckoutController
                 (string) ($request['paymentMethod'] ?? ''),
                 (string) ($request['couponCode'] ?? $request['coupon_code'] ?? ''),
                 array_key_exists('cartItemIds', $request) ? $request['cartItemIds'] : null,
-                $cartIdParam
+                $cartIdParam,
+                $expectedShippingFee === null ? null : (float) $expectedShippingFee
             );
 
             CheckoutResponse::send(($result['success'] ?? false) ? 200 : 422, $result);

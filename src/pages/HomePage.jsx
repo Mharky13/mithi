@@ -1,3 +1,4 @@
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
@@ -135,7 +136,8 @@ function TopCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
 /* ── Product thumb (falls back to the item name when no image) ──────── */
 function Thumb({ item, className = "" }) {
   const [failed, setFailed] = useState(false);
-  if (!item.image || failed) {
+  const image = resolveMithiMediaUrl(item.image);
+  if (!image || failed) {
     return (
       <span
         style={{
@@ -151,7 +153,7 @@ function Thumb({ item, className = "" }) {
   }
   return (
     <img
-      src={item.image}
+      src={image}
       alt={item.name}
       loading="lazy"
       className={className}
@@ -342,7 +344,7 @@ export default function HomePage() {
       .products({
         per_page: 60,
         sort: "popular",
-        availability: "in_stock",
+        availability: q ? "all" : "in_stock",
         ...(q ? { q } : {}),
         ...(categorySlug ? { category: categorySlug } : {}),
       })
@@ -641,7 +643,6 @@ export default function HomePage() {
 
             <h1
               style={{
-                fontFamily: "'Montserrat Alternates', sans-serif",
                 fontSize: "clamp(22px,3.4vw,32px)",
                 fontWeight: 900,
                 color: "var(--slate)",
@@ -726,7 +727,6 @@ export default function HomePage() {
                 <div style={{ fontSize: 44, marginBottom: 10 }}>🔍</div>
                 <h2
                   style={{
-                    fontFamily: "'Montserrat', sans-serif",
                     fontSize: 20,
                     fontWeight: 700,
                     color: "var(--slate)",
@@ -936,10 +936,10 @@ export default function HomePage() {
                 </svg>
               </h2>
               <div className="daily-content">
-                {dailyPick?.image ? (
+                {resolveMithiMediaUrl(dailyPick?.image) ? (
                   <img
                     className="laptop"
-                    src={dailyPick.image}
+                    src={resolveMithiMediaUrl(dailyPick.image)}
                     alt={dailyPick.name}
                   />
                 ) : (

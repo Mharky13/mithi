@@ -1,3 +1,4 @@
+import { resolveMithiMediaUrl } from '../../api/mithiMediaUrl';
 import { useEffect, useRef } from 'react';
 import SellerShell from '../components/SellerShell';
 import Icon from '../components/Icon';
@@ -26,11 +27,13 @@ export default function StoreSettingsPage() {
     let previewObjectUrl = null;
 
     const showLogoPreview = (source) => {
+      const image = resolveMithiMediaUrl(source);
       if (logoPreview) {
-        logoPreview.src = source;
-        logoPreview.hidden = false;
+        if (image) logoPreview.src = image;
+        else logoPreview.removeAttribute('src');
+        logoPreview.hidden = !image;
       }
-      if (logoPlaceholder) logoPlaceholder.hidden = true;
+      if (logoPlaceholder) logoPlaceholder.hidden = !!image;
     };
 
     fillSelect($('region'), REGIONS.map((r) => r.name), 'Choose your region');

@@ -1,3 +1,4 @@
+import { formatPhilippineTime } from '../utils/philippineTime';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Navbar from '../components/shared/Navbar';
@@ -5,7 +6,7 @@ import Footer from '../components/shared/Footer';
 import Toast from '../components/shared/Toast';
 import { notificationsApi } from '../api/auth';
 
-const dateFmt = v => (v ? new Date(v.replace(' ', 'T')).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+const dateFmt = v => v ? formatPhilippineTime(v, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
 const KIND_ICON = {
   order: '📦',

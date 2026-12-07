@@ -14,7 +14,8 @@ function notificationsRespond(int $status, array $body): never
 }
 
 try {
-    (new SessionManager())->start();
+    $sessions = new SessionManager();
+    $sessions->start();
     $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
     if ($userId === false || $userId === null || $userId <= 0) {
         notificationsRespond(401, ['success' => false, 'message' => 'Please log in first.', 'data' => []]);
@@ -22,6 +23,9 @@ try {
     $userId = (int) $userId;
 
     $pdo = Database::connect();
+    if ($sessions->activeUserId($pdo) === null) {
+        notificationsRespond(401, ['success' => false, 'message' => 'Please log in first.', 'data' => []]);
+    }
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
     if ($method === 'POST') {

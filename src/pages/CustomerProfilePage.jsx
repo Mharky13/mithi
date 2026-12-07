@@ -1,3 +1,5 @@
+import { formatPhilippineTime } from '../utils/philippineTime';
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/shared/Navbar';
@@ -7,9 +9,7 @@ import { authApi } from '../api/auth';
 
 function formatSince(value) {
   if (!value) return '';
-  const date = new Date(String(value).replace(' ', 'T') + 'Z');
-  if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatPhilippineTime(value, { dateStyle: 'medium' });
 }
 
 const TABS = [
@@ -94,12 +94,12 @@ function SettingsPanel({ user, nameInput, onNameChange, onSaveName, savingName, 
   const labelStyle = { display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--slate)', marginBottom: 6 };
   const inputStyle = {
     flex: '1 1 220px', minWidth: 0, minHeight: '2.75rem', padding: '.6rem .9rem',
-    fontFamily: "'Montserrat', sans-serif", fontSize: 14, color: '#475467',
+    fontSize: 14, color: '#475467',
     background: '#fff', border: '1px solid #D0D5DD', borderRadius: 10,
     boxSizing: 'border-box',
   };
   const sectionTitle = {
-    fontFamily: "'Montserrat', sans-serif", fontSize: 16, fontWeight: 700,
+    fontSize: 16, fontWeight: 700,
     color: 'var(--slate)', marginBottom: 4,
   };
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
@@ -153,7 +153,7 @@ function SettingsPanel({ user, nameInput, onNameChange, onSaveName, savingName, 
 
   return (
     <section style={{ background: '#fff', borderRadius: 20, border: '1px solid #f0eade', padding: 'clamp(18px,4vw,32px)' }}>
-      <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 20, fontWeight: 700, color: 'var(--slate)', marginBottom: 16 }}>
+      <h2 style={{ fontSize: 20, fontWeight: 700, color: 'var(--slate)', marginBottom: 16 }}>
         Account settings
       </h2>
 
@@ -291,7 +291,7 @@ function SettingsPanel({ user, nameInput, onNameChange, onSaveName, savingName, 
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <span style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 15, fontWeight: 700, color: '#B42318' }}>
+            <span style={{ fontSize: 15, fontWeight: 700, color: '#B42318' }}>
               Confirm account deletion
             </span>
             <button
@@ -347,7 +347,7 @@ function VerifyProfilePanel({ form, onChange, onSubmit, onCancel, saving }) {
   const labelStyle = { display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--slate)', marginBottom: 6 };
   const inputStyle = {
     width: '100%', boxSizing: 'border-box', minHeight: '2.75rem', padding: '.6rem .9rem',
-    fontFamily: "'Montserrat', sans-serif", fontSize: 14, color: '#475467',
+    fontSize: 14, color: '#475467',
     background: '#fff', border: '1px solid #D0D5DD', borderRadius: 10,
   };
   const fields = [
@@ -371,7 +371,7 @@ function VerifyProfilePanel({ form, onChange, onSubmit, onCancel, saving }) {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 16, fontWeight: 700, color: 'var(--slate)' }}>
+        <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--slate)' }}>
           Verify your profile
         </h2>
         <button
@@ -643,8 +643,8 @@ export default function CustomerProfilePage() {
                   marginBottom: 16,
                 }}
               >
-                {user.profile_image_url
-                  ? <img src={user.profile_image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                {resolveMithiMediaUrl(user.profile_image_url)
+                  ? <img src={resolveMithiMediaUrl(user.profile_image_url)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   : user.name.charAt(0)}
               </button>
               <span style={{ display: 'block', color: 'var(--muted)', fontSize: 12, marginTop: -10, marginBottom: 16 }}>
@@ -663,7 +663,7 @@ export default function CustomerProfilePage() {
               <div style={{ marginBottom: 24 }}>
                 {!editingName ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <h1 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 24, fontWeight: 700, color: 'var(--slate)' }}>
+                    <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--slate)' }}>
                       {user.name}
                     </h1>
                     <button
@@ -795,7 +795,7 @@ export default function CustomerProfilePage() {
               <div className="profile-cols">
                 {/* Personal Info */}
                 <div>
-                  <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 16, fontWeight: 700, color: 'var(--slate)', marginBottom: 12 }}>
+                  <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--slate)', marginBottom: 12 }}>
                     Personal Information
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14 }}>
@@ -840,7 +840,7 @@ export default function CustomerProfilePage() {
 
                 {/* Wishlist */}
                 <div>
-                  <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 16, fontWeight: 700, color: 'var(--slate)', marginBottom: 12 }}>
+                  <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--slate)', marginBottom: 12 }}>
                     ❤️ Wishlist ({wishlist.length})
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -940,7 +940,6 @@ export default function CustomerProfilePage() {
                   padding: '10px 0',
                   border: 0,
                   background: 'none',
-                  fontFamily: "'Montserrat', sans-serif",
                   fontWeight: 600,
                   fontSize: 14,
                   color: 'var(--orange)',
@@ -969,7 +968,6 @@ export default function CustomerProfilePage() {
                     color: activeTab === tab.key ? 'var(--orange-d)' : 'var(--slate)',
                     borderRadius: 8,
                     textAlign: 'left',
-                    fontFamily: "'Montserrat', sans-serif",
                     fontWeight: 500,
                     fontSize: 14,
                     cursor: 'pointer',
@@ -990,7 +988,6 @@ export default function CustomerProfilePage() {
                   color: '#fff',
                   borderRadius: 8,
                   textAlign: 'left',
-                  fontFamily: "'Montserrat', sans-serif",
                   fontWeight: 600,
                   fontSize: 14,
                   cursor: 'pointer',
@@ -1067,7 +1064,7 @@ export function WishlistPage() {
           <span style={{ color: 'var(--slate-d)', fontWeight: 600 }}>Wishlist</span>
         </nav>
 
-        <h1 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 'clamp(26px,4vw,36px)', fontWeight: 900, color: 'var(--slate)', marginBottom: 6 }}>
+        <h1 style={{ fontSize: 'clamp(26px,4vw,36px)', fontWeight: 900, color: 'var(--slate)', marginBottom: 6 }}>
           ❤️ My Wishlist
         </h1>
         <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 24 }}>
@@ -1081,7 +1078,7 @@ export function WishlistPage() {
         ) : items.length === 0 ? (
           <section style={{ padding: '48px 24px', border: '1px solid #f0eade', borderRadius: 18, background: '#fff', textAlign: 'center' }}>
             <div style={{ fontSize: 42, marginBottom: 10 }}>♡</div>
-            <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 19, color: 'var(--slate)', marginBottom: 8 }}>
+            <h2 style={{ fontSize: 19, color: 'var(--slate)', marginBottom: 8 }}>
               Your wishlist is empty
             </h2>
             <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 18 }}>

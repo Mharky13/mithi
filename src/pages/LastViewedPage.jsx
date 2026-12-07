@@ -1,3 +1,4 @@
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/shared/Navbar';
@@ -18,8 +19,9 @@ function readViewed() {
 
 function CardThumb({ item }) {
   const [failed, setFailed] = useState(false);
-  if (!item.image || failed) return <span style={{ fontSize: 11, color: '#8b969f', padding: '0 8px', textAlign: 'center' }}>{item.name}</span>;
-  return <img src={item.image} alt={item.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={() => setFailed(true)} />;
+  const image = resolveMithiMediaUrl(item.image);
+  if (!image || failed) return <span style={{ fontSize: 11, color: '#8b969f', padding: '0 8px', textAlign: 'center' }}>{item.name}</span>;
+  return <img src={image} alt={item.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={() => setFailed(true)} />;
 }
 
 export default function LastViewedPage() {
@@ -34,11 +36,7 @@ export default function LastViewedPage() {
 
   async function addToCart(item) {
     try {
-      const res = await cartApi.add(item.id, 1);
-      const itemCount = res.data?.item_count;
-      if (typeof itemCount === 'number') {
-        window.dispatchEvent(new CustomEvent('mithi:cart', { detail: { count: itemCount } }));
-      }
+      await cartApi.add(item.id, 1);
       setToast({ message: `${item.name} added to cart.`, type: 'success' });
     } catch (err) {
       if (err.status === 401) {
@@ -63,7 +61,7 @@ export default function LastViewedPage() {
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
-          <h1 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 'clamp(26px,4vw,34px)', fontWeight: 900, color: 'var(--slate)', margin: 0 }}>
+          <h1 style={{ fontSize: 'clamp(26px,4vw,34px)', fontWeight: 900, color: 'var(--slate)', margin: 0 }}>
             Last Viewed
           </h1>
           {items.length > 0 && (

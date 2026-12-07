@@ -1,3 +1,4 @@
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
@@ -58,7 +59,8 @@ function mergeRegions(apiRegions = []) {
 
 function ProductThumb({ product }) {
   const [failed, setFailed] = useState(false);
-  if (!product.image || failed) {
+  const image = resolveMithiMediaUrl(product.image);
+  if (!image || failed) {
     return (
       <span
         style={{
@@ -74,7 +76,7 @@ function ProductThumb({ product }) {
   }
   return (
     <img
-      src={product.image}
+      src={image}
       alt={product.name}
       loading="lazy"
       style={{ width: "100%", height: "100%", objectFit: "cover" }}
@@ -103,7 +105,6 @@ function RegionCard({ region, onClick, active }) {
     >
       <div
         style={{
-          fontFamily: "'Montserrat', sans-serif",
           fontWeight: 700,
           fontSize: 12,
           lineHeight: 1.2,
@@ -226,7 +227,6 @@ export default function RegionalFindsPage() {
         <section style={{ textAlign: "center", marginBottom: 40 }}>
           <h1
             style={{
-              fontFamily: "'Montserrat Alternates', sans-serif",
               fontSize: "clamp(28px,4vw,40px)",
               fontWeight: 900,
               color: "var(--slate)",
@@ -244,7 +244,6 @@ export default function RegionalFindsPage() {
         <section style={{ marginBottom: 40 }}>
           <h2
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 20,
               fontWeight: 700,
               color: "var(--slate)",
@@ -287,7 +286,6 @@ export default function RegionalFindsPage() {
         >
           <h2
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 20,
               fontWeight: 700,
               color: "var(--slate)",
@@ -308,7 +306,6 @@ export default function RegionalFindsPage() {
                   color: "var(--orange)",
                   padding: "6px 16px",
                   borderRadius: 999,
-                  fontFamily: "'Montserrat', sans-serif",
                   fontWeight: 600,
                   fontSize: 13,
                   cursor: "pointer",
