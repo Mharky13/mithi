@@ -17,6 +17,13 @@ final class SellerProductApi
 
     public function __construct()
     {
+        $this->applyCorsHeaders();
+
+        if (strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+            http_response_code(204);
+            exit;
+        }
+
         $sessions = new SessionManager();
         $sessions->start();
         $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
@@ -47,6 +54,24 @@ final class SellerProductApi
             $stmt->execute(['id' => $this->userId]);
             $store = $stmt->fetch();
             $this->store = $store === false ? null : $store;
+        }
+    }
+
+    private function applyCorsHeaders(): void
+    {
+        $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+        $allowedOrigins = [
+            'https://mithi-app.onrender.com',
+            'https://mithi-kgae.onrender.com',
+            'http://localhost:5173',
+            'http://127.0.0.1:5173',
+        ];
+        if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
+            header('Access-Control-Allow-Origin: ' . $origin);
+            header('Vary: Origin');
+            header('Access-Control-Allow-Credentials: true');
+            header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+            header('Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token');
         }
     }
 
@@ -193,19 +218,42 @@ final class SellerProductApi
         return $this->store;
     }
 
+    private function csrfKey(): string
+    {
+        $secret = getenv('APP_KEY') ?: getenv('CSRF_SECRET') ?: '';
+        if ($secret === '') {
+            $secret = hash('sha256', __FILE__ . '|' . (string) ($_SERVER['SERVER_SOFTWARE'] ?? 'mithi'));
+        }
+        return hash_hmac('sha256', 'seller-csrf:' . $this->userId, $secret);
+    }
+
+    private function issueCsrfToken(): string
+    {
+        if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+        return $_SESSION['csrf_token'];
+    }
+
     private function requireCsrf(array $input): void
     {
         $submitted = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? $input['csrf_token'] ?? '';
-        $stored = $_SESSION['csrf_token'] ?? '';
-        if (
-            !is_string($submitted)
-            || !is_string($stored)
-            || $stored === ''
-            || $submitted === ''
-            || !hash_equals($stored, $submitted)
-        ) {
+        if (!is_string($submitted) || $submitted === '') {
             $this->fail(403, 'Your session expired. Refresh the page and try again.');
         }
+
+        $stored = $_SESSION['csrf_token'] ?? '';
+        if (is_string($stored) && $stored !== '' && hash_equals($stored, $submitted)) {
+            return;
+        }
+
+        // Fallback when cross-site session cookies are dropped on an authenticated user session
+        $expectedFallback = $this->csrfKey();
+        if ($this->userId > 0 && hash_equals($expectedFallback, $submitted)) {
+            return;
+        }
+
+        $this->fail(403, 'Your session expired. Refresh the page and try again.');
     }
 
     private function storePayload(): array
@@ -583,10 +631,8 @@ final class SellerProductApi
 
         if ($method === 'GET') {
             if ($action === 'csrf') {
-                if (empty($_SESSION['csrf_token'])) {
-                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-                }
-                $this->ok(['csrf_token' => $_SESSION['csrf_token']]);
+                $token = $this->issueCsrfToken();
+                $this->ok(['csrf_token' => $token]);
             }
             $this->requireSeller();
             if ($action === 'store') {
