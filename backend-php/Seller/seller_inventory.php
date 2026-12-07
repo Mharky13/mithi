@@ -220,19 +220,24 @@ final class SellerProductApi
 
     private function csrfKey(): string
     {
-        $secret = getenv('APP_KEY') ?: getenv('CSRF_SECRET') ?: '';
-        if ($secret === '') {
-            $secret = hash('sha256', __FILE__ . '|' . (string) ($_SERVER['SERVER_SOFTWARE'] ?? 'mithi'));
-        }
-        return hash_hmac('sha256', 'seller-csrf:' . $this->userId, $secret);
+        $secret = getenv('APP_KEY')
+            ?: getenv('CSRF_SECRET')
+            ?: getenv('TIDB_PASSWORD')
+            ?: getenv('DB_PASS')
+            ?: 'mithi_fallback_secret_2026';
+        return hash_hmac('sha256', 'mithi_seller_csrf_v1:' . $this->userId, $secret);
     }
 
     private function issueCsrfToken(): string
     {
-        if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
-            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['csrf_token']) && is_string($_SESSION['csrf_token'])) {
+            return $_SESSION['csrf_token'];
         }
-        return $_SESSION['csrf_token'];
+        $token = $this->csrfKey();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION['csrf_token'] = $token;
+        }
+        return $token;
     }
 
     private function requireCsrf(array $input): void
@@ -242,14 +247,13 @@ final class SellerProductApi
             $this->fail(403, 'Your session expired. Refresh the page and try again.');
         }
 
-        $stored = $_SESSION['csrf_token'] ?? '';
+        $stored = (session_status() === PHP_SESSION_ACTIVE) ? ($_SESSION['csrf_token'] ?? '') : '';
         if (is_string($stored) && $stored !== '' && hash_equals($stored, $submitted)) {
             return;
         }
 
         // Fallback when cross-site session cookies are dropped on an authenticated user session
-        $expectedFallback = $this->csrfKey();
-        if ($this->userId > 0 && hash_equals($expectedFallback, $submitted)) {
+        if ($this->userId > 0 && hash_equals($this->csrfKey(), $submitted)) {
             return;
         }
 
