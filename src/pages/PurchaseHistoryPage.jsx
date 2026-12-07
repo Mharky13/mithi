@@ -1,22 +1,17 @@
+import { formatPhilippineTime } from '../utils/philippineTime';
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import Footer from "../components/shared/Footer";
 import Toast from "../components/shared/Toast";
+import { CustomerShipment } from "../components/shared/CustomerShipments";
+import { allocatedDiscounts, independentShipments } from "../components/shared/customerShipmentData";
 import { ordersApi, deliveryApi } from "../api/auth";
 
 const peso = (n) =>
   "₱" + Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2 });
-const dateFmt = (v) =>
-  v
-    ? new Date(v.replace(" ", "T")).toLocaleString("en-PH", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : "—";
+const dateFmt = formatPhilippineTime;
 
 const CANCELABLE = ["pending", "to_ship"];
 
@@ -67,13 +62,14 @@ function normalizeOrders(rawList) {
 
 function ItemThumb({ item }) {
   const [failed, setFailed] = useState(false);
-  if (!item.image || failed)
+  const image = resolveMithiMediaUrl(item.image);
+  if (!image || failed)
     return (
       <span style={{ fontSize: 11, color: "var(--muted)" }}>{item.name}</span>
     );
   return (
     <img
-      src={item.image}
+      src={image}
       alt={item.name}
       style={{ width: "100%", height: "100%", objectFit: "cover" }}
       onError={() => setFailed(true)}
@@ -155,7 +151,6 @@ export default function PurchaseHistoryPage() {
 
         <h1
           style={{
-            fontFamily: "'Montserrat Alternates', sans-serif",
             fontSize: "clamp(26px,4vw,34px)",
             fontWeight: 900,
             color: "var(--slate)",
@@ -223,6 +218,9 @@ export default function PurchaseHistoryPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           {orders.map((order) => {
             const style = STATUS_STYLE[order.status] || STATUS_STYLE.pending;
+            const shipments = independentShipments(order);
+            const discounts = allocatedDiscounts(order, shipments);
+            const canCancel = !shipments.length && (order.shipment_count ?? 0) < 2 && CANCELABLE.includes(order.status);
             return (
               <section
                 key={order.id ?? order.order_no}
@@ -248,7 +246,6 @@ export default function PurchaseHistoryPage() {
                   <div>
                     <div
                       style={{
-                        fontFamily: "'Montserrat', sans-serif",
                         fontWeight: 800,
                         fontSize: 16,
                         color: "var(--slate)",
@@ -275,7 +272,15 @@ export default function PurchaseHistoryPage() {
                 </header>
 
                 <div style={{ padding: 24 }}>
-                  {order.items.map((it, i) => (
+                  {shipments.length > 0 && (
+                    <div className="customer-shipments">
+                      <h3>{shipments.length} {shipments.length === 1 ? "shipment" : "shipments"}</h3>
+                      {shipments.map(shipment => (
+                        <CustomerShipment key={shipment.id} shipment={shipment} discount={discounts[shipment.id]} />
+                      ))}
+                    </div>
+                  )}
+                  {!shipments.length && order.items.map((it, i) => (
                     <div
                       key={
                         it.id ??
@@ -360,7 +365,7 @@ export default function PurchaseHistoryPage() {
                       </strong>
                     </div>
                     <div>
-                      <span style={{ color: "var(--muted)" }}>Shipping: </span>
+                      <span style={{ color: "var(--muted)" }}>Order shipping: </span>
                       <strong>
                         {order.shipping_fee > 0
                           ? peso(order.shipping_fee)
@@ -368,14 +373,14 @@ export default function PurchaseHistoryPage() {
                       </strong>
                     </div>
                     <div style={{ textAlign: "right" }}>
-                      <span style={{ color: "var(--muted)" }}>Total: </span>
+                      <span style={{ color: "var(--muted)" }}>Order total: </span>
                       <strong style={{ color: "var(--orange)" }}>
                         {peso(order.total)}
                       </strong>
                     </div>
                   </div>
 
-                  {CANCELABLE.includes(order.status) &&
+                  {canCancel &&
                     cancelOpenId === order.id && (
                       <div
                         style={{
@@ -448,7 +453,7 @@ export default function PurchaseHistoryPage() {
                       marginTop: 16,
                     }}
                   >
-                    {CANCELABLE.includes(order.status) &&
+                    {canCancel &&
                       cancelOpenId !== order.id && (
                         <button
                           type="button"

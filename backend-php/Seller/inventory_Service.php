@@ -45,10 +45,12 @@ final class InventoryService
         }
 
         $qtyExpr = 'COALESCE(i.quantity, 0)';
+        $reservedExpr = 'COALESCE(i.reserved, 0)';
+        $availableExpr = "GREATEST({$qtyExpr} - {$reservedExpr}, 0)";
         $thresholdExpr = 'COALESCE(i.low_stock_threshold, ' . self::DEFAULT_LOW_STOCK_THRESHOLD . ')';
         $stateSql = "CASE
-            WHEN {$qtyExpr} <= 0 THEN 'Out of Stock'
-            WHEN {$qtyExpr} <= {$thresholdExpr} THEN 'Low Stock'
+            WHEN {$availableExpr} <= 0 THEN 'Out of Stock'
+            WHEN {$availableExpr} <= {$thresholdExpr} THEN 'Low Stock'
             ELSE 'In Stock'
         END";
         if ($state !== '') {
@@ -61,6 +63,11 @@ final class InventoryService
             SELECT COUNT(*)
             FROM products p
             LEFT JOIN inventory i ON i.product_id = p.id
+                AND (i.variant_id IS NULL OR EXISTS (
+                    SELECT 1 FROM product_variants active_variant
+                    WHERE active_variant.id = i.variant_id AND active_variant.product_id = p.id
+                      AND active_variant.is_active = 1
+                ))
             WHERE {$whereSql}
         ");
         $this->bind($count, $parameters);
@@ -73,15 +80,23 @@ final class InventoryService
                 p.name AS product_name,
                 p.status AS product_status,
                 {$qtyExpr} AS quantity,
-                0 AS reserved,
-                GREATEST({$qtyExpr}, 0) AS available,
+                i.variant_id,
+                v.sku AS variant_sku,
+                {$reservedExpr} AS reserved,
+                {$availableExpr} AS available,
                 {$thresholdExpr} AS low_stock_threshold,
                 {$stateSql} AS stock_state,
                 i.updated_at
             FROM products p
             LEFT JOIN inventory i ON i.product_id = p.id
+                AND (i.variant_id IS NULL OR EXISTS (
+                    SELECT 1 FROM product_variants active_variant
+                    WHERE active_variant.id = i.variant_id AND active_variant.product_id = p.id
+                      AND active_variant.is_active = 1
+                ))
+            LEFT JOIN product_variants v ON v.id = i.variant_id AND v.product_id = p.id
             WHERE {$whereSql}
-            ORDER BY p.name ASC, p.id ASC
+            ORDER BY p.name ASC, p.id ASC, i.id ASC
             LIMIT :row_limit OFFSET :row_offset
         ");
         $this->bind($query, $parameters);
@@ -91,6 +106,7 @@ final class InventoryService
         $items = $query->fetchAll(PDO::FETCH_ASSOC);
 
         foreach ($items as &$item) {
+            $item['variant_id'] = $item['variant_id'] === null ? null : (int) $item['variant_id'];
             foreach (['inventory_id', 'product_id', 'quantity', 'reserved', 'available', 'low_stock_threshold'] as $field) {
                 $item[$field] = (int) $item[$field];
             }
@@ -126,6 +142,9 @@ final class InventoryService
 
         return $this->transaction(function () use ($inventoryId, $storeId, $quantity, $threshold): array {
             $inventory = $this->ownedInventory($inventoryId, $storeId, true);
+            if ($quantity < (int) $inventory['reserved']) {
+                throw new InventoryException('Stock cannot be lower than the quantity already reserved.');
+            }
             $oldState = self::stockState($inventory);
 
             $update = $this->database->prepare("
@@ -147,13 +166,14 @@ final class InventoryService
 
             if ($notifyLowStock) {
                 $notif = $this->database->prepare("
-                    INSERT INTO notifications (user_id, title, message, kind)
-                    VALUES (:user_id, :title, :message, 'system')
+                    INSERT INTO notifications (id, user_id, title, message, kind)
+                    SELECT COALESCE(MAX(id), 0) + 1, :user_id, :title, :message, 'system'
+                    FROM notifications
                 ");
                 $notif->execute([
                     'user_id' => (int) $updated['owner_id'],
                     'title' => 'Inventory Alert: ' . $newState,
-                    'message' => $updated['product_name'] . ' is now ' . $newState . ' (' . $quantity . ' left).',
+                    'message' => $updated['product_name'] . ' is now ' . $newState . ' (' . self::available($updated) . ' available).',
                 ]);
             }
 
@@ -181,7 +201,7 @@ final class InventoryService
 
     public static function available(array $inventory): int
     {
-        return max(0, (int) ($inventory['quantity'] ?? 0));
+        return max(0, (int) ($inventory['quantity'] ?? 0) - (int) ($inventory['reserved'] ?? 0));
     }
 
     private function validateQuantity(mixed $value): int
@@ -204,7 +224,12 @@ final class InventoryService
             INNER JOIN products p ON p.id = i.product_id
             INNER JOIN stores st ON st.id = p.store_id
             WHERE i.id = :inventory_id
-              AND p.store_id = :store_id" . ($lock ? ' FOR UPDATE' : '')
+              AND p.store_id = :store_id
+              AND p.status <> 'inactive'
+              AND (i.variant_id IS NULL OR EXISTS (
+                  SELECT 1 FROM product_variants v
+                  WHERE v.id = i.variant_id AND v.product_id = p.id AND v.is_active = 1
+              ))" . ($lock ? ' FOR UPDATE' : '')
         );
         $query->execute(['inventory_id' => $inventoryId, 'store_id' => $storeId]);
         $inventory = $query->fetch(PDO::FETCH_ASSOC);

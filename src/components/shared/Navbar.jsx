@@ -1,3 +1,4 @@
+import { resolveMithiMediaUrl } from '../../api/mithiMediaUrl';
 import { useState, useRef, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { authApi, catalogApi, cartApi } from '../../api/auth';
@@ -239,7 +240,10 @@ export default function Navbar({ cartCount = 0, username }) {
 
   function pickSuggestion(item) {
     setQuery(item.name);
-    goSearch(item.name);
+    setSuggestOpen(false);
+    setCatOpen(false);
+    setMobileNavOpen(false);
+    navigate('/product/' + encodeURIComponent(item.id));
   }
 
   function goCategory(category) {
@@ -395,8 +399,8 @@ export default function Navbar({ cartCount = 0, username }) {
                     onMouseDown={e => e.preventDefault()}
                     onClick={() => pickSuggestion(item)}
                   >
-                    {item.image
-                      ? <img src={item.image} alt="" loading="lazy" />
+                    {resolveMithiMediaUrl(item.image)
+                      ? <img src={resolveMithiMediaUrl(item.image)} alt="" loading="lazy" />
                       : <span className="search-suggest-fallback">{item.name.charAt(0)}</span>}
                     <span className="search-suggest-body">
                       <span className="search-suggest-name">{item.name}</span>
@@ -448,7 +452,7 @@ export default function Navbar({ cartCount = 0, username }) {
             <>
               <span className="username">{displayName}</span>
               <button type="button" className="avatar user-btn" aria-label="User account" onClick={() => { setMobileNavOpen(false); navigate('/profile'); }}>
-                <img src={user.profile_image_url || avatarImg} alt="" />
+                <img src={resolveMithiMediaUrl(user.profile_image_url) || avatarImg} alt="" />
               </button>
             </>
           ) : (
@@ -511,7 +515,7 @@ export default function Navbar({ cartCount = 0, username }) {
           <span>Wishlist</span>
         </Link>
         <Link to={user ? '/profile' : '/login'} className={isProfile ? 'active' : ''} aria-current={isProfile ? 'page' : undefined}>
-          <img className="mobile-account-icon" src={user?.profile_image_url || avatarImg} alt="" />
+          <img className="mobile-account-icon" src={resolveMithiMediaUrl(user?.profile_image_url) || avatarImg} alt="" />
           <span>Account</span>
         </Link>
       </nav>

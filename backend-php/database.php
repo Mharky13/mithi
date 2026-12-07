@@ -19,48 +19,101 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
 }
 
 
-$envFile = __DIR__ . '/.env';
-if (is_file($envFile) && is_readable($envFile)) {
-    foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-        $line = trim($line);
-        if ($line === '' || strpos($line, '#') === 0 || strpos($line, '=') === false) {
-            continue;
-        }
-        [$k, $v] = explode('=', $line, 2);
-        $k = trim($k);
-        $v = trim($v, " \t\n\r\0\x0B\"'");
-        if (getenv($k) === false) {
-            putenv("{$k}={$v}");
-        }
-    }
-}
+require_once __DIR__ . '/DatabaseConnectionConfig.php';
+
 final class Database
 {
     public static function connect(): PDO
     {
-        $host = getenv('DB_HOST') ?: 'gateway01.ap-southeast-1.prod.aws.tidbcloud.com';
-        $port = getenv('DB_PORT') ?: '4000';
-        $name = getenv('DB_NAME') ?: 'mithi_v2';
-        $user = getenv('DB_USER') ?: '323ib8gqNPJCmo6.root';
-        $password = getenv('DB_PASSWORD') ?: '';
-
-        if ($name === '' || $user === '') {
-            throw new RuntimeException('Database configuration is incomplete.');
+        try {
+            $config = DatabaseConnectionConfig::resolve(
+                getenv('MITHI_DB_MODE', true),
+                PHP_SAPI,
+                static function (): string|false {
+                    $path = dirname(__DIR__) . '/.env.local';
+                    return is_file($path) && is_readable($path) ? @file_get_contents($path, false, null, 0, 16385) : false;
+                },
+                static fn(string $name): string|false => getenv($name, true)
+            );
+        } catch (RuntimeException) {
+            throw new RuntimeException('Database configuration is unavailable or invalid.');
         }
 
-        $connection = new PDO(
-            "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4",
-            $user,
-            $password,
-            [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => true,
-                PDO::MYSQL_ATTR_SSL_CA => __DIR__ . '/isrgrootx1.pem',
-            ]
-        );
-        $connection->exec("SET time_zone = '+00:00'");
+        $settings = $config['settings'];
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => true,
+        ];
+        if (!$config['local'] && empty($config['test'])) {
+            $ca = __DIR__ . '/isrgrootx1.pem';
+            if (!is_file($ca) || !is_readable($ca)) {
+                throw new RuntimeException('Hosted database TLS verification is unavailable.');
+            }
+            $options[PDO::MYSQL_ATTR_SSL_CA] = $ca;
+            $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
+        }
+
+        $host = $settings['DB_HOST'];
+        $port = $settings['DB_PORT'];
+        $name = $settings['DB_NAME'];
+        try {
+            $connection = new PDO(
+                "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4",
+                $settings['DB_USER'],
+                $settings['DB_PASSWORD'],
+                $options
+            );
+            $connection->exec("SET time_zone = '+00:00'");
+        } catch (PDOException) {
+            throw new RuntimeException('Database connection is unavailable.');
+        }
+
+        if (!empty($config['test'])) {
+            self::requireIntegrationTestConnection($connection);
+        }
+
+        if ($config['local']) {
+            // Preserve the checkout gate inputs without publishing the database password.
+            foreach (['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER'] as $key) {
+                putenv($key . '=' . $settings[$key]);
+            }
+            putenv('MITHI_MULTI_SELLER_SHIPMENTS=' . $config['shipment_flag']);
+        }
+
         return $connection;
+    }
+
+    public static function requireIntegrationTestConnection(PDO $connection): void
+    {
+        $identity = $connection->query(
+            'SELECT DATABASE() AS db, CURRENT_USER() AS account, @@hostname AS hostname, @@port AS port, VERSION() AS version'
+        )->fetch();
+        if (getenv('MITHI_DB_MODE', true) !== 'integration-test'
+            || ($identity['db'] ?? '') !== 'mithi_integration_test'
+            || ($identity['account'] ?? '') !== 'mithi_integration_runner@127.0.0.1'
+            || strcasecmp((string) ($identity['hostname'] ?? ''), (string) gethostname()) !== 0
+            || (int) ($identity['port'] ?? 0) !== 3306
+            || !str_contains((string) ($identity['version'] ?? ''), 'MariaDB')) {
+            throw new RuntimeException('Unexpected integration test database identity.');
+        }
+
+        $scope = ' ON `mithi\_integration\_test`.* TO ';
+        $privileges = [];
+        foreach ($connection->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN) as $grant) {
+            if (str_starts_with($grant, 'GRANT USAGE ON *.* TO ') && !str_contains($grant, 'WITH GRANT OPTION')) {
+                continue;
+            }
+            if (!str_contains($grant, $scope) || str_contains($grant, 'WITH GRANT OPTION')) {
+                throw new RuntimeException('Unexpected integration test database privileges.');
+            }
+            [$prefix] = explode($scope, $grant, 2);
+            $privileges = array_merge($privileges, explode(', ', substr($prefix, strlen('GRANT '))));
+        }
+        sort($privileges);
+        if ($privileges !== ['CREATE', 'DELETE', 'INSERT', 'SELECT', 'TRIGGER', 'UPDATE']) {
+            throw new RuntimeException('Unexpected integration test database privileges.');
+        }
     }
 
     public static function ensureAddressDetails(PDO $connection): bool

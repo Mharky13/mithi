@@ -17,13 +17,6 @@ final class SellerProductApi
 
     public function __construct()
     {
-        $this->applyCorsHeaders();
-
-        if (strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
-            http_response_code(204);
-            exit;
-        }
-
         $sessions = new SessionManager();
         $sessions->start();
         $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
@@ -54,24 +47,6 @@ final class SellerProductApi
             $stmt->execute(['id' => $this->userId]);
             $store = $stmt->fetch();
             $this->store = $store === false ? null : $store;
-        }
-    }
-
-    private function applyCorsHeaders(): void
-    {
-        $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-        $allowedOrigins = [
-            'https://mithi-app.onrender.com',
-            'https://mithi-kgae.onrender.com',
-            'http://localhost:5173',
-            'http://127.0.0.1:5173',
-        ];
-        if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
-            header('Access-Control-Allow-Origin: ' . $origin);
-            header('Vary: Origin');
-            header('Access-Control-Allow-Credentials: true');
-            header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-            header('Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token');
         }
     }
 
@@ -218,46 +193,19 @@ final class SellerProductApi
         return $this->store;
     }
 
-    private function csrfKey(): string
-    {
-        $secret = getenv('APP_KEY')
-            ?: getenv('CSRF_SECRET')
-            ?: getenv('TIDB_PASSWORD')
-            ?: getenv('DB_PASS')
-            ?: 'mithi_fallback_secret_2026';
-        return hash_hmac('sha256', 'mithi_seller_csrf_v1:' . $this->userId, $secret);
-    }
-
-    private function issueCsrfToken(): string
-    {
-        if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['csrf_token']) && is_string($_SESSION['csrf_token'])) {
-            return $_SESSION['csrf_token'];
-        }
-        $token = $this->csrfKey();
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION['csrf_token'] = $token;
-        }
-        return $token;
-    }
-
     private function requireCsrf(array $input): void
     {
         $submitted = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? $input['csrf_token'] ?? '';
-        if (!is_string($submitted) || $submitted === '') {
+        $stored = $_SESSION['csrf_token'] ?? '';
+        if (
+            !is_string($submitted)
+            || !is_string($stored)
+            || $stored === ''
+            || $submitted === ''
+            || !hash_equals($stored, $submitted)
+        ) {
             $this->fail(403, 'Your session expired. Refresh the page and try again.');
         }
-
-        $stored = (session_status() === PHP_SESSION_ACTIVE) ? ($_SESSION['csrf_token'] ?? '') : '';
-        if (is_string($stored) && $stored !== '' && hash_equals($stored, $submitted)) {
-            return;
-        }
-
-        // Fallback when cross-site session cookies are dropped on an authenticated user session
-        if ($this->userId > 0 && hash_equals($this->csrfKey(), $submitted)) {
-            return;
-        }
-
-        $this->fail(403, 'Your session expired. Refresh the page and try again.');
     }
 
     private function storePayload(): array
@@ -452,38 +400,105 @@ final class SellerProductApi
         $this->ok($this->storePayload());
     }
 
+    // One row per owned shipment, or per legacy order. Never join all deliveries to all items.
+    private function sellerOrderRows(int $storeId, bool $limit = true): array
+    {
+        $sql = "SELECT o.id AS order_id, o.order_no, o.status AS order_status,
+                       o.payment_status, o.created_at, o.ship_name, o.ship_phone,
+                       o.ship_city, o.ship_province, d.id AS delivery_id,
+                       d.status AS delivery_status, d.carrier, d.tracking_no,
+                       d.shipping_fee, d.cod_amount, 0 AS is_legacy,
+                       SUM(oi.quantity) AS item_count, SUM(oi.subtotal) AS seller_total
+                FROM deliveries d JOIN orders o ON o.id = d.order_id
+                JOIN delivery_items di ON di.delivery_id = d.id
+                JOIN order_items oi ON oi.id = di.order_item_id AND oi.order_id = o.id
+                WHERE d.store_id = ?
+                GROUP BY o.id, o.order_no, o.status, o.payment_status, o.created_at,
+                         o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
+                         d.id, d.status, d.carrier, d.tracking_no, d.shipping_fee, d.cod_amount
+                UNION ALL
+                SELECT o.id, o.order_no, o.status, o.payment_status, o.created_at,
+                       o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
+                       d.id, d.status, d.carrier, d.tracking_no, NULL, NULL, 1,
+                       SUM(oi.quantity), SUM(oi.subtotal)
+                FROM orders o JOIN order_items oi ON oi.order_id = o.id
+                JOIN products p ON p.id = oi.product_id
+                LEFT JOIN deliveries d ON d.id = (SELECT MIN(ld.id) FROM deliveries ld
+                    WHERE ld.order_id = o.id AND ld.store_id IS NULL)
+                WHERE p.store_id = ? AND NOT EXISTS (SELECT 1 FROM deliveries nd
+                    WHERE nd.order_id = o.id AND nd.store_id IS NOT NULL)
+                GROUP BY o.id, o.order_no, o.status, o.payment_status, o.created_at,
+                         o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
+                         d.id, d.status, d.carrier, d.tracking_no
+                ORDER BY created_at DESC, order_id DESC";
+        $query = $this->db->prepare($sql . ($limit ? ' LIMIT 100' : ''));
+        $query->execute([$storeId, $storeId]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     private function sellerOrders(): never
     {
-        $store = $this->requireStore();
-        $query = $this->db->prepare("
-            SELECT o.id, o.order_no, o.status, o.payment_status, o.total, o.created_at,
-                   o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
-                   d.carrier, d.tracking_no,
-                   COUNT(oi.id) AS item_count, COALESCE(SUM(oi.subtotal), 0) AS seller_total
+        $storeId = (int) $this->requireStore()['id'];
+        $discountCheck = $this->db->prepare("
+            SELECT o.discount
             FROM orders o
-            INNER JOIN order_items oi ON oi.order_id = o.id
-            INNER JOIN products p ON p.id = oi.product_id
-            LEFT JOIN deliveries d ON d.order_id = o.id
-            WHERE p.store_id = :store_id
-            GROUP BY o.id, o.order_no, o.status, o.payment_status, o.total, o.created_at,
-                     o.ship_name, o.ship_phone, o.ship_city, o.ship_province, d.carrier, d.tracking_no
-            ORDER BY o.created_at DESC, o.id DESC
-            LIMIT 100
+            JOIN deliveries d ON d.order_id = o.id
+            WHERE o.id = ? AND o.tax = 0 AND o.discount > 0
+              AND o.subtotal + o.shipping_fee - o.discount = o.total
+            GROUP BY o.id, o.discount, o.shipping_fee, o.total, o.subtotal
+            HAVING COUNT(*) = COUNT(d.store_id)
+               AND COUNT(*) = COUNT(d.shipping_fee)
+               AND COUNT(*) = COUNT(d.cod_amount)
+               AND SUM(d.shipping_fee) = o.shipping_fee
+               AND SUM(d.cod_amount) = o.total
+               AND o.subtotal = (
+                   SELECT SUM(oi.subtotal)
+                   FROM order_items oi
+                   JOIN delivery_items di ON di.order_item_id = oi.id
+                   JOIN deliveries mapped ON mapped.id = di.delivery_id AND mapped.order_id = oi.order_id
+                   WHERE oi.order_id = o.id
+               )
         ");
-        $query->execute(['store_id' => (int) $store['id']]);
-        $this->ok(['items' => array_map(static fn(array $row): array => [
-            'id' => $row['order_no'],
-            'date' => $row['created_at'],
-            'buyer' => $row['ship_name'],
-            'phone' => $row['ship_phone'],
-            'destination' => trim(($row['ship_city'] ?? '') . ', ' . ($row['ship_province'] ?? ''), ', '),
-            'items' => (int) $row['item_count'],
-            'total' => (float) $row['seller_total'],
-            'payment_status' => $row['payment_status'],
-            'status' => $row['status'],
-            'carrier' => $row['carrier'] ?? '',
-            'tracking_no' => $row['tracking_no'] ?? '',
-        ], $query->fetchAll())]);
+        $items = [];
+        foreach ($this->sellerOrderRows($storeId) as $row) {
+            $legacy = (bool) $row['is_legacy'];
+            $details = $this->db->prepare($legacy
+                ? 'SELECT oi.id, oi.product_name, oi.size, oi.color, oi.quantity, oi.unit_price, oi.subtotal FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ? AND p.store_id = ? ORDER BY oi.id'
+                : 'SELECT oi.id, oi.product_name, oi.size, oi.color, oi.quantity, oi.unit_price, oi.subtotal FROM delivery_items di JOIN deliveries d ON d.id = di.delivery_id JOIN order_items oi ON oi.id = di.order_item_id AND oi.order_id = d.order_id WHERE d.id = ? AND d.store_id = ? ORDER BY oi.id');
+            $details->execute([$legacy ? $row['order_id'] : $row['delivery_id'], $storeId]);
+            $allocatedDiscount = null;
+            if (!$legacy && $row['shipping_fee'] !== null && $row['cod_amount'] !== null) {
+                $merchandiseCents = (int) round((float) $row['seller_total'] * 100);
+                $share = $merchandiseCents + (int) round((float) $row['shipping_fee'] * 100)
+                    - (int) round((float) $row['cod_amount'] * 100);
+                if ($share > 0 && $share <= $merchandiseCents) {
+                    $discountCheck->execute([$row['order_id']]);
+                    $parentDiscount = $discountCheck->fetchColumn();
+                    if ($parentDiscount !== false && $share <= (int) round((float) $parentDiscount * 100)) {
+                        $allocatedDiscount = $share / 100;
+                    }
+                }
+            }
+            $items[] = [
+                'id' => $row['order_no'], 'order_id' => (int) $row['order_id'],
+                'date' => $row['created_at'], 'buyer' => $row['ship_name'],
+                'phone' => $row['ship_phone'],
+                'destination' => trim(($row['ship_city'] ?? '') . ', ' . ($row['ship_province'] ?? ''), ', '),
+                'items' => (int) $row['item_count'], 'total' => (float) $row['seller_total'],
+                'payment_status' => $row['payment_status'], 'order_status' => $row['order_status'],
+                'status' => $legacy ? $row['order_status'] : $row['delivery_status'],
+                'delivery_status' => $row['delivery_status'],
+                'delivery_id' => $row['delivery_id'] === null ? null : (int) $row['delivery_id'],
+                'is_legacy' => $legacy, 'carrier' => $row['carrier'] ?? '',
+                'tracking_no' => $row['tracking_no'] ?? '',
+                'shipping_fee' => $row['shipping_fee'], 'cod_amount' => $row['cod_amount'],
+                'allocated_discount' => $allocatedDiscount,
+                'can_mark_ready' => !$legacy && $row['delivery_status'] === 'preparing'
+                    && !in_array($row['order_status'], ['cancelled', 'delivered'], true),
+                'products' => $details->fetchAll(PDO::FETCH_ASSOC),
+            ];
+        }
+        $this->ok(['items' => $items]);
     }
 
     private function sellerReports(): never
@@ -497,28 +512,25 @@ final class SellerProductApi
                 (SELECT COALESCE(SUM(i.quantity), 0) FROM inventory i
                  INNER JOIN products p ON p.id = i.product_id
                  WHERE p.store_id = :inventory_store AND p.status <> 'inactive') AS stock_count,
-                (SELECT COUNT(DISTINCT o.id) FROM orders o
-                 INNER JOIN order_items oi ON oi.order_id = o.id
-                 INNER JOIN products p ON p.id = oi.product_id
-                 WHERE p.store_id = :orders_store AND o.status <> 'cancelled') AS order_count,
-                (SELECT COALESCE(SUM(oi.subtotal), 0) FROM orders o
-                 INNER JOIN order_items oi ON oi.order_id = o.id
-                 INNER JOIN products p ON p.id = oi.product_id
-                 WHERE p.store_id = :sales_store AND o.status = 'delivered') AS sales_total
+                 0 AS order_count, 0 AS sales_total
         ");
         $storeId = (int) $store['id'];
-        $query->execute([
-            'products_store' => $storeId,
-            'inventory_store' => $storeId,
-            'orders_store' => $storeId,
-            'sales_store' => $storeId,
-        ]);
-        $summary = $query->fetch() ?: [
-            'product_count' => 0,
-            'stock_count' => 0,
-            'order_count' => 0,
-            'sales_total' => 0,
-        ];
+        $query->execute(['products_store' => $storeId, 'inventory_store' => $storeId]);
+        $summary = $query->fetch() ?: ['product_count' => 0, 'stock_count' => 0];
+        $orderIds = [];
+        $salesCents = 0;
+        foreach ($this->sellerOrderRows($storeId, false) as $row) {
+            $status = $row['is_legacy'] ? $row['order_status'] : $row['delivery_status'];
+            if ($row['order_status'] !== 'cancelled' && $status !== 'cancelled') {
+                $orderIds[$row['order_id']] = true;
+                if ($status === 'delivered') {
+                    $salesCents += (int) round((float) $row['seller_total'] * 100);
+                }
+            }
+        }
+        $summary['order_count'] = count($orderIds);
+        $summary['sales_total'] = number_format($salesCents / 100, 2, '.', '');
+
         $reviewsQuery = $this->db->prepare("
             SELECT r.id, r.rating, r.comment, r.created_at,
                    p.id AS product_id, p.name AS product_name,
@@ -635,8 +647,10 @@ final class SellerProductApi
 
         if ($method === 'GET') {
             if ($action === 'csrf') {
-                $token = $this->issueCsrfToken();
-                $this->ok(['csrf_token' => $token]);
+                if (empty($_SESSION['csrf_token'])) {
+                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                }
+                $this->ok(['csrf_token' => $_SESSION['csrf_token']]);
             }
             $this->requireSeller();
             if ($action === 'store') {
@@ -916,11 +930,12 @@ final class SellerProductApi
 
             if ($status === 'active') {
                 $this->db->prepare(
-                    "INSERT INTO notifications (user_id, title, message, kind)
-                     SELECT user_id, :title, :message, 'product'
+                    "INSERT INTO notifications (id, user_id, title, message, kind)
+                     SELECT :last_id + ROW_NUMBER() OVER (ORDER BY user_id), user_id, :title, :message, 'product'
                      FROM store_followers
                      WHERE store_id = :store_id"
                 )->execute([
+                    'last_id' => $this->nextId('notifications') - 1,
                     'title' => 'New product from ' . $store['name'],
                     'message' => $name . ' is now available in ' . $store['name'] . '.',
                     'store_id' => (int) $store['id'],
@@ -1176,6 +1191,18 @@ final class SellerProductApi
         $note = (string) ($input['note'] ?? '');
 
         try {
+            if (array_key_exists('delivery_id', $input)) {
+                $deliveryId = filter_var($input['delivery_id'], FILTER_VALIDATE_INT);
+                if ($deliveryId === false || $deliveryId <= 0 || $status !== 'ready_for_pickup') {
+                    $this->fail(422, 'Provide a valid delivery ID and ready_for_pickup status.');
+                }
+                $owned = $this->db->prepare('SELECT 1 FROM deliveries WHERE id = ? AND store_id = ?');
+                $owned->execute([$deliveryId, (int) $store['id']]);
+                if (!$owned->fetchColumn()) {
+                    $this->fail(404, 'Shipment not found.');
+                }
+                $this->ok(OrderDeliveryUpdater::markShipmentReady($this->db, $deliveryId));
+            }
             $result = OrderDeliveryUpdater::update(
                 $this->db,
                 $orderNo,
@@ -1189,7 +1216,10 @@ final class SellerProductApi
         } catch (Throwable $e) {
             $code = $e->getCode();
             $httpStatus = ($code >= 400 && $code < 500) ? $code : 500;
-            $this->fail($httpStatus, $e->getMessage());
+            if ($httpStatus === 500) {
+                error_log('Seller delivery update failed: ' . $e->getMessage());
+            }
+            $this->fail($httpStatus, $httpStatus === 500 ? 'Could not update delivery status.' : $e->getMessage());
         }
     }
 }

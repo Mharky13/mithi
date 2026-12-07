@@ -191,67 +191,99 @@ final class SessionManager
     public function verifyBearerToken(): ?array
     {
         $header = $this->extractBearerHeader();
-        if ($header === '') {
+        if (strlen($header) > 4096 || !preg_match('/^Bearer\s+([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/iD', trim($header), $m)) {
             return null;
         }
-        $rawToken = preg_match('/^Bearer\s+(.+)$/i', $header, $m) ? trim($m[1]) : $header;
-        if (!preg_match('/^([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', $rawToken, $parts)) {
-            return null;
-        }
-        [$full, $b64, $sig] = $parts;
+        [$full, $b64, $sig] = $m;
         $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', $b64, $this->signingSecret(), true)), '+/', '-_'), '=');
         if (!hash_equals($expected, $sig)) {
             return null;
         }
         $json = base64_decode(strtr($b64, '-_', '+/'), true);
         $data = is_string($json) ? json_decode($json, true) : null;
-        if (!is_array($data) || empty($data['uid']) || ($data['exp'] ?? 0) < time()) {
+        if (!is_array($data) || !is_int($data['uid'] ?? null) || $data['uid'] <= 0
+            || !is_int($data['exp'] ?? null) || $data['exp'] <= time()
+            || !in_array($data['role'] ?? null, ['customer', 'seller', 'admin', 'logistics_staff', 'rider'], true)) {
             return null;
         }
         return [
-            'user_id' => (int) $data['uid'],
-            'user_role' => (string) ($data['role'] ?? 'customer'),
+            'user_id' => $data['uid'],
+            'user_role' => $data['role'],
+            'bearer_expires_at' => $data['exp'],
         ];
+    }
+
+    private function cookieOptions(): array
+    {
+        $loopbackPeer = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+        $loopbackHost = preg_match('/^(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?$/iD', $_SERVER['HTTP_HOST'] ?? '') === 1;
+        $https = !empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off';
+        $forwardedHttps = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+        $localHttp = $loopbackPeer && $loopbackHost && !$https && !$forwardedHttps;
+        return [
+            'path' => '/',
+            'secure' => !$localHttp,
+            'httponly' => true,
+            'samesite' => $localHttp ? 'Strict' : 'None',
+        ];
+    }
+
+    private function clearIdentity(): void
+    {
+        unset($_SESSION['user_id'], $_SESSION['user_role'], $_SESSION['bearer_expires_at'], $_SESSION['csrf_token']);
     }
 
     public function start(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            if (empty($_SESSION['user_id'])) {
-                $tokenUser = $this->verifyBearerToken();
-                if ($tokenUser !== null) {
-                    $_SESSION['user_id'] = $tokenUser['user_id'];
-                    $_SESSION['user_role'] = $tokenUser['user_role'];
-                }
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_name('mithi_session');
+            session_set_cookie_params(['lifetime' => 0] + $this->cookieOptions());
+            ini_set('session.use_strict_mode', '1');
+            ini_set('session.use_only_cookies', '1');
+            if (!session_start()) {
+                throw new RuntimeException('Unable to start the session.');
             }
-            return;
         }
-        session_name('mithi_session');
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => true,
-            'httponly' => true,
-            'samesite' => 'None',
-        ]);
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_only_cookies', '1');
-        session_start();
 
-        // Fallback: restore session user from Bearer token if cross-site cookie was blocked
-        if (empty($_SESSION['user_id'])) {
+        if (isset($_SESSION['bearer_expires_at']) && $_SESSION['bearer_expires_at'] <= time()) {
+            $this->clearIdentity();
+        }
+
+        // A valid cookie session takes precedence over the Bearer fallback.
+        if ($this->userId() === null) {
             $tokenUser = $this->verifyBearerToken();
             if ($tokenUser !== null) {
-                $_SESSION['user_id'] = $tokenUser['user_id'];
-                $_SESSION['user_role'] = $tokenUser['user_role'];
+                $this->clearIdentity();
+                $_SESSION += $tokenUser;
             }
         }
+    }
+
+    public function userId(): ?int
+    {
+        $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        return $userId === false ? null : $userId;
+    }
+
+    public function activeUserId(PDO $database): ?int
+    {
+        $userId = $this->userId();
+        if ($userId === null) return null;
+
+        $account = $database->prepare('SELECT status FROM users WHERE id = :id LIMIT 1');
+        $account->execute(['id' => $userId]);
+        if ($account->fetchColumn() !== 'active') {
+            $this->clearIdentity();
+            return null;
+        }
+        return $userId;
     }
 
     public function completeLogin(int $userId, string $role): string
     {
         $this->start();
         session_regenerate_id(true);
+        $this->clearIdentity();
         $_SESSION['user_id'] = $userId;
         $_SESSION['user_role'] = $role;
         return $this->issueToken($userId, $role);
@@ -268,9 +300,9 @@ final class SessionManager
                 'expires' => time() - 42000,
                 'path' => $cookie['path'],
                 'domain' => $cookie['domain'],
-                'secure' => true,
-                'httponly' => true,
-                'samesite' => 'None',
+                'secure' => $cookie['secure'],
+                'httponly' => $cookie['httponly'],
+                'samesite' => $cookie['samesite'],
             ]);
         }
 
@@ -768,6 +800,9 @@ final class LoginController extends ApiController
                 throw new ApiException(401, 'Please log in first.');
             }
             $database = Database::connect();
+            if ($sessions->activeUserId($database) === null) {
+                throw new ApiException(401, 'Please log in first.');
+            }
             if ($action === 'verify_profile') {
                 $this->saveVerifiedProfile($database, $userId, $request);
             }
@@ -780,7 +815,11 @@ final class LoginController extends ApiController
             if ($userId === false || $userId === null || $userId <= 0) {
                 throw new ApiException(401, 'Please log in first.');
             }
-            return $this->saveProfilePhoto(Database::connect(), (int) $userId);
+            $database = Database::connect();
+            if ($sessions->activeUserId($database) === null) {
+                throw new ApiException(401, 'Please log in first.');
+            }
+            return $this->saveProfilePhoto($database, (int) $userId);
         }
         if (in_array($action, ['store_follow_status', 'store_follow', 'store_message'], true)) {
             return $this->storeEngagement($action, $request);
@@ -788,9 +827,9 @@ final class LoginController extends ApiController
         if (in_array($action, ['review_list', 'review', 'review_update', 'review_delete'], true)) {
             $sessions = new SessionManager();
             $sessions->start();
-            $viewerId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-            $userId = ($viewerId !== false && $viewerId !== null && $viewerId > 0) ? (int) $viewerId : null;
-            $reviews = new ReviewsHandler(Database::connect());
+            $database = Database::connect();
+            $userId = $sessions->activeUserId($database);
+            $reviews = new ReviewsHandler($database);
 
             if ($action === 'review_list') {
                 $productId = filter_var($request['product_id'] ?? ($_GET['product_id'] ?? null), FILTER_VALIDATE_INT);
@@ -822,6 +861,9 @@ final class LoginController extends ApiController
                 throw new ApiException(422, 'Invalid product.');
             }
             $database = Database::connect();
+            if ($sessions->activeUserId($database) === null) {
+                throw new ApiException(401, 'Please log in first.');
+            }
             $product = $database->prepare(
                 "SELECT id FROM products WHERE id = :id AND status = 'active' LIMIT 1"
             );
@@ -864,6 +906,9 @@ final class LoginController extends ApiController
                 throw new ApiException(401, 'Please log in first.');
             }
             $database = Database::connect();
+            if ($sessions->activeUserId($database) === null) {
+                throw new ApiException(401, 'Please log in first.');
+            }
             if ($action === 'change_password') {
                 return $this->changePassword($database, (int) $userId, $request);
             }
@@ -901,7 +946,11 @@ final class LoginController extends ApiController
             if ($userId === false || $userId === null || $userId <= 0) {
                 throw new ApiException(401, 'Please log in first.');
             }
-            $this->deleteAccount(Database::connect(), (int) $userId, $request);
+            $database = Database::connect();
+            if ($sessions->activeUserId($database) === null) {
+                throw new ApiException(401, 'Please log in first.');
+            }
+            $this->deleteAccount($database, (int) $userId, $request);
             $sessions->destroy();
             return new ApiResult(200, ['success' => true, 'message' => 'Your account has been deleted.']);
         }
@@ -1175,6 +1224,9 @@ final class LoginController extends ApiController
         }
 
         $database = Database::connect();
+        if ($sessions->activeUserId($database) === null) {
+            throw new ApiException(401, 'Please log in first.');
+        }
         $storeQuery = $database->prepare(
             "SELECT id, owner_id, name FROM stores WHERE id = :id AND status = 'active' LIMIT 1"
         );

@@ -634,13 +634,18 @@ final class CartController
                 throw new CartApiException(405, 'Use a POST request for cart changes.');
             }
 
-            $this->sessions->start();
+            $sessions = $this->sessions;
+            $sessions->start();
             $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
             if ($userId === false || $userId === null || $userId <= 0) {
                 throw new CartApiException(401, 'Please log in first.');
             }
 
-            $this->repository = new CartRepository(Database::connect());
+            $pdo = Database::connect();
+            if ($sessions->activeUserId($pdo) === null) {
+                throw new CartApiException(401, 'Please log in first.');
+            }
+            $this->repository = new CartRepository($pdo);
             $requestedCartId = $this->optionalInteger($input['cart_id'] ?? $_GET['cart_id'] ?? null);
             $cartId = $this->repository->resolveActiveCartId((int) $userId, $requestedCartId);
 

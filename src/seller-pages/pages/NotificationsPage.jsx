@@ -1,3 +1,4 @@
+import { formatPhilippineTime } from '../../utils/philippineTime';
 import { useEffect, useRef } from 'react';
 import SellerShell from '../components/SellerShell';
 import { sellerApi } from '../../api/auth';
@@ -14,7 +15,7 @@ export default function NotificationsPage() {
       list.innerHTML = data.items.length
         ? data.items.map((item) => {
           const unread = Number(item.is_read) === 0;
-          return `<li class="notification-card${unread ? ' is-unread' : ''}"><strong class="notification-title">${escapeHtml(item.title)}</strong><p class="notification-message">${escapeHtml(item.message)}</p><small class="notification-date">${escapeHtml(item.created_at)}</small>${unread ? `<button type="button" class="notification-read" data-read="${Number(item.id)}">Mark as read</button>` : ''}</li>`;
+          return `<li class="notification-card${unread ? ' is-unread' : ''}"><strong class="notification-title">${escapeHtml(item.title)}</strong><p class="notification-message">${escapeHtml(item.message)}</p><small class="notification-date">${escapeHtml(formatPhilippineTime(item.created_at))}</small>${unread ? `<button type="button" class="notification-read" data-read="${Number(item.id)}">Mark as read</button>` : ''}</li>`;
         }).join('')
         : '<li class="notification-empty">No notifications yet.</li>';
     }).catch((error) => {

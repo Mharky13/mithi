@@ -1,3 +1,4 @@
+import { resolveMithiMediaUrl } from '../api/mithiMediaUrl';
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
@@ -28,7 +29,7 @@ const PAYMENTS = [
 ];
 
 const peso = (n) =>
-  "₱" + Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2 });
+  "₱" + Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const digitsOnly = (value) =>
   String(value ?? "")
     .replace(/\D/g, "")
@@ -234,6 +235,8 @@ function couponLabel(c) {
 }
 
 export default function CheckoutPage() {
+  const [quoteState, setQuoteState] = useState(null);
+  const [quoteRevision, setQuoteRevision] = useState(0);
   const [items, setItems] = useState([]);
   const [activeCartName, setActiveCartName] = useState("");
   const [subtotal, setSubtotal] = useState(0);
@@ -452,11 +455,11 @@ export default function CheckoutPage() {
 
   function handleSubmit(e) {
     e.preventDefault();
-    if (!submitting) setConfirmOpen(true);
+    if (!submitting && quoteReady) setConfirmOpen(true);
   }
 
   async function confirmCheckout() {
-    if (submitting) return;
+    if (submitting || !quoteReady) return;
     setConfirmOpen(false);
     setSubmitting(true);
     try {
@@ -480,9 +483,12 @@ export default function CheckoutPage() {
         addressId:
           selectedAddressId !== "new" ? Number(selectedAddressId) : null,
         couponCode: selectedCoupon?.code,
+        expectedShippingFee: shippingFee,
         cartItemIds: items.map((item) => Number(item.cart_item_id)),
         ...(requestedCartId != null ? { cartId: requestedCartId } : {}),
       });
+
+      if (!res?.order_id) throw new Error('Checkout did not return an order confirmation.');
 
       if (res.coupon_code) {
         setClaimedCodes((prev) => {
@@ -500,6 +506,8 @@ export default function CheckoutPage() {
       setToast({ message: res.message, type: "success" });
     } catch (err) {
       setToast({ message: err.message, type: "error" });
+      setQuoteState(null);
+      setQuoteRevision(n => n + 1);
     } finally {
       setSubmitting(false);
     }
@@ -509,7 +517,6 @@ export default function CheckoutPage() {
     width: "100%",
     minHeight: "2.75rem",
     padding: ".6rem .9rem",
-    fontFamily: "'Montserrat', sans-serif",
     fontSize: 14,
     color: "#475467",
     background: "#fff",
@@ -523,130 +530,38 @@ export default function CheckoutPage() {
     color: "var(--slate)",
     marginBottom: 6,
   };
-  const sameProvRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "zambales",
-  ) || { base_fee: 50, free_over: 1500, eta_min_days: 2, eta_max_days: 4 };
-  const sameRegRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "bataan",
-  ) || { base_fee: 70, free_over: 2000, eta_min_days: 3, eta_max_days: 5 };
-  const farRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "ncr",
-  ) || { base_fee: 120, free_over: 3000, eta_min_days: 2, eta_max_days: 5 };
-  const defaultRate = meta.regions.find((r) => r.region === "Default") || {
-    base_fee: 50,
-    free_over: 2000,
-    eta_min_days: 3,
-    eta_max_days: 7,
-  };
-
-  const normalizeRegion = (reg, prov = "") => {
-    const r = String(reg || "")
-      .trim()
-      .toLowerCase();
-    const p = String(prov || "")
-      .trim()
-      .toLowerCase();
-    if (
-      !r &&
-      [
-        "zambales",
-        "bataan",
-        "pampanga",
-        "tarlac",
-        "bulacan",
-        "nueva ecija",
-        "aurora",
-      ].includes(p)
-    ) {
-      return "central luzon";
-    }
-    if (r.includes("central luzon") || r === "region iii" || r === "region 3") {
-      return "central luzon";
-    }
-    if (
-      r.includes("ncr") ||
-      r.includes("metro manila") ||
-      p === "metro manila"
-    ) {
-      return "ncr";
-    }
-    return r;
-  };
-
-  const storeShippingBreakdown = Object.values(
-    items.reduce((acc, item) => {
-      const sid = Number(item.store_id || 0);
-      if (!acc[sid]) {
-        acc[sid] = {
-          storeId: sid,
-          storeName: item.store_name || "Mithi Seller",
-          storeProvince: item.store_province || "Zambales",
-          storeRegion: item.store_region || CENTRAL_LUZON,
-          subtotal: 0,
-          itemQty: 0,
-        };
-      }
-      acc[sid].subtotal += Number(item.subtotal || 0);
-      acc[sid].itemQty += Math.max(1, Number(item.quantity || 1));
-      return acc;
-    }, {}),
-  ).map((group) => {
-    const bProv = form.province.trim().toLowerCase();
-    const bRegNorm = normalizeRegion(form.region, form.province);
-    const sProv = group.storeProvince.trim().toLowerCase();
-    const sRegNorm = normalizeRegion(group.storeRegion, group.storeProvince);
-
-    let tier = defaultRate;
-    let routeLabel = `${group.storeProvince} → ${form.province || form.region || "Destination"}`;
-
-    if (bProv && sProv && bProv === sProv) {
-      tier = sameProvRate;
-      routeLabel = `Same province (${group.storeProvince})`;
-    } else if (bRegNorm && sRegNorm && bRegNorm === sRegNorm) {
-      tier = sameRegRate;
-      routeLabel = `Same region (${group.storeProvince} → ${form.province})`;
-    } else {
-      tier =
-        bRegNorm === "ncr" || (bRegNorm && sRegNorm && bRegNorm !== sRegNorm)
-          ? farRate
-          : defaultRate;
-      routeLabel = `Inter-region (${group.storeProvince} → ${form.province || form.region})`;
-    }
-
-    const baseFee = Number(tier.base_fee) || 50;
-    const insuranceFee =
-      Math.round(Math.max(0, group.subtotal - 1000) * 0.01 * 100) / 100;
-    const extraQtyFee = Math.max(0, group.itemQty - 1) * 10;
-    const fee = !form.province
-      ? 0
-      : Math.round((baseFee + insuranceFee + extraQtyFee) * 100) / 100;
-
-    return {
-      ...group,
-      routeLabel,
-      baseFee,
-      insuranceFee,
-      extraQtyFee,
-      fee,
-      eta: `${tier.eta_min_days}–${tier.eta_max_days} days`,
-    };
-  });
-
   const availableProvinces = PROVINCES_BY_REGION[form.region] || [];
-
-  const shippingFee = !form.province
-    ? 0
-    : Math.round(
-        storeShippingBreakdown.reduce((sum, s) => sum + s.fee, 0) * 100,
-      ) / 100;
-  const rate = form.province
-    ? { method: "Seller-to-Buyer Standard", eta_min_days: 2, eta_max_days: 5 }
-    : null;
-  const shippingNote = !form.province
-    ? "Select province to compute seller shipping"
-    : storeShippingBreakdown.length > 1
-      ? `${storeShippingBreakdown.length} seller shipments`
-      : storeShippingBreakdown[0]?.routeLabel || "";
+  const quoteKey = JSON.stringify({
+    cartId: requestedCartId,
+    cartItemIds: items.map(item => Number(item.cart_item_id)),
+    region: form.region,
+    province: form.province,
+  });
+  const canQuote = items.length > 0 && !!form.region && !!form.province;
+  useEffect(() => {
+    if (!canQuote) return;
+    let cancelled = false;
+    setQuoteState(null);
+    checkoutApi.quote(JSON.parse(quoteKey)).then(res => {
+      if (!cancelled) setQuoteState({ key: quoteKey, data: res.data });
+    }).catch(err => {
+      if (!cancelled) setQuoteState({ key: quoteKey, error: err.message });
+    });
+    return () => { cancelled = true; };
+  }, [quoteKey, canQuote, quoteRevision]);
+  const currentQuote = canQuote && quoteState?.key === quoteKey ? quoteState : null;
+  const quote = currentQuote?.data;
+  const quoteReady = !!quote && Math.abs(Number(quote.subtotal) - subtotal) < 0.00001;
+  const storeShippingBreakdown = (quote?.shipments || []).map(s => ({
+    storeId: s.store_id, storeName: s.store_name,
+    routeLabel: `${s.shipping_category.replaceAll('_', ' ')} (${s.origin.province} → ${s.destination.province})`,
+    baseFee: s.base_fee, insuranceFee: s.insurance_fee,
+    extraQtyFee: s.extra_item_fee, fee: s.shipping_fee,
+  }));
+  const shippingFee = quoteReady ? Number(quote.shipping_fee) : 0;
+  const rate = quoteReady ? { method: 'Seller-to-Buyer Standard', eta_min_days: quote.eta_min_days, eta_max_days: quote.eta_max_days } : null;
+  const shippingNote = !canQuote ? 'Select province to compute seller shipping' :
+    currentQuote?.error || (!quote ? 'Calculating shipping…' : !quoteReady ? 'Cart prices changed. Refresh checkout.' : `${quote.shipment_count} seller shipment(s)`);
 
   const couponUsable =
     selectedCoupon && subtotal >= Number(selectedCoupon.min_subtotal);
@@ -675,7 +590,6 @@ export default function CheckoutPage() {
         <main className="checkout-page">
           <h1
             style={{
-              fontFamily: "'Montserrat Alternates', sans-serif",
               fontSize: "clamp(28px,4vw,36px)",
               fontWeight: 900,
               color: "var(--slate)",
@@ -704,7 +618,6 @@ export default function CheckoutPage() {
         >
           <h1
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 24,
               fontWeight: 700,
               color: "var(--slate)",
@@ -754,7 +667,6 @@ export default function CheckoutPage() {
           </p>
           <h1
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 26,
               fontWeight: 800,
               color: "var(--slate)",
@@ -828,7 +740,6 @@ export default function CheckoutPage() {
         >
           <h1
             style={{
-              fontFamily: "'Montserrat', sans-serif",
               fontSize: 24,
               fontWeight: 700,
               color: "var(--slate)",
@@ -867,7 +778,6 @@ export default function CheckoutPage() {
         <h1
           className="checkout-heading"
           style={{
-            fontFamily: "'Montserrat Alternates', sans-serif",
             fontSize: "clamp(28px,4vw,36px)",
             fontWeight: 900,
             color: "var(--slate)",
@@ -908,7 +818,6 @@ export default function CheckoutPage() {
             >
               <h2
                 style={{
-                  fontFamily: "'Montserrat', sans-serif",
                   fontSize: 18,
                   fontWeight: 700,
                   color: "var(--slate)",
@@ -1189,7 +1098,6 @@ export default function CheckoutPage() {
           >
             <h2
               style={{
-                fontFamily: "'Montserrat', sans-serif",
                 fontSize: 20,
                 fontWeight: 700,
                 color: "var(--slate)",
@@ -1248,9 +1156,9 @@ export default function CheckoutPage() {
                         color: "var(--muted)",
                       }}
                     >
-                      {item.image_url ? (
+                      {resolveMithiMediaUrl(item.image_url) ? (
                         <img
-                          src={item.image_url}
+                          src={resolveMithiMediaUrl(item.image_url)}
                           alt={item.product_name}
                           style={{
                             width: "100%",
@@ -1441,7 +1349,6 @@ export default function CheckoutPage() {
                           background: active ? "var(--orange-l)" : "#fff",
                           cursor: eligible ? "pointer" : "not-allowed",
                           opacity: eligible ? 1 : 0.6,
-                          fontFamily: "'Montserrat', sans-serif",
                         }}
                       >
                         <span
@@ -1538,7 +1445,7 @@ export default function CheckoutPage() {
                   </div>
                 )}
               </div>
-              {form.province && storeShippingBreakdown.length > 0 && (
+              {quoteReady && storeShippingBreakdown.length > 0 && (
                 <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
                   {storeShippingBreakdown.map((s) => (
                     <div
@@ -1596,7 +1503,7 @@ export default function CheckoutPage() {
                   Total
                 </span>
                 <span style={{ fontWeight: 800, color: "var(--orange)" }}>
-                  {peso(orderTotal)}
+                  {quoteReady ? peso(orderTotal) : "—"}
                 </span>
               </div>
             </div>
@@ -1604,7 +1511,7 @@ export default function CheckoutPage() {
               type="submit"
               className="btn-primary"
               style={{ width: "100%" }}
-              disabled={submitting}
+              disabled={submitting || !quoteReady}
             >
               {submitting ? "Placing order…" : "Place order"}
             </button>
@@ -1661,7 +1568,7 @@ export default function CheckoutPage() {
                 type="button"
                 className="btn-primary"
                 onClick={confirmCheckout}
-                disabled={submitting}
+                disabled={submitting || !quoteReady}
               >
                 {submitting ? "Placing order…" : "Yes, place order"}
               </button>

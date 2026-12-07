@@ -1,3 +1,10 @@
+# Protect sensitive requests even when the local PHP router is not used.
+<FilesMatch "(?i)(?:^\.|^credentials\.json$|^secrets\.json$|^(?:database|databaseconnectionconfig|router\.local|test|local-runtime-.*)\.php$|\.(?:env(?:\..*)?|local|ini|sql(?:\..*)?|dump(?:\..*)?|sqlite3?|bak|backup|log|pem|key|p12|pfx|zip|tar(?:\.gz)?|tgz)$)">
+    Require all denied
+</FilesMatch>
+
 RewriteEngine On
+RewriteRule "(?i)(?:^|/)(?:\.|tests(?:/|$)|scripts(?:/|$)|database(?:/|$)|logs(?:/|$)|backups(?:/|$)|dumps(?:/|$))" - [F,L]
+RewriteRule "(?i)(?:^|/)(?:images|uploads)/.*\.(?:php[0-9]*|phtml|phar)(?:/|$)" - [F,L]
 RewriteCond %{HTTP:Authorization} ^(.*)
 RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]

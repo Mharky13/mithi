@@ -1,3 +1,5 @@
+import { formatPhilippineTime } from '../../utils/philippineTime';
+import { resolveMithiMediaUrl } from '../../api/mithiMediaUrl';
 import { useEffect, useState } from 'react';
 import SellerShell from '../components/SellerShell';
 import { peso } from '../hooks/sellerData';
@@ -33,13 +35,14 @@ export default function ReportsPage() {
         <p className="panel-desc" role="status">
           {error || (report
             ? [
-              `Sales from delivered orders: ${peso(Number(report.sales_total))}`,
+              `Delivered Merchandise Sales (Gross): ${peso(Number(report.sales_total))}`,
               `Orders: ${Number(report.order_count) || 0}`,
               `Products: ${Number(report.product_count) || 0}`,
               `Items in stock: ${Number(report.stock_count) || 0}`,
             ].join(' · ')
             : 'Loading your sales and inventory report…')}
         </p>
+        {report && <p className="panel-desc">Gross sales count delivered merchandise before discounts and exclude shipping. Net seller earnings, COD collections, and payouts are separate figures.</p>}
       </section>
 
       <section className="panel">
@@ -63,9 +66,9 @@ export default function ReportsPage() {
                   background: '#fff',
                 }}
               >
-                {review.product_image ? (
+                {resolveMithiMediaUrl(review.product_image) ? (
                   <img
-                    src={review.product_image}
+                    src={resolveMithiMediaUrl(review.product_image)}
                     alt=""
                     style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover', background: '#faf7ee' }}
                   />
@@ -83,8 +86,8 @@ export default function ReportsPage() {
                     {review.comment}
                   </p>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: 'var(--muted)', fontSize: 12 }}>
-                    {review.reviewer_photo ? (
-                      <img src={review.reviewer_photo} alt="" style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover' }} />
+                    {resolveMithiMediaUrl(review.reviewer_photo) ? (
+                      <img src={resolveMithiMediaUrl(review.reviewer_photo)} alt="" style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover' }} />
                     ) : (
                       <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: '50%', background: 'var(--orange-l)', color: 'var(--orange-d)', display: 'grid', placeItems: 'center', fontWeight: 700 }}>
                         {String(review.reviewer || '?').charAt(0).toUpperCase()}
@@ -92,12 +95,12 @@ export default function ReportsPage() {
                     )}
                     <span>Reviewed by {review.reviewer}</span>
                     <span aria-hidden="true">·</span>
-                    {review.seller_profile ? (
-                      <img src={review.seller_profile} alt="" style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover' }} />
+                    {resolveMithiMediaUrl(review.seller_profile) ? (
+                      <img src={resolveMithiMediaUrl(review.seller_profile)} alt="" style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover' }} />
                     ) : null}
                     <span>Seller: {review.seller_name}</span>
                     <span aria-hidden="true">·</span>
-                    <time dateTime={review.created_at}>{new Date(String(review.created_at).replace(' ', 'T') + 'Z').toLocaleDateString('en-PH')}</time>
+                    <time dateTime={review.created_at}>{formatPhilippineTime(review.created_at, { dateStyle: 'medium' })}</time>
                   </div>
                 </div>
               </article>

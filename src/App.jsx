@@ -1,9 +1,12 @@
+import { formatPhilippineTime } from './utils/philippineTime';
+import { resolveMithiMediaUrl } from './api/mithiMediaUrl';
 import { useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, Link, useLocation, useParams, useNavigate } from 'react-router-dom';
+import DeliveryPortal from './delivery-portal/DeliveryPortal';
 import Navbar             from './components/shared/Navbar';
 import Footer             from './components/shared/Footer';
 import Toast              from './components/shared/Toast';
-import { catalogApi, cartApi, authApi, stagePendingCart } from './api/auth';
+import { catalogApi, cartApi, authApi, requestMithiApi, stagePendingCart } from './api/auth';
 import mithiLogo           from './assets/shared/mithi-circlelogo.png';
 import LoginPage            from './pages/LoginPage';
 import HomePage             from './pages/HomePage';
@@ -198,12 +201,7 @@ function TermsPage() {
 
 const peso = n => '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 });
 
-const reviewDate = iso => {
-  const parsed = new Date(String(iso).replace(' ', 'T') + 'Z');
-  return Number.isNaN(parsed.getTime())
-    ? String(iso)
-    : parsed.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
-};
+const reviewDate = value => formatPhilippineTime(value, { dateStyle: 'medium' });
 
 const initials = name => String(name || '?').split(' ').filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 
@@ -218,20 +216,7 @@ const FIELD_LABEL = {
 const MAX_REVIEW_IMAGE_BYTES = 2 * 1024 * 1024;
 
 async function postAuthReview(payload) {
-  const response = await fetch(`${import.meta.env.VITE_API_URL || 'https://onrender.com'}/login.php`, {
-
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.success === false) {
-    const err = new Error(data.message || 'Review request failed.');
-    err.status = response.status;
-    throw err;
-  }
-  return data;
+  return requestMithiApi('/login.php', { method: 'POST', body: payload });
 }
 
 function ProductDetailPage() {
@@ -384,8 +369,6 @@ function ProductDetailPage() {
       );
       if (Array.isArray(cart?.data?.carts)) {
         setUserCarts(cart.data.carts);
-        const totalBadge = cart.data.carts.reduce((sum, c) => sum + Number(c.item_count || 0), 0);
-        window.dispatchEvent(new CustomEvent('mithi:cart', { detail: { count: totalBadge } }));
       }
       if (buyNow) {
         const cartItem = (cart.data?.items || []).find(item =>
@@ -616,7 +599,7 @@ function ProductDetailPage() {
   } else if (notFound || !product) {
     body = (
       <div style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 48, textAlign: 'center' }}>
-        <h1 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 24, fontWeight: 900, color: 'var(--slate)', marginBottom: 8 }}>
+        <h1 style={{ fontSize: 24, fontWeight: 900, color: 'var(--slate)', marginBottom: 8 }}>
           Product not found
         </h1>
         <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 18 }}>
@@ -640,9 +623,9 @@ function ProductDetailPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 22, alignItems: 'start' }}>
           <section style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 14, boxShadow: 'var(--shadow-sm)' }}>
             <div style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 14, overflow: 'hidden', background: '#f0eade', display: 'grid', placeItems: 'center' }}>
-              {currentImage && !brokenImages[currentImage.url] ? (
+              {resolveMithiMediaUrl(currentImage?.url) && !brokenImages[currentImage.url] ? (
                 <img
-                  src={currentImage.url}
+                  src={resolveMithiMediaUrl(currentImage.url)}
                   alt={currentImage.alt || product.name}
                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   onError={() => setBrokenImages(prev => ({ ...prev, [currentImage.url]: true }))}
@@ -673,10 +656,10 @@ function ProductDetailPage() {
                       background: '#f0eade', cursor: 'pointer',
                     }}
                   >
-                    {brokenImages[img.url] ? (
+                    {brokenImages[img.url] || !resolveMithiMediaUrl(img.url) ? (
                       <span style={{ fontSize: 9, color: '#8b969f' }}>{index + 1}</span>
                     ) : (
-                      <img src={img.url} alt={img.alt || product.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} onError={() => setBrokenImages(prev => ({ ...prev, [img.url]: true }))} />
+                      <img src={resolveMithiMediaUrl(img.url)} alt={img.alt || product.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} onError={() => setBrokenImages(prev => ({ ...prev, [img.url]: true }))} />
                     )}
                   </button>
                 ))}
@@ -689,7 +672,7 @@ function ProductDetailPage() {
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--orange-d)', background: 'var(--orange-l)', padding: '5px 10px', borderRadius: 999 }}>{product.category}</span>
               {product.brand && <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--slate-d)', background: '#f6f1e6', padding: '5px 10px', borderRadius: 999 }}>{product.brand}</span>}
             </div>
-            <h1 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 'clamp(22px,3vw,30px)', fontWeight: 900, lineHeight: 1.25, color: 'var(--slate)', margin: '0 0 10px' }}>
+            <h1 style={{ fontSize: 'clamp(22px,3vw,30px)', fontWeight: 900, lineHeight: 1.25, color: 'var(--slate)', margin: '0 0 10px' }}>
               {product.name}
             </h1>
             <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
@@ -824,9 +807,9 @@ function ProductDetailPage() {
           <section style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 'clamp(16px,2.2vw,24px)', boxShadow: 'var(--shadow-sm)' }}>
             <div style={FIELD_LABEL}>Sold by</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              {store.logo_url && !logoBroken ? (
+              {resolveMithiMediaUrl(store.logo_url) && !logoBroken ? (
                 <img
-                  src={store.logo_url}
+                  src={resolveMithiMediaUrl(store.logo_url)}
                   alt={store.name}
                   onError={() => setLogoBroken(true)}
                   style={{ width: 52, height: 52, borderRadius: 14, objectFit: 'cover', background: 'var(--orange-l)', flex: 'none' }}
@@ -858,7 +841,7 @@ function ProductDetailPage() {
           </section>
 
           <section style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 'clamp(16px,2.2vw,24px)', boxShadow: 'var(--shadow-sm)' }}>
-            <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 17, fontWeight: 700, color: 'var(--slate)', margin: '0 0 10px' }}>Product description</h2>
+            <h2 style={{ fontSize: 17, fontWeight: 700, color: 'var(--slate)', margin: '0 0 10px' }}>Product description</h2>
             <p style={{ fontSize: 14, color: 'var(--slate-d)', lineHeight: 1.8, whiteSpace: 'pre-line', margin: 0 }}>
               {product.description || 'The seller has not added a description for this item yet.'}
             </p>
@@ -872,7 +855,7 @@ function ProductDetailPage() {
 
         <section style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 'clamp(16px,2.2vw,24px)', boxShadow: 'var(--shadow-sm)', marginTop: 22 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
-            <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 17, fontWeight: 700, color: 'var(--slate)', margin: 0 }}>
+            <h2 style={{ fontSize: 17, fontWeight: 700, color: 'var(--slate)', margin: 0 }}>
               Ratings &amp; comments
             </h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -945,10 +928,10 @@ function ProductDetailPage() {
                 </span>
               </div>
 
-              {reviewImage && (
+              {resolveMithiMediaUrl(reviewImage) && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, padding: 8, background: '#fff', borderRadius: 12, border: '1px solid #eadfc9' }}>
                   <img
-                    src={reviewImage}
+                    src={resolveMithiMediaUrl(reviewImage)}
                     alt="Selected review preview"
                     style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', flex: 'none' }}
                   />
@@ -1008,9 +991,9 @@ function ProductDetailPage() {
                     <p style={{ fontSize: 13, color: 'var(--slate-d)', lineHeight: 1.7, margin: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                       {rv.comment}
                     </p>
-                    {rv.image_url && (
+                    {resolveMithiMediaUrl(rv.image_url) && (
                       <img
-                        src={rv.image_url}
+                        src={resolveMithiMediaUrl(rv.image_url)}
                         alt={`Review photo by ${rv.reviewer}`}
                         loading="lazy"
                         style={{ marginTop: 8, maxHeight: 150, borderRadius: 10, objectFit: 'cover', border: '1px solid #f0eade' }}
@@ -1045,15 +1028,15 @@ function ProductDetailPage() {
 
         {related.length > 0 && (
           <section style={{ marginTop: 26 }}>
-            <h2 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 20, fontWeight: 900, color: 'var(--slate)', margin: '0 0 14px' }}>
+            <h2 style={{ fontSize: 20, fontWeight: 900, color: 'var(--slate)', margin: '0 0 14px' }}>
               You may also like
             </h2>
             <div className="related-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 }}>
               {related.map(item => (
                 <button key={item.id} type="button" className="discover-card" onClick={() => navigate(`/product/${item.id}`)} style={{ textAlign: 'left', padding: 0 }}>
                   <div className="img-wrap">
-                    {item.image ? (
-                      <img src={item.image} alt={item.name} loading="lazy" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                    {resolveMithiMediaUrl(item.image) ? (
+                      <img src={resolveMithiMediaUrl(item.image)} alt={item.name} loading="lazy" onError={e => { e.currentTarget.style.display = 'none'; }} />
                     ) : (
                       <span style={{ fontSize: 11, color: '#8b969f', padding: '0 8px', textAlign: 'center' }}>{item.name}</span>
                     )}
@@ -1101,7 +1084,7 @@ function ProductDetailPage() {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <h3 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 18, fontWeight: 800, color: 'var(--slate)', margin: 0 }}>
+              <h3 style={{ fontSize: 18, fontWeight: 800, color: 'var(--slate)', margin: 0 }}>
                 Choose a Cart
               </h3>
               <button
@@ -1286,8 +1269,8 @@ function ShopPage() {
       <>
         <section style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 'clamp(18px,3vw,30px)', boxShadow: 'var(--shadow-sm)' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 18 }}>
-            {store.logo_url ? (
-              <img src={store.logo_url} alt="" style={{ width: 76, height: 76, borderRadius: 20, objectFit: 'cover', background: 'var(--orange-l)', flex: 'none' }} />
+            {resolveMithiMediaUrl(store.logo_url) ? (
+              <img src={resolveMithiMediaUrl(store.logo_url)} alt="" style={{ width: 76, height: 76, borderRadius: 20, objectFit: 'cover', background: 'var(--orange-l)', flex: 'none' }} />
             ) : (
               <span style={{ width: 76, height: 76, borderRadius: 20, background: 'var(--orange-l)', color: 'var(--orange-d)', display: 'grid', placeItems: 'center', font: "800 30px/1 'Montserrat Alternates', sans-serif", flex: 'none' }}>
                 {store.name?.charAt(0) || '?'}
@@ -1324,7 +1307,7 @@ function ShopPage() {
         </section>
 
         <section style={{ marginTop: 28 }}>
-          <h2 style={{ fontFamily: "'Montserrat Alternates', sans-serif", fontSize: 21, fontWeight: 900, color: 'var(--slate)', margin: '0 0 14px' }}>Shop products</h2>
+          <h2 style={{ fontSize: 21, fontWeight: 900, color: 'var(--slate)', margin: '0 0 14px' }}>Shop products</h2>
           {products.length === 0 ? (
             <div style={{ background: '#fff', border: '1px dashed #e3d8c2', borderRadius: 16, padding: 28, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
               This shop has no products available right now.
@@ -1334,8 +1317,8 @@ function ShopPage() {
               {products.map(item => (
                 <button key={item.id} type="button" className="discover-card" onClick={() => navigate(`/product/${item.id}`)} style={{ textAlign: 'left', padding: 0 }}>
                   <div className="img-wrap">
-                    {item.image ? (
-                      <img src={item.image} alt={item.name} loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />
+                    {resolveMithiMediaUrl(item.image) ? (
+                      <img src={resolveMithiMediaUrl(item.image)} alt={item.name} loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />
                     ) : (
                       <span style={{ fontSize: 11, color: '#8b969f', padding: '0 8px', textAlign: 'center' }}>{item.name}</span>
                     )}
@@ -1357,7 +1340,7 @@ function ShopPage() {
 
         <section style={{ marginTop: 28, background: '#fff', border: '1px solid #f0eade', borderRadius: 18, padding: 'clamp(16px,2.2vw,24px)' }}>
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-            <h2 style={{ fontFamily: "'Montserrat', sans-serif", fontSize: 19, fontWeight: 800, color: 'var(--slate)', margin: 0 }}>Shop ratings &amp; reviews</h2>
+            <h2 style={{ fontSize: 19, fontWeight: 800, color: 'var(--slate)', margin: 0 }}>Shop ratings &amp; reviews</h2>
             <span style={{ color: 'var(--orange)', fontWeight: 700, fontSize: 13 }}>★ {average.toFixed(1)} · {Number(store.review_count) || 0} total</span>
           </div>
           {reviews.length === 0 ? (
@@ -1450,6 +1433,9 @@ export default function App() {
         <Route path="/seller/orders"           element={<OrdersPage />} />
         <Route path="/seller/notifications"    element={<SellerNotificationsPage />} />
         <Route path="/seller/reports"          element={<ReportsPage />} />
+        <Route path="/logistics/*"      element={<DeliveryPortal portal="logistics" />} />
+        <Route path="/rider/*"          element={<DeliveryPortal portal="rider" />} />
+        <Route path="/admin/*"          element={<DeliveryPortal portal="admin" />} />
         <Route path="*"                 element={<Navigate to="/" replace />} />
       </Routes>
     </>

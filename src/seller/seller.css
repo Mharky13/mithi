@@ -25,8 +25,8 @@
   --border: #ddd8cd;
   --input: #cfc9bd;
 
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-heading: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--mithi-font-body);
+  --font-heading: var(--mithi-font-heading);
 }
 
 .seller-root *, .seller-root *::before, .seller-root *::after {
@@ -149,7 +149,7 @@
 .seller-root .logo-mark.size-24 { width: 24px; height: 24px; }
 .seller-root .logo-mark.size-44 { width: 44px; height: 44px; }
 .seller-root .logo-name {
-  font-family: var(--font-heading);
+  font-family: var(--mithi-font-primary);
   font-size: 30px;
   font-weight: 700;
   line-height: 1;
@@ -638,7 +638,7 @@
   gap: 16px;
 }
 .seller-root[data-group="auth"] .auth-label {
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 20px;
   font-weight: 700;
   color: var(--navy);
@@ -1043,7 +1043,7 @@
 .seller-root[data-group="onboarding"] .step-num .icon { width: 14px; height: 14px; stroke-width: 3; }
 .seller-root[data-group="onboarding"] .step-title {
   display: block;
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 15px;
   font-weight: 500;
   color: var(--navy);
@@ -1216,7 +1216,7 @@
 }
 .seller-root[data-group="seller"] .sidebar-brand { padding: 0 12px; }
 .seller-root[data-group="seller"] .sidebar-title {
-  font-family: var(--font-heading);
+  font-family: var(--mithi-font-primary);
   font-size: 18px;
   font-weight: 700;
   line-height: 1.25;
@@ -1306,7 +1306,7 @@
 .seller-root[data-group="seller"] .banner-total .label { margin-top: 0; font-size: 10px; color: var(--muted-foreground); }
 .seller-root[data-group="seller"] .banner-total .value {
   margin-top: 4px;
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 20px;
   font-weight: 600;
   color: var(--brand-strong);
@@ -1353,6 +1353,23 @@
 .seller-root[data-group="seller"] .data-table tbody tr { border-bottom: 1px solid rgba(221, 216, 205, 0.7); color: var(--navy); }
 .seller-root[data-group="seller"] .data-table td { padding: 24px 12px 24px 0; }
 .seller-root[data-group="seller"] .data-table td:last-child, .seller-root[data-group="seller"] .data-table th:last-child { padding-right: 0; }
+.seller-root[data-group="seller"] .seller-shipment-table td { vertical-align: top; }
+.seller-root[data-group="seller"] .seller-shipment-table small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+}
+.seller-root[data-group="seller"] .seller-shipment-table .edit-btn {
+  display: block;
+  margin-top: 6px;
+}
+.seller-root[data-group="seller"] .seller-shipment-products {
+  min-width: 150px;
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+.seller-root[data-group="seller"] .seller-shipment-products li + li { margin-top: 8px; }
 .seller-root[data-group="seller"] .data-table.compact { font-size: 13px; }
 .seller-root[data-group="seller"] .data-table.compact th { padding-top: 8px; padding-bottom: 8px; }
 .seller-root[data-group="seller"] .data-table.compact td { padding-top: 20px; padding-bottom: 20px; }
@@ -1426,7 +1443,7 @@
 .seller-root[data-group="seller"] .stat-label { font-size: 11px; color: var(--muted-foreground); }
 .seller-root[data-group="seller"] .stat-value {
   margin-top: 16px;
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 24px;
   font-weight: 600;
   color: var(--brand-strong);
@@ -1836,7 +1853,7 @@
 
 .seller-root[data-page="product-new"] .pp-price {
   margin-top: 10px;
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 32px;
   font-weight: 600;
   line-height: 1.2;
@@ -1981,7 +1998,7 @@
 }
 .seller-root[data-page="product-new"] .pp-big-num {
   margin-top: 10px;
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 44px;
   font-weight: 500;
   line-height: 1;
@@ -2043,7 +2060,7 @@
 }
 .seller-root[data-page="product-new"] .pp-preview-img img { width: 100%; height: 100%; object-fit: contain; }
 .seller-root[data-page="product-new"] .pp-preview-name {
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 15px;
   font-weight: 500;
   color: var(--navy);
@@ -2051,7 +2068,7 @@
 }
 .seller-root[data-page="product-new"] .pp-preview-price {
   margin-top: 8px;
-  font-family: var(--font-heading);
+  font-family: var(--font-sans);
   font-size: 22px;
   font-weight: 600;
   color: var(--brand);
@@ -2107,7 +2124,7 @@
 .seller-root[data-page="product-new"] .pp-in::placeholder { color: #8a8f99; }
 .seller-root[data-page="product-new"] .pp-in:hover { border-color: var(--border); }
 .seller-root[data-page="product-new"] .pp-in:focus-visible { border-color: var(--brand); background: #fff; box-shadow: 0 0 0 2px rgba(217, 138, 32, 0.2); }
-.seller-root[data-page="product-new"] .pp-in-name { font-family: var(--font-heading); font-size: 13px; font-weight: 600; }
+.seller-root[data-page="product-new"] .pp-in-name { font-family: var(--font-sans); font-size: 13px; font-weight: 600; }
 .seller-root[data-page="product-new"] .pp-opt .field { margin-top: 6px; }
 .seller-root[data-page="product-new"] .pp-opt-head .field { margin-top: 0; }
 .seller-root[data-page="product-new"] .field.is-invalid .pp-in { border-color: var(--destructive); }

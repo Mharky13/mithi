@@ -32,7 +32,7 @@
       radial-gradient(900px 480px at -8% 18%, #fdf1dd 0%, rgba(253,241,221,0) 62%),
       var(--cream);
     color: var(--slate-d);
-    font: 14px/1.55 'Montserrat', system-ui, sans-serif;
+    font: 14px/1.55 var(--mithi-font-body);
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -84,7 +84,7 @@
     align-items: center;
     gap: 8px;
     flex: none;
-    font: 800 clamp(20px,2.4vw,26px)/1 'Montserrat Alternates', system-ui, sans-serif;
+    font: 800 clamp(20px,2.4vw,26px)/1 var(--mithi-font-primary);
     letter-spacing: -.01em;
     color: var(--orange);
     text-decoration: none;
@@ -219,7 +219,7 @@
   .auth-btn {
     display: inline-block; white-space: nowrap; text-decoration: none;
     padding: 8px 16px; border-radius: 999px;
-    font: 700 12px/1 'Montserrat', system-ui, sans-serif;
+    font: 500 12px/1 var(--mithi-font-body);
     transition: transform .2s, box-shadow .2s, background-color .2s, color .2s, border-color .2s;
   }
   .auth-login { color: var(--slate); background: #fff; border: 1px solid #e8dfcd; }
@@ -272,7 +272,7 @@
 
   .nav-item {
     position: relative; flex: none; overflow: hidden; color: #fff;
-    font: 500 13px/1.5 'Montserrat', system-ui, sans-serif;
+    font: 500 13px/1.5 var(--mithi-font-body);
     letter-spacing: .02em; padding: 7px 60px; border-radius: 999px; white-space: nowrap;
     transition: background-color .2s var(--ease), color .2s, transform .2s var(--ease), box-shadow .2s;
   }
@@ -281,7 +281,7 @@
   .nav-seller {
     position: sticky; right: 0; z-index: 2;
     display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto;
-    color: #fff; font: 500 13px/1.5 'Montserrat', system-ui, sans-serif;
+    color: #fff; font: 500 13px/1.5 var(--mithi-font-body);
     letter-spacing: .02em; padding: 2px 28px 2px 8px;
     background: var(--slate); box-shadow: -10px 0 8px -4px var(--slate); white-space: nowrap;
   }
@@ -295,7 +295,7 @@
 
   .custom-input {
     width: 100%; min-height: 3rem; padding: .75rem 1rem;
-    font-family: 'Inter', sans-serif; font-size: 1rem; font-weight: 500; color: #475467;
+    font-family: var(--mithi-font-body); font-size: 1rem; font-weight: 500; color: #475467;
     background: #fff; border: 1px solid #D0D5DD; border-radius: .875rem;
     transition: all .2s ease-in-out;
   }
@@ -307,7 +307,7 @@
 
   .field-error {
     position: absolute; inset: 0; display: flex; align-items: center;
-    padding: 0 3rem 0 1rem; font: 600 .8125rem/1.15 'Inter', sans-serif;
+    padding: 0 3rem 0 1rem; font: 500 .8125rem/1.15 var(--mithi-font-body);
     color: #E5484D; pointer-events: none;
   }
 
@@ -368,8 +368,8 @@
   }
 
   .brand-wordmark {
-    font-family: 'Montserrat Alternates', 'Montserrat', sans-serif;
-    font-size: 15cqw; font-weight: 900; line-height: .9; letter-spacing: -.02em;
+    font-family: var(--mithi-font-primary);
+    font-size: 15cqw; font-weight: 800; line-height: .9; letter-spacing: -.02em;
     text-transform: uppercase; color: #FFF8EC;
   }
   @media (min-width: 768px) { .brand-wordmark { font-size: 21cqw; } }
@@ -408,7 +408,7 @@
     box-shadow: var(--shadow-lg);
   }
   .flash-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-  .flash-text { font: 900 22px/1 'Montserrat', sans-serif; color: #fff; display: flex; gap: 6px; }
+  .flash-text { font: 700 22px/1 var(--mithi-font-heading); color: #fff; display: flex; gap: 6px; }
   .flash-text em { font-style: normal; color: var(--orange); }
   .regular-sales { color: #fff; }
   .see-all { color: var(--orange-l); font-size: 13px; font-weight: 600; text-decoration: none; }
@@ -426,15 +426,15 @@
   .flash-product:hover { transform: translateY(-5px); box-shadow: var(--shadow-lg); }
   .flash-product .thumb { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #f0eade; display: grid; place-items: center; overflow: hidden; }
   .flash-product .thumb img { width: 100%; height: 100%; object-fit: cover; }
-  .flash-product .name { font: 600 12px/1.3 'Montserrat', sans-serif; color: var(--slate-d); }
-  .flash-product .price { font: 700 14px/1 'Montserrat', sans-serif; color: var(--orange); }
-  .flash-product .badge { font: 600 10px/1 'Montserrat', sans-serif; background: linear-gradient(135deg, #fbe6c4, var(--orange-l)); color: var(--orange-d); padding: 3px 7px; border-radius: 999px; align-self: flex-start; }
+  .flash-product .name { font: 500 12px/1.3 var(--mithi-font-body); color: var(--slate-d); }
+  .flash-product .price { font: 500 14px/1 var(--mithi-font-body); color: var(--orange); }
+  .flash-product .badge { font: 500 10px/1 var(--mithi-font-body); background: linear-gradient(135deg, #fbe6c4, var(--orange-l)); color: var(--orange-d); padding: 3px 7px; border-radius: 999px; align-self: flex-start; }
 
   /* daily pick */
   .daily {
     max-width: 1600px; margin: 0 auto 40px; padding: 0 clamp(14px,3vw,40px);
   }
-  .daily-title { text-align: center; font: 900 28px/1.2 'Montserrat Alternates', sans-serif; color: var(--slate); letter-spacing: -.015em; margin-bottom: 24px; }
+  .daily-title { text-align: center; font: 700 28px/1.2 var(--mithi-font-heading); color: var(--slate); letter-spacing: -.015em; margin-bottom: 24px; }
   .daily-content {
     display: flex; align-items: flex-end; justify-content: center; gap: 32px; flex-wrap: wrap;
     background:
@@ -448,20 +448,20 @@
   .daily-content .mascot { width: clamp(80px,14vw,160px); }
   .daily-content .details { display: flex; flex-direction: column; gap: 10px; }
   .price-tag { display: flex; align-items: baseline; gap: 10px; }
-  .price-tag strong { font: 800 28px/1 'Montserrat', sans-serif; color: var(--orange); }
+  .price-tag strong { font: 500 28px/1 var(--mithi-font-body); color: var(--orange); }
   .price-tag small { font-size: 12px; color: var(--muted); }
-  .daily-content h3 { font: 700 20px/1.3 'Montserrat', sans-serif; color: var(--slate); margin: 0; }
+  .daily-content h3 { font: 600 20px/1.3 var(--mithi-font-heading); color: var(--slate); margin: 0; }
   .daily-content .specs { font-size: 12px; color: var(--muted); margin: 0; }
   .buy {
     background: linear-gradient(135deg, #e89b28, #d9820f); color: #fff;
-    font: 700 14px/1 'Montserrat', sans-serif; padding: 11px 26px; border-radius: 999px;
+    font: 600 14px/1 var(--mithi-font-body); padding: 11px 26px; border-radius: 999px;
     box-shadow: 0 6px 14px rgba(223,141,22,.3);
     transition: transform .2s var(--ease), box-shadow .2s var(--ease);
   }
   .buy:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(223,141,22,.4); }
 
   /* discover grid */
-  .discover-title { text-align: center; font: 900 32px/1 'Montserrat Alternates', sans-serif; color: var(--slate); padding: 40px 0 24px; letter-spacing: -.015em; }
+  .discover-title { text-align: center; font: 700 32px/1 var(--mithi-font-heading); color: var(--slate); padding: 40px 0 24px; letter-spacing: -.015em; }
   .discover-title span.sis { color: var(--orange); }
   .discover-grid { max-width: 1600px; margin: 0 auto; padding: 0 clamp(14px,3vw,40px) 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px; }
   .discover-card {
@@ -475,9 +475,9 @@
   .discover-card .img-wrap img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
   .discover-card:hover .img-wrap img { transform: scale(1.06); }
   .discover-card .info { padding: 12px 14px 16px; }
-  .discover-card .prod-name { font: 600 13px/1.3 'Montserrat', sans-serif; color: var(--slate-d); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .discover-card .prod-price { font: 700 15px/1 'Montserrat', sans-serif; color: var(--orange); }
-  .discover-card .prod-old { font: 400 11px/1 'Montserrat', sans-serif; color: var(--muted); text-decoration: line-through; margin-left: 4px; }
+  .discover-card .prod-name { font: 500 13px/1.3 var(--mithi-font-body); color: var(--slate-d); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .discover-card .prod-price { font: 500 15px/1 var(--mithi-font-body); color: var(--orange); }
+  .discover-card .prod-old { font: 400 11px/1 var(--mithi-font-body); color: var(--muted); text-decoration: line-through; margin-left: 4px; }
 
   /* ---- Footer ---- */
   footer {
@@ -487,10 +487,10 @@
     color: #fff; padding: 44px clamp(14px,4vw,60px) 22px;
   }
   .footer-columns { display: grid; grid-template-columns: 2fr 1fr 1fr 1.2fr; gap: 32px; margin-bottom: 32px; }
-  .footer-logo { display: flex; align-items: center; gap: 10px; font: 700 22px/1 'Montserrat Alternates', sans-serif; color: var(--orange); margin-bottom: 10px; }
+  .footer-logo { display: flex; align-items: center; gap: 10px; font: 700 22px/1 var(--mithi-font-primary); color: var(--orange); margin-bottom: 10px; }
   .footer-logo img { height: 32px; }
   .footer-about p { font-size: 13px; color: rgba(255,255,255,.65); line-height: 1.6; }
-  footer nav h3 { font: 700 11px/1 'Montserrat', sans-serif; letter-spacing: .08em; color: rgba(255,255,255,.45); text-transform: uppercase; margin-bottom: 12px; }
+  footer nav h3 { font: 600 11px/1 var(--mithi-font-heading); letter-spacing: .08em; color: rgba(255,255,255,.45); text-transform: uppercase; margin-bottom: 12px; }
   footer nav ul li + li { margin-top: 8px; }
   footer nav a { font-size: 13px; color: rgba(255,255,255,.75); text-decoration: none; }
   footer nav a:hover { color: var(--orange); }
@@ -546,7 +546,7 @@
     border-radius: 16px;
     background: #fff;
     color: var(--slate);
-    font: 700 14px/1.2 'Montserrat', sans-serif;
+    font: 500 14px/1.2 var(--mithi-font-body);
     box-shadow: 0 12px 32px rgba(61, 83, 107, .12);
   }
   .checkout-loading-spinner {
@@ -586,12 +586,12 @@
     border-radius: 50%;
     background: var(--orange-l);
     color: var(--orange-d);
-    font: 800 24px/1 'Montserrat', sans-serif;
+    font: 500 24px/1 var(--mithi-font-body);
   }
   .checkout-confirm-dialog h2 {
     margin: 0 0 8px;
     color: var(--slate);
-    font: 800 20px/1.3 'Montserrat', sans-serif;
+    font: 700 20px/1.3 var(--mithi-font-heading);
   }
   .checkout-confirm-dialog p {
     margin: 0;
@@ -610,7 +610,7 @@
     min-height: 44px;
     padding: 0 16px;
     border-radius: 999px;
-    font: 700 13px/1 'Montserrat', sans-serif;
+    font: 600 13px/1 var(--mithi-font-body);
     cursor: pointer;
   }
   .checkout-confirm-actions .checkout-confirm-cancel {
@@ -629,7 +629,7 @@
   #cartCount {
     position: absolute; top: -1px; right: -1px;
     min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px;
-    background: #E5484D; color: #fff; font: 700 10px/18px 'Montserrat', sans-serif;
+    background: #E5484D; color: #fff; font: 500 10px/18px var(--mithi-font-body);
     text-align: center; box-shadow: 0 2px 6px rgba(229,72,77,.4);
   }
 
@@ -660,7 +660,7 @@
     gap: 8px;
     margin-bottom: 8px;
     color: var(--slate);
-    font: 600 13px/1 'Montserrat', sans-serif;
+    font: 500 13px/1 var(--mithi-font-body);
     text-decoration: none;
   }
   .checkout-back-link:hover { color: var(--orange); text-decoration: underline; }
@@ -681,6 +681,60 @@
 
   /* ---- Delivery status page ---- */
   .delivery-page { max-width: 1100px; margin: 40px auto; padding: 0 clamp(14px,3vw,40px) 60px; }
+  .customer-shipments {
+    display: grid;
+    gap: 12px;
+    color: var(--slate-d);
+  }
+  .customer-shipments h3, .customer-shipment h4 {
+    margin: 0;
+    color: var(--slate);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .customer-shipment {
+    min-width: 0;
+    padding: 14px;
+    background: var(--cream);
+    border: 1px solid #f0eade;
+    border-radius: 12px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .customer-shipment-header, .customer-shipment-tracking, .customer-shipment-amounts {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+  .customer-shipment-header { justify-content: space-between; }
+  .customer-shipment p { margin: 8px 0; }
+  .customer-shipment-status { text-transform: capitalize; }
+  .customer-shipment-header .customer-shipment-status {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--orange-l);
+    color: var(--orange-d);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .customer-shipment-items, .customer-shipment-history {
+    margin: 8px 0;
+    padding-left: 18px;
+  }
+  .customer-shipment-items small, .customer-shipment-items a { margin-left: 8px; }
+  .customer-shipment-items a { color: var(--orange-d); }
+  .customer-shipment button {
+    padding: 3px 9px;
+    border: 1px solid #e2d5be;
+    border-radius: 6px;
+    background: #fff;
+    color: var(--slate);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .customer-shipment-details-button { margin-top: 10px; }
   .delivery-card { background: #fff; border: 1px solid #f0eade; border-radius: 16px; padding: 24px; }
   .delivery-steps {
     display: grid;
@@ -698,7 +752,7 @@
   .btn-outline {
     display: inline-flex; align-items: center; justify-content: center;
     border: 1px solid currentColor; border-radius: 999px; background: #fff;
-    font: 600 13px/1 'Montserrat', sans-serif; padding: 7px 16px;
+    font: 500 13px/1 var(--mithi-font-body); padding: 7px 16px;
     transition: background .2s, color .2s, border-color .2s;
   }
   .btn-outline:hover { background: var(--orange-l); }
@@ -775,7 +829,7 @@
   .products-section h1 {
     margin: 0 0 14px;
     color: #fffaf4;
-    font: 800 clamp(34px, 8vw, 70px)/1.1 'Montserrat', sans-serif;
+    font: 700 clamp(34px, 8vw, 70px)/1.1 var(--mithi-font-primary);
     letter-spacing: -.01em;
     text-align: center;
     text-shadow: 0 3px 0 rgba(0, 0, 0, .1);
@@ -855,7 +909,7 @@
     padding: 5px 6px;
     background: rgba(0, 0, 0, .55);
     color: #fff;
-    font: 500 clamp(10px, 1.3vw, 13px)/1.2 'Montserrat', sans-serif;
+    font: 500 clamp(10px, 1.3vw, 13px)/1.2 var(--mithi-font-body);
     text-align: center;
     white-space: nowrap;
   }
@@ -864,7 +918,7 @@
     overflow: hidden;
     padding: 8px 8px 2px;
     color: var(--orange);
-    font: 600 13px 'Montserrat', sans-serif;
+    font: 500 13px var(--mithi-font-body);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -915,11 +969,11 @@
     align-items: center;
     justify-content: space-between;
     margin-bottom: 12px;
-    font: 700 clamp(20px, 3.2vw, 28px) 'Montserrat', sans-serif;
+    font: 700 clamp(20px, 3.2vw, 28px) var(--mithi-font-heading);
   }
   .flash-title > span { display: flex; align-items: center; gap: 8px; }
   .flash-title img { display: block; width: auto; height: 1.7em; }
-  .flash-text { display: inline-flex; gap: 0; color: #222; font: 700 1em 'Montserrat', sans-serif; white-space: nowrap; }
+  .flash-text { display: inline-flex; gap: 0; color: #222; font: 700 1em var(--mithi-font-heading); white-space: nowrap; }
   .flash-text em { margin-right: -.04em; font-style: italic; }
   .regular-sales { font-weight: 400; }
   .flash .see-all { color: var(--orange); font-size: 12px; }
@@ -959,9 +1013,9 @@
     box-shadow: 0 6px 14px rgba(0, 0, 0, .18);
   }
   .flash-product .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .flash-product .name { color: var(--slate-d); font: 600 12px/1.3 'Montserrat', sans-serif; }
+  .flash-product .name { color: var(--slate-d); font: 500 12px/1.3 var(--mithi-font-body); }
   .flash .price { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--slate); white-space: nowrap; }
-  .flash .price strong { font: 600 clamp(14px, 2.4vw, 22px) 'Montserrat', sans-serif; }
+  .flash .price strong { font: 500 clamp(14px, 2.4vw, 22px) var(--mithi-font-body); }
   .discount { border-radius: 10px; background: var(--orange-l); padding: 2px 6px; color: #c17b1b; font-size: 9px; }
   .sold { position: relative; height: 16px; overflow: hidden; border-radius: 10px; background: var(--slate-d); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
   .sold b { position: relative; font-weight: 500; }
@@ -985,7 +1039,7 @@
   }
   .daily-title { margin: 0 -4.348% 10px; line-height: 0; animation: dailyEnter .7s ease-out both; }
   .daily-title svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .1)); }
-  .daily-title text { fill: #fff; font: 800 clamp(30px, 4.6vw, 66px) 'Montserrat', sans-serif; }
+  .daily-title text { fill: #fff; font: 700 clamp(30px, 4.6vw, 66px) var(--mithi-font-heading); }
   .daily-content {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1002,10 +1056,10 @@
   .daily-content .laptop { width: 100%; max-width: 340px; justify-self: center; filter: drop-shadow(0 10px 8px rgba(117, 68, 11, .35)); animation: dailyEnter .8s .08s ease-out both; }
   .daily-content .details { color: #fff; text-align: left; animation: dailyEnter .8s .18s ease-out both; }
   .daily-content .price-tag { display: inline-flex; align-items: center; gap: 20px; border-radius: 999px; background: #fffaf1; padding: 6px 28px; color: var(--orange); box-shadow: 0 4px 10px rgba(154, 91, 21, .25); }
-  .daily-content .price-tag strong { font: 800 clamp(22px, 4vw, 40px) 'Montserrat', sans-serif; }
-  .daily-content .price-tag small { font: 700 clamp(11px, 1.4vw, 14px) 'Montserrat', sans-serif; text-decoration: underline; }
-  .daily-content .details h3 { margin: 12px 0 6px; color: #fff; font: 600 clamp(18px, 2.8vw, 28px)/1.25 'Montserrat', sans-serif; }
-  .daily-content .specs { margin: 0 0 12px; color: rgba(255, 255, 255, .9); font: 400 clamp(11px, 1.4vw, 14px)/1.3 'Inter', sans-serif; }
+  .daily-content .price-tag strong { font: 500 clamp(22px, 4vw, 40px) var(--mithi-font-body); }
+  .daily-content .price-tag small { font: 500 clamp(11px, 1.4vw, 14px) var(--mithi-font-body); text-decoration: underline; }
+  .daily-content .details h3 { margin: 12px 0 6px; color: #fff; font: 600 clamp(18px, 2.8vw, 28px)/1.25 var(--mithi-font-heading); }
+  .daily-content .specs { margin: 0 0 12px; color: rgba(255, 255, 255, .9); font: 400 clamp(11px, 1.4vw, 14px)/1.3 var(--mithi-font-body); }
   .daily-content .buy {
     position: relative;
     overflow: hidden;
@@ -1014,7 +1068,7 @@
     background: #fffaf1;
     padding: 8px 26px;
     color: var(--orange);
-    font: 700 clamp(14px, 1.6vw, 18px) 'Montserrat', sans-serif;
+    font: 600 clamp(14px, 1.6vw, 18px) var(--mithi-font-body);
     box-shadow: 0 4px 8px rgba(0, 0, 0, .18);
   }
   .daily-content .buy:hover { transform: translateY(-3px) scale(1.04); border-color: #fff; background: var(--orange-d); color: #fff; }
@@ -1035,7 +1089,7 @@
     background: #f4efe3;
     padding: 14px;
     color: var(--orange);
-    font: italic 700 clamp(22px, 3.4vw, 34px) 'Montserrat', sans-serif;
+    font: italic 700 clamp(22px, 3.4vw, 34px) var(--mithi-font-heading);
     text-align: center;
   }
   .discover-title .sis { font-style: normal; font-weight: 600; }
@@ -1064,9 +1118,9 @@
   .discover-card .img-wrap img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
   .discover-card:hover .img-wrap img { transform: scale(1.06); }
   .discover-card .info { padding: 12px 14px 16px; }
-  .discover-card .prod-name { overflow: hidden; margin-bottom: 4px; color: var(--slate-d); font: 600 13px/1.3 'Montserrat', sans-serif; text-overflow: ellipsis; white-space: nowrap; }
-  .discover-card .prod-price { color: var(--orange); font: 700 15px/1 'Montserrat', sans-serif; }
-  .discover-card .prod-old { margin-left: 4px; color: var(--muted); font: 400 11px/1 'Montserrat', sans-serif; text-decoration: line-through; }
+  .discover-card .prod-name { overflow: hidden; margin-bottom: 4px; color: var(--slate-d); font: 500 13px/1.3 var(--mithi-font-body); text-overflow: ellipsis; white-space: nowrap; }
+  .discover-card .prod-price { color: var(--orange); font: 500 15px/1 var(--mithi-font-body); }
+  .discover-card .prod-old { margin-left: 4px; color: var(--muted); font: 400 11px/1 var(--mithi-font-body); text-decoration: line-through; }
 
   @media (min-width: 901px) {
     .daily-content { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, .65fr); gap: clamp(18px, 2vw, 40px); max-width: none; margin: 0 auto; align-items: start; }
@@ -1171,7 +1225,7 @@
   .policy-hero > h1 {
     margin: 10px 0 2px;
     color: #fff;
-    font: 900 clamp(26px, 3.2vw, 36px)/1.15 'Montserrat Alternates', sans-serif;
+    font: 700 clamp(26px, 3.2vw, 36px)/1.15 var(--mithi-font-primary);
     text-shadow: 0 1px 2px rgba(100, 57, 0, .12);
   }
   .policy-hero > p {
@@ -1213,7 +1267,7 @@
   .policy-toc h2 {
     margin: 0 0 12px;
     color: var(--slate-d);
-    font: 800 14px/1.3 'Montserrat', sans-serif;
+    font: 700 14px/1.3 var(--mithi-font-heading);
   }
   .policy-toc nav { display: flex; flex-direction: column; gap: 3px; }
   .policy-toc nav button {
@@ -1259,14 +1313,14 @@
   .policy-reading-content > h2 {
     margin: 0 0 14px;
     color: var(--slate);
-    font: 900 clamp(28px, 3.5vw, 42px)/1.12 'Montserrat Alternates', sans-serif;
+    font: 700 clamp(28px, 3.5vw, 42px)/1.12 var(--mithi-font-heading);
   }
   .policy-welcome { margin: 0 0 18px; color: var(--slate-d); font-size: 13px; }
   .policy-section { padding: 0 0 14px; scroll-margin-top: 14px; }
   .policy-section h3 {
     margin: 0 0 6px;
     color: var(--slate);
-    font: 800 15px/1.35 'Montserrat', sans-serif;
+    font: 600 15px/1.35 var(--mithi-font-heading);
   }
   .policy-section p { margin: 0; color: var(--slate-d); font-size: 13px; line-height: 1.75; }
 
@@ -1376,7 +1430,7 @@
   .notifications-hero h1 {
     margin: 12px 0 2px;
     color: #fff;
-    font: 900 clamp(25px, 3.2vw, 36px)/1.15 'Montserrat Alternates', sans-serif;
+    font: 700 clamp(25px, 3.2vw, 36px)/1.15 var(--mithi-font-primary);
     text-shadow: 0 1px 2px rgba(100, 57, 0, .12);
   }
   .notifications-hero h1 span { font-size: .48em; vertical-align: middle; }
@@ -1419,7 +1473,7 @@
   .notifications-sidebar h2 {
     margin: 0;
     color: var(--slate-d);
-    font: 800 14px/1.3 'Montserrat', sans-serif;
+    font: 700 14px/1.3 var(--mithi-font-heading);
   }
   .notifications-sidebar > p {
     margin: 5px 0 12px;
@@ -1467,7 +1521,7 @@
   .notifications-feed-header h2 {
     margin: 3px 0 0;
     color: var(--slate);
-    font: 800 19px/1.3 'Montserrat Alternates', sans-serif;
+    font: 700 19px/1.3 var(--mithi-font-heading);
   }
   .notifications-mark-all {
     min-height: 34px;
@@ -1974,7 +2028,7 @@
     gap: 3px;
     border-radius: 10px;
     color: var(--slate-l);
-    font: 500 9px/1.1 'Montserrat', sans-serif;
+    font: 600 9px/1.1 var(--mithi-font-body);
     text-decoration: none;
     -webkit-tap-highlight-color: transparent;
   }
@@ -2010,7 +2064,7 @@
     background: #e5484d;
     padding: 0 3px;
     color: #fff;
-    font: 700 9px/13px 'Montserrat', sans-serif;
+    font: 500 9px/13px var(--mithi-font-body);
     text-align: center;
   }
 
@@ -2034,7 +2088,7 @@
 .login-page {
   align-items: center;
   justify-content: center;
-  font-family: 'Montserrat', sans-serif;
+  font-family: var(--mithi-font-body);
   background-color: #F4EEE3;
 }
 .login-page .custom-input {
