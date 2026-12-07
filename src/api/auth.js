@@ -1,4 +1,3 @@
-
 const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
 const PENDING_CART_KEY = 'mithi_pending_cart';
 const TOKEN_KEY = 'mithi_auth_token';
@@ -33,8 +32,18 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
   if (formData) opts.body = formData;
   else if (body) opts.body = JSON.stringify(body);
 
-  const res = await fetch(`${API_BASE}${path}`, opts);
-  const rawText = await res.text();
+  let res;
+  let rawText = '';
+  try {
+    res = await fetch(`${API_BASE}${path}`, opts);
+    rawText = await res.text();
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error && err.message ? err.message : 'Network request failed.',
+    };
+  }
+
   let data = {};
   if (rawText) {
     try {
