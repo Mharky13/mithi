@@ -69,6 +69,9 @@ final class JsonResponse
 {
     public static function send(int $status, array $body): never
     {
+        if (ob_get_level() > 0) {
+            ob_clean();
+        }
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
@@ -170,12 +173,14 @@ final class SessionManager
                 return trim($val);
             }
         }
-        if (function_exists('getallheaders')) {
-            $headers = getallheaders();
-            if (is_array($headers)) {
-                foreach ($headers as $k => $v) {
-                    if (strtolower((string) $k) === 'authorization' && is_string($v) && trim($v) !== '') {
-                        return trim($v);
+        foreach (['getallheaders', 'apache_request_headers'] as $fn) {
+            if (function_exists($fn)) {
+                $headers = $fn();
+                if (is_array($headers)) {
+                    foreach ($headers as $k => $v) {
+                        if (strtolower((string) $k) === 'authorization' && is_string($v) && trim($v) !== '') {
+                            return trim($v);
+                        }
                     }
                 }
             }
