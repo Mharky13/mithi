@@ -464,6 +464,7 @@ final class CheckoutProcessor
                     ci.unit_price,
                     p.id AS product_id,
                     p.name AS product_name,
+                    p.status AS product_status,
                     p.store_id,
                     COALESCE(s.name, 'Mithi Seller') AS store_name,
                     {$sProvCol} AS store_province,
@@ -495,8 +496,6 @@ final class CheckoutProcessor
                 throw new CheckoutRejected('Select the specific cart items to check out.');
             }
 
-            $items = $cartItems;
-            $isPartialCheckout = false;
             $selectedIds = [];
             foreach ($cartItemIds as $value) {
                 if (!is_int($value) && !is_string($value)) {
@@ -524,6 +523,9 @@ final class CheckoutProcessor
 
             $subtotal = 0.0;
             foreach ($items as &$item) {
+                if (strtolower((string) ($item['product_status'] ?? '')) !== 'active') {
+                    throw new CheckoutRejected($item['product_name'] . ' is no longer available. Please remove it from your cart.');
+                }
                 $quantity = (int) $item['quantity'];
                 if ($quantity <= 0 || $quantity > (int) $item['stock']) {
                     throw new CheckoutRejected('Insufficient stock for ' . $item['product_name'] . '. Please review your cart.');
