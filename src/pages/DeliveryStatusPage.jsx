@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import SellerShell from "../../components/SellerShell";
-import { peso } from "../../hooks/sellerData";
-import { pill } from "../../hooks/useSeller";
-import { sellerApi } from "../../../api/auth";
+import SellerShell from "../components/SellerShell";
+import { peso } from "../hooks/sellerData";
+import { pill } from "../hooks/useSeller";
+import { sellerApi } from "../../api/auth";
 
 export default function DeliveryStatusPage() {
   const ordersBodyRef = useRef(null);
