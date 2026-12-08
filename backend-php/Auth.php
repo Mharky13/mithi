@@ -188,14 +188,13 @@ final class SessionManager
         return '';
     }
 
-    public function verifyBearerToken(): ?array
+    public function verifyTokenString(?string $rawToken): ?array
     {
-        $header = $this->extractBearerHeader();
-        if ($header === '') {
+        if (!is_string($rawToken) || trim($rawToken) === '') {
             return null;
         }
-        $rawToken = preg_match('/^Bearer\s+(.+)$/i', $header, $m) ? trim($m[1]) : $header;
-        if (!preg_match('/^([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', $rawToken, $parts)) {
+        $token = preg_match('/^Bearer\s+(.+)$/i', trim($rawToken), $m) ? trim($m[1]) : trim($rawToken);
+        if (!preg_match('/^([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', $token, $parts)) {
             return null;
         }
         [$full, $b64, $sig] = $parts;
@@ -212,6 +211,11 @@ final class SessionManager
             'user_id' => (int) $data['uid'],
             'user_role' => (string) ($data['role'] ?? 'customer'),
         ];
+    }
+
+    public function verifyBearerToken(): ?array
+    {
+        return $this->verifyTokenString($this->extractBearerHeader());
     }
 
     public function start(): void
