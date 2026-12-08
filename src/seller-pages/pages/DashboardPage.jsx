@@ -136,7 +136,7 @@ export default function DashboardPage() {
       setPushBanner("");
 
       try {
-        const endpoint = "/api/Seller/seller_dashboard.php";
+        const endpoint = "/backend-php/Seller/seller_dashboard.php";
         const headers = {};
         try {
           const token =
