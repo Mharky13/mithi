@@ -15,9 +15,17 @@ const STEPS = [
   { key: 'delivered', label: 'Completed' },
 ];
 
-const CANCELABLE = ['pending', 'to_ship'];
-const TRACKABLE = ['to_ship', 'shipped', 'out_for_delivery'];
+const CANCELABLE = ['pending', 'processing', 'to_ship'];
+const TRACKABLE = ['processing', 'to_ship', 'shipped', 'out_for_delivery'];
 const GEO_CACHE_KEY = 'mithi_geo_cache_v1';
+
+function normalizeCustomerStatus(rawStatus) {
+  const s = String(rawStatus || '').toLowerCase().trim();
+  if (s === 'processing' || s === 'approved' || s === 'preparing') return 'to_ship';
+  if (s === 'in_transit') return 'shipped';
+  if (s === 'not_approved' || s === 'rejected' || s === 'canceled') return 'cancelled';
+  return s || 'pending';
+}
 
 function readGeoCache() {
   try {
@@ -95,6 +103,7 @@ function LiveRouteMap({ order }) {
   const [statusText, setStatusText] = useState('Locating route coordinates…');
   const [routeMeta, setRouteMeta] = useState(null);
 
+  const normalizedStatus = normalizeCustomerStatus(order.status);
   const originLabel = [order.origin?.city, order.origin?.province].filter(Boolean).join(', ') || 'Seller Origin';
   const destLabel = [order.ship_to?.barangay, order.ship_to?.city, order.ship_to?.province].filter(Boolean).join(', ') || 'Destination';
 
@@ -176,7 +185,7 @@ function LiveRouteMap({ order }) {
       if (liveCoords && Number.isFinite(liveCoords.lat) && Number.isFinite(liveCoords.lon)) {
         riderPos = [liveCoords.lat, liveCoords.lon];
       } else {
-        const progress = order.status === 'out_for_delivery' ? 0.85 : order.status === 'shipped' ? 0.5 : 0.1;
+        const progress = normalizedStatus === 'out_for_delivery' ? 0.85 : normalizedStatus === 'shipped' ? 0.5 : 0.1;
         const pointIdx = Math.min(linePoints.length - 1, Math.floor((linePoints.length - 1) * progress));
         riderPos = linePoints[pointIdx];
       }
@@ -184,8 +193,8 @@ function LiveRouteMap({ order }) {
       L.marker(riderPos, { icon: createPinIcon('🛵', '#ea580c', true) })
         .addTo(map)
         .bindPopup(
-          `<strong>${order.delivery?.carrier || 'Mithi Courier'}</strong><br/>` +
-          `${order.status === 'out_for_delivery' ? 'Arriving soon' : order.status === 'shipped' ? 'In transit' : 'Preparing at seller'}`
+          `<strong>${order.delivery?.carrier || 'Assigned Courier'}</strong><br/>` +
+          `${normalizedStatus === 'out_for_delivery' ? 'Arriving soon' : normalizedStatus === 'shipped' ? 'In transit' : 'Preparing at seller'}`
         );
 
       map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
@@ -200,7 +209,7 @@ function LiveRouteMap({ order }) {
         mapInstanceRef.current = null;
       }
     };
-  }, [originQuery, destQuery, order.status, order.delivery?.lat, order.delivery?.lng]);
+  }, [originQuery, destQuery, normalizedStatus, order.delivery?.lat, order.delivery?.lng, order.delivery?.carrier]);
 
   return (
     <div style={{ marginBottom: 16, borderRadius: 12, overflow: 'hidden', border: '1px solid #f0eade', background: '#fbf9f4' }}>
@@ -212,9 +221,9 @@ function LiveRouteMap({ order }) {
         <span style={{ color: 'var(--orange-d)', fontWeight: 700 }}>
           {liveCoords
             ? '● Live GPS Rider Pin'
-            : order.status === 'out_for_delivery'
+            : normalizedStatus === 'out_for_delivery'
               ? 'Rider nearby — arriving soon'
-              : order.status === 'shipped'
+              : normalizedStatus === 'shipped'
                 ? 'In transit along route'
                 : 'Seller preparing parcel'}
         </span>
@@ -256,21 +265,24 @@ export default function DeliveryStatusPage() {
 
         if (isBackground) {
           for (const ord of list) {
-            const prev = prevStatusRef.current[ord.order_no];
-            if (prev && prev !== ord.status) {
-              if (ord.status === 'out_for_delivery') {
+            const curNorm = normalizeCustomerStatus(ord.status);
+            const prevNorm = prevStatusRef.current[ord.order_no];
+            if (prevNorm && prevNorm !== curNorm) {
+              if (curNorm === 'out_for_delivery') {
                 setToast({ message: `Rider is arriving soon with order ${ord.order_no}!`, type: 'info' });
-              } else if (ord.status === 'delivered') {
+              } else if (curNorm === 'delivered') {
                 setToast({ message: `Order ${ord.order_no} has been delivered!`, type: 'success' });
+              } else if (curNorm === 'cancelled') {
+                setToast({ message: `Order ${ord.order_no} status updated to cancelled / not approved.`, type: 'info' });
               } else {
-                setToast({ message: `Order ${ord.order_no} updated to ${ord.status.replace(/_/g, ' ')}.`, type: 'info' });
+                setToast({ message: `Order ${ord.order_no} updated to ${curNorm.replace(/_/g, ' ')}.`, type: 'info' });
               }
             }
           }
         }
 
         const nextStatuses = {};
-        for (const ord of list) nextStatuses[ord.order_no] = ord.status;
+        for (const ord of list) nextStatuses[ord.order_no] = normalizeCustomerStatus(ord.status);
         prevStatusRef.current = nextStatuses;
 
         setOrders(list);
@@ -311,7 +323,7 @@ export default function DeliveryStatusPage() {
   async function handleConfirmReceived(order) {
     setConfirmingId(order.id);
     try {
-      const res = await fetch('/backend-php/delivery_status.php', {
+      const res = await fetch('/api/delivery_status.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -337,22 +349,23 @@ export default function DeliveryStatusPage() {
       .catch(() => {});
   }
 
-  const currentIndex = status => {
-    if (status === 'delivered') return 4;
-    if (status === 'cancelled') return -1;
-    const i = STEPS.findIndex(s => s.key === status);
+  const currentIndex = normStatus => {
+    if (normStatus === 'delivered') return 4;
+    if (normStatus === 'cancelled') return -1;
+    const i = STEPS.findIndex(s => s.key === normStatus);
     return i === -1 ? 0 : i;
   };
 
-  const activeCount = orders.filter(o => !['delivered', 'cancelled'].includes(o.status)).length;
-  const deliveredCount = orders.filter(o => o.status === 'delivered').length;
-  const cancelledCount = orders.filter(o => o.status === 'cancelled').length;
+  const activeCount = orders.filter(o => !['delivered', 'cancelled'].includes(normalizeCustomerStatus(o.status))).length;
+  const deliveredCount = orders.filter(o => normalizeCustomerStatus(o.status) === 'delivered').length;
+  const cancelledCount = orders.filter(o => normalizeCustomerStatus(o.status) === 'cancelled').length;
 
   const q = searchQuery.trim().toLowerCase();
   const visibleOrders = orders.filter(order => {
-    if (statusFilter === 'active' && ['delivered', 'cancelled'].includes(order.status)) return false;
-    if (statusFilter === 'delivered' && order.status !== 'delivered') return false;
-    if (statusFilter === 'cancelled' && order.status !== 'cancelled') return false;
+    const normStatus = normalizeCustomerStatus(order.status);
+    if (statusFilter === 'active' && ['delivered', 'cancelled'].includes(normStatus)) return false;
+    if (statusFilter === 'delivered' && normStatus !== 'delivered') return false;
+    if (statusFilter === 'cancelled' && normStatus !== 'cancelled') return false;
 
     if (!q) return true;
     const matchOrderNo = order.order_no?.toLowerCase().includes(q);
@@ -452,10 +465,15 @@ export default function DeliveryStatusPage() {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           {visibleOrders.map(order => {
-            const idx = currentIndex(order.status);
-            const cancelled = order.status === 'cancelled';
+            const normStatus = normalizeCustomerStatus(order.status);
+            const idx = currentIndex(normStatus);
+            const cancelled = normStatus === 'cancelled';
             const mapOpen = !!openMapIds[order.id];
-            const canTrackMap = TRACKABLE.includes(order.status);
+            const canTrackMap = TRACKABLE.includes(normStatus);
+            const rawLower = String(order.status || '').toLowerCase();
+            const badgeLabel = cancelled
+              ? (['not_approved', 'rejected'].includes(rawLower) ? 'Not Approved' : 'Cancelled')
+              : STEPS[idx]?.label || order.status;
 
             return (
               <div
@@ -521,11 +539,11 @@ export default function DeliveryStatusPage() {
                         borderRadius: 999,
                         fontSize: 12,
                         fontWeight: 700,
-                        background: cancelled ? '#fde8e8' : order.status === 'delivered' ? '#e6f6ec' : 'var(--orange-l)',
-                        color: cancelled ? '#c23b3b' : order.status === 'delivered' ? '#2f8a68' : 'var(--orange-d)',
+                        background: cancelled ? '#fde8e8' : normStatus === 'delivered' ? '#e6f6ec' : 'var(--orange-l)',
+                        color: cancelled ? '#c23b3b' : normStatus === 'delivered' ? '#2f8a68' : 'var(--orange-d)',
                       }}
                     >
-                      {cancelled ? 'Cancelled' : STEPS[idx]?.label || order.status}
+                      {badgeLabel}
                     </span>
                   </div>
                 </div>
@@ -624,7 +642,7 @@ export default function DeliveryStatusPage() {
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--muted)' }}>
                             {variantText ? `${variantText} · ` : ''}{it.store_name || 'Mithi Seller'}
-                            {order.status === 'delivered' && it.product_id > 0 && (
+                            {normStatus === 'delivered' && it.product_id > 0 && (
                               <>
                                 {' · '}
                                 <Link to={`/product/${it.product_id}`} style={{ color: 'var(--orange-d)', fontWeight: 600 }}>
@@ -662,7 +680,7 @@ export default function DeliveryStatusPage() {
                   </div>
                 )}
 
-                {order.status === 'out_for_delivery' && (
+                {normStatus === 'out_for_delivery' && (
                   <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
@@ -684,7 +702,7 @@ export default function DeliveryStatusPage() {
                   </div>
                 )}
 
-                {CANCELABLE.includes(order.status) && (
+                {CANCELABLE.includes(rawLower) && (
                   <div style={{ marginTop: 16 }}>
                     {cancelOpenId === order.id ? (
                       <div style={{ background: '#fbf9f4', border: '1px solid #f0eade', borderRadius: 12, padding: 14 }}>

@@ -46,6 +46,7 @@ export default function DashboardPage() {
                 "completed",
                 "cancelled",
                 "canceled",
+                "not_approved",
               ].includes(String(order.status || "").toLowerCase()),
           ).length;
 
@@ -82,11 +83,19 @@ export default function DashboardPage() {
               .slice(0, 8)
               .map((order) => {
                 const st = String(order.status || "").toLowerCase();
-                const canPush = ["pending", "to_ship"].includes(st);
-                const actionHtml = canPush
-                  ? `<button type="button" class="edit-btn" data-push-order="${escapeHtml(order.id)}">${st === "pending" ? "Push to Dispatch" : "Re-push"}</button>`
-                  : `<span style="font-size:12px;color:var(--muted-foreground)">In Dispatch</span>`;
-                return `<tr><td><strong>${escapeHtml(order.id)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${peso(Number(order.total ?? 0))}</td><td>${pill(order.status)}</td><td>${actionHtml}</td></tr>`;
+                const orderKey = order.order_no || order.id;
+                const canDecide = ["pending", "not_approved"].includes(st);
+
+                let actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`;
+                if (canDecide) {
+                  actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve" style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject" style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
+                } else if (
+                  ["cancelled", "canceled", "rejected"].includes(st)
+                ) {
+                  actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
+                }
+
+                return `<tr><td><strong>${escapeHtml(orderKey)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${peso(Number(order.total ?? 0))}</td><td>${pill(order.status)}</td><td>${actionHtml}</td></tr>`;
               })
               .join("");
           }
@@ -112,15 +121,22 @@ export default function DashboardPage() {
     loadSellerData(false);
 
     const onTableClick = async (event) => {
-      const btn = event.target.closest("button[data-push-order]");
+      const btn = event.target.closest("button[data-decision]");
       if (!btn || !bodyEl?.contains(btn)) return;
-      const orderNo = btn.dataset.pushOrder;
-      btn.disabled = true;
-      btn.textContent = "Pushing…";
+
+      const orderNo = btn.dataset.orderId;
+      const decision = btn.dataset.decision; // "approve" | "reject"
+      const isApprove = decision === "approve";
+      const rowButtons = btn.parentElement?.querySelectorAll("button[data-decision]") || [btn];
+
+      rowButtons.forEach((b) => {
+        b.disabled = true;
+      });
+      btn.textContent = isApprove ? "Approving…" : "Updating…";
       setPushBanner("");
 
       try {
-        const endpoint = "/api/Seller/seller_inventory.php";
+        const endpoint = "/api/Seller/seller_dashboard.php";
         const headers = {};
         try {
           const token =
@@ -132,47 +148,44 @@ export default function DashboardPage() {
           /* ignore storage access errors */
         }
 
-        const csrfRes = await fetch(`${endpoint}?action=csrf`, {
-          credentials: "include",
-          headers,
-        });
-        const csrfJson = await csrfRes.json().catch(() => ({}));
-        const csrfToken = csrfJson?.data?.csrf_token || "";
-
         const res = await fetch(endpoint, {
           method: "POST",
           credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
             ...headers,
           },
           body: JSON.stringify({
-            action: "update_order_status",
+            action: isApprove ? "approve_order" : "reject_order",
             order_no: orderNo,
-            status: "to_ship",
-            carrier: "Mithi Partner Courier",
-            note: "Seller packed order and pushed to dispatch portal",
+            note: isApprove
+              ? "Seller approved order and sent to deliveries"
+              : "Seller marked order as not approved",
           }),
         });
 
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json?.success) {
           throw new Error(
-            json?.message || `Could not push order to dispatch (HTTP ${res.status}).`,
+            json?.message || `Could not update order (HTTP ${res.status}).`,
           );
         }
 
-        const syncNote =
-          json.data?.dispatch_sync === "pushed"
-            ? "Synced to Dispatch Portal!"
-            : `Updated to To Ship (Dispatch sync: ${json.data?.dispatch_sync || "pending"})`;
-        setPushBanner(`Order ${orderNo}: ${syncNote}`);
+        setPushBanner(
+          isApprove
+            ? `Order ${orderNo}: Approved and sent to Deliveries.`
+            : `Order ${orderNo}: Marked as Not Approved in Orders.`,
+        );
         setRefreshKey((k) => k + 1);
       } catch (err) {
-        setPushBanner(err.message || "Failed to push order.");
-        btn.disabled = false;
-        btn.textContent = "Push to Dispatch";
+        setPushBanner(err.message || "Failed to update order.");
+        rowButtons.forEach((b) => {
+          b.disabled = false;
+        });
+        const rejectBtn = btn.parentElement?.querySelector('button[data-decision="reject"]');
+        const approveBtn = btn.parentElement?.querySelector('button[data-decision="approve"]');
+        if (approveBtn) approveBtn.textContent = "Approve";
+        if (rejectBtn) rejectBtn.textContent = "Not Approve";
       }
     };
 
@@ -217,8 +230,8 @@ export default function DashboardPage() {
         <section className="panel flex-col">
           <h2>Recent Order</h2>
           <p className="panel-desc">
-            Click "Push to Dispatch" when packed to send the order to your
-            courier portal.
+            Approve orders to send them to Deliveries, or mark as Not Approve to
+            keep them in Orders.
           </p>
           {pushBanner && (
             <div
@@ -243,7 +256,7 @@ export default function DashboardPage() {
                   <th>Buyer</th>
                   <th>Total</th>
                   <th>Status</th>
-                  <th>Dispatch</th>
+                  <th>Approval</th>
                 </tr>
               </thead>
               <tbody id="recent-orders" ref={ordersBodyRef}></tbody>
