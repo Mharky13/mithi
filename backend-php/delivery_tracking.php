@@ -20,7 +20,26 @@ function nextDeliveryId(PDO $pdo, string $table): int
 }
 
 try {
-    (new SessionManager())->start();
+    $sessions = new SessionManager();
+    $sessions->start();
+
+    $rawInput = file_get_contents('php://input');
+    $input = json_decode($rawInput ?: '', true);
+    if (!is_array($input)) {
+        $input = $_POST;
+    }
+
+    if (empty($_SESSION['user_id'])) {
+        $fallbackToken = $input['auth_token']
+            ?? $input['token']
+            ?? ($_GET['auth_token'] ?? $_GET['token'] ?? null);
+        $tokenUser = $sessions->verifyTokenString(is_string($fallbackToken) ? $fallbackToken : null);
+        if ($tokenUser !== null) {
+            $_SESSION['user_id'] = $tokenUser['user_id'];
+            $_SESSION['user_role'] = $tokenUser['user_role'];
+        }
+    }
+
     $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
     if ($userId === false || $userId === null || $userId <= 0) {
         deliveryRespond(401, ['success' => false, 'message' => 'Please log in first.', 'data' => []]);
@@ -29,8 +48,7 @@ try {
     $pdo = Database::connect();
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-        $input = json_decode(file_get_contents('php://input'), true);
-        if (!is_array($input)) {
+        if (!is_array($input) || ($rawInput !== '' && json_decode($rawInput, true) === null && empty($_POST))) {
             deliveryRespond(400, ['success' => false, 'message' => 'Malformed JSON request.', 'data' => []]);
         }
         $action = is_string($input['action'] ?? null) ? trim($input['action']) : '';
@@ -100,11 +118,12 @@ try {
                 $pdo->rollBack();
                 deliveryRespond(404, ['success' => false, 'message' => 'Order not found.', 'data' => []]);
             }
-            if ($order['status'] === 'cancelled') {
+            $currentOrderStatus = strtolower((string) ($order['status'] ?? ''));
+            if ($currentOrderStatus === 'cancelled' || $currentOrderStatus === 'canceled') {
                 $pdo->rollBack();
                 deliveryRespond(409, ['success' => false, 'message' => 'This order is already cancelled.', 'data' => []]);
             }
-            if (!in_array($order['status'], ['pending', 'to_ship'], true)) {
+            if (!in_array($currentOrderStatus, ['pending', 'processing', 'to_ship', 'approved'], true)) {
                 $pdo->rollBack();
                 deliveryRespond(409, [
                     'success' => false,
@@ -128,6 +147,19 @@ try {
                     'product_id' => (int) $item['product_id'],
                     'variant_id' => $item['variant_id'] === null ? null : (int) $item['variant_id'],
                 ]);
+            }
+
+            $delStmt = $pdo->prepare('SELECT id, status FROM deliveries WHERE order_id = :order_id LIMIT 1');
+            $delStmt->execute(['order_id' => $orderId]);
+            $delivery = $delStmt->fetch();
+            if ($delivery) {
+                if (strtolower((string) $delivery['status']) === 'preparing') {
+                    $pdo->prepare('DELETE FROM deliveries WHERE id = :id')
+                        ->execute(['id' => (int) $delivery['id']]);
+                } else {
+                    $pdo->prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = :id")
+                        ->execute(['id' => (int) $delivery['id']]);
+                }
             }
 
             $historyId = nextDeliveryId($pdo, 'order_status_history');
