@@ -33,6 +33,7 @@ function saveRefundEvidenceImage(array $file): ?string
         return null;
     }
     if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+        error_log('[refund_upload] Upload error code: ' . (string) ($file['error'] ?? 'unknown'));
         deliveryRespond(400, ['success' => false, 'message' => 'Failed to upload refund image.', 'data' => []]);
     }
 
@@ -61,12 +62,14 @@ function saveRefundEvidenceImage(array $file): ?string
 
     $uploadDir = __DIR__ . '/../uploads/refunds';
     if (!is_dir($uploadDir) && !mkdir($uploadDir, 0775, true) && !is_dir($uploadDir)) {
+        error_log('[refund_upload] Could not create directory: ' . $uploadDir);
         deliveryRespond(500, ['success' => false, 'message' => 'Could not create refund upload folder.', 'data' => []]);
     }
 
     $fileName = 'refund_' . bin2hex(random_bytes(10)) . '.' . $allowedMimes[$mime];
     $destPath = $uploadDir . '/' . $fileName;
     if (!move_uploaded_file($tmpName, $destPath)) {
+        error_log('[refund_upload] move_uploaded_file failed to: ' . $destPath);
         deliveryRespond(500, ['success' => false, 'message' => 'Could not save refund image.', 'data' => []]);
     }
 
@@ -238,14 +241,22 @@ try {
                         $notifContent,
                         (string) $order['order_no']
                     );
+                } else {
+                    error_log("[refund_request] Skipped SellerNotificationService for order {$orderNo}: sellerOwnerId={$sellerOwnerId}, class_exists=" . (class_exists('\App\SellerNotifications\SellerNotificationService') ? '1' : '0'));
                 }
 
                 $pdo->commit();
+                error_log("[refund_request] Created refund_request #{$reqId} for order {$orderNo} (user #{$userId}, amount={$order['total']})");
             } catch (Throwable $error) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
-                throw $error;
+                error_log("[refund_request] Failed for order {$orderNo} (user #{$userId}): " . $error->getMessage());
+                deliveryRespond(500, [
+                    'success' => false,
+                    'message' => 'Could not submit refund request right now.',
+                    'data'    => [],
+                ]);
             }
 
             deliveryRespond(200, [
