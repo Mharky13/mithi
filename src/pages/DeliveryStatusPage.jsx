@@ -462,7 +462,7 @@ export default function DeliveryStatusPage() {
     if (!text) return;
     navigator.clipboard?.writeText(text)
       .then(() => setToast({ message: `${label} (${text}) copied!`, type: 'success' }))
-      .catch(() => {});
+      .catch(() => { });
   }
 
   const currentIndex = normStatus => {

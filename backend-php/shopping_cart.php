@@ -26,6 +26,7 @@ final class CartRepository
     public function __construct(private PDO $database)
     {
     }
+
     private function ensureBudgetColumn(): void
     {
         $check = $this->database->query("SHOW COLUMNS FROM carts LIKE 'budget_limit'");
@@ -72,7 +73,6 @@ final class CartRepository
 
         return $carts;
     }
-
 
     public function resolveActiveCartId(int $userId, ?int $requestedCartId = null): int
     {
@@ -130,10 +130,11 @@ final class CartRepository
             throw new CartApiException(404, 'Cart not found.');
         }
     }
+
     public function setCartBudget(int $userId, int $cartId, ?float $budgetLimit): void
     {
         $this->ensureBudgetColumn();
-                if ($budgetLimit !== null && (!is_finite($budgetLimit) || $budgetLimit < 0 || $budgetLimit > 1000000)) {
+        if ($budgetLimit !== null && (!is_finite($budgetLimit) || $budgetLimit < 0 || $budgetLimit > 1000000)) {
             throw new CartApiException(422, 'Budget limit must be between ₱1 and ₱1,000,000.');
         }
 
@@ -149,7 +150,6 @@ final class CartRepository
             throw new CartApiException(404, 'Cart not found.');
         }
     }
-
 
     public function deleteCart(int $userId, int $cartId): int
     {
@@ -224,18 +224,18 @@ final class CartRepository
                 $this->database->prepare(
                     'UPDATE cart_items SET quantity = :qty, unit_price = :price, updated_at = NOW() WHERE id = :id'
                 )->execute([
-                            'qty' => $mergedQty,
-                            'price' => $srcItem['unit_price'],
-                            'id' => $existingTarget['id'],
-                        ]);
+                    'qty' => $mergedQty,
+                    'price' => $srcItem['unit_price'],
+                    'id' => $existingTarget['id'],
+                ]);
                 $this->database->prepare('DELETE FROM cart_items WHERE id = :id')->execute(['id' => $cartItemId]);
             } else {
                 $this->database->prepare(
                     'UPDATE cart_items SET cart_id = :target_cart_id, updated_at = NOW() WHERE id = :id'
                 )->execute([
-                            'target_cart_id' => $targetCartId,
-                            'id' => $cartItemId,
-                        ]);
+                    'target_cart_id' => $targetCartId,
+                    'id' => $cartItemId,
+                ]);
             }
 
             $this->database->commit();
@@ -249,7 +249,7 @@ final class CartRepository
         return $this->getCart($userId, $sourceCartId);
     }
 
-        public function getCart(int $userId, int $cartId): array
+    public function getCart(int $userId, int $cartId): array
     {
         $categorySelect = "'' AS category,";
         $categoryJoin = '';
@@ -277,6 +277,7 @@ final class CartRepository
                 }
             }
         }
+
         $storeCols = $this->database->query('SHOW COLUMNS FROM stores')->fetchAll(PDO::FETCH_COLUMN);
         $storeProvSql = in_array('province', $storeCols, true) ? "COALESCE(s.province, '')" : "''";
         $storeRegSql = in_array('region', $storeCols, true) ? "COALESCE(s.region, '')" : "''";
@@ -293,6 +294,9 @@ final class CartRepository
                 {$categorySelect}
                 p.store_id,
                 COALESCE(s.name, 'Mithi Seller') AS store_name,
+                {$storeProvSql} AS store_province,
+                {$storeRegSql} AS store_region,
+                {$storeCitySql} AS store_city,
                 (
                     SELECT pi.url FROM product_images pi
                     WHERE pi.product_id = p.id
@@ -316,7 +320,6 @@ final class CartRepository
             ORDER BY s.name ASC, ci.id DESC
         ");
 
-
         $query->execute(['cart_id' => $cartId]);
         $items = $query->fetchAll();
         $total = 0.0;
@@ -338,9 +341,6 @@ final class CartRepository
             $item['store_province'] = trim((string) ($item['store_province'] ?? ''));
             $item['store_region'] = trim((string) ($item['store_region'] ?? ''));
             $item['store_city'] = trim((string) ($item['store_city'] ?? ''));
-
-
-
         }
         unset($item);
 
@@ -579,11 +579,11 @@ final class CartRepository
                 $this->database->prepare(
                     'UPDATE cart_items SET variant_id = :variant_id, quantity = :quantity, unit_price = :price, updated_at = NOW() WHERE id = :id'
                 )->execute([
-                            'variant_id' => $variantId,
-                            'quantity' => $targetQuantity,
-                            'price' => (float) $option['price'],
-                            'id' => $cartItemId,
-                        ]);
+                    'variant_id' => $variantId,
+                    'quantity' => $targetQuantity,
+                    'price' => (float) $option['price'],
+                    'id' => $cartItemId,
+                ]);
             }
 
             $this->database->commit();
@@ -703,6 +703,7 @@ final class CartController
                 $name = (string) ($input['name'] ?? '');
                 $this->repository->renameCart($userId, $cartId, $name);
                 self::respond(true, 'Cart renamed.', $this->repository->getCart($userId, $cartId));
+
             case 'set_budget':
                 $rawBudget = $input['budget_limit'] ?? null;
                 $budget = ($rawBudget === null || $rawBudget === '') ? null : (float) $rawBudget;
@@ -712,6 +713,7 @@ final class CartController
                     $budget === null ? 'Cart budget cleared.' : 'Cart budget updated.',
                     $this->repository->getCart($userId, $cartId)
                 );
+
             case 'delete_cart':
                 $fallbackCartId = $this->repository->deleteCart($userId, $cartId);
                 self::respond(true, 'Cart deleted.', $this->repository->getCart($userId, $fallbackCartId));
@@ -774,7 +776,34 @@ final class CartController
                 if ($cart['items'] === []) {
                     throw new CartApiException(422, 'Your cart is empty.');
                 }
-                foreach ($cart['items'] as $item) {
+
+                $selectedIds = null;
+                if (array_key_exists('cartItemIds', $input)) {
+                    if (!is_array($input['cartItemIds']) || $input['cartItemIds'] === []) {
+                        throw new CartApiException(422, 'Select at least one cart item to check out.');
+                    }
+                    $selectedIds = [];
+                    foreach ($input['cartItemIds'] as $rawId) {
+                        $validId = $this->positiveInteger($rawId);
+                        if ($validId === null) {
+                            throw new CartApiException(422, 'Invalid cart item ID.');
+                        }
+                        $selectedIds[$validId] = true;
+                    }
+                }
+
+                $itemsToCheck = $selectedIds === null
+                    ? $cart['items']
+                    : array_values(array_filter(
+                        $cart['items'],
+                        static fn(array $item): bool => isset($selectedIds[(int) $item['cart_item_id']])
+                    ));
+
+                if ($selectedIds !== null && count($itemsToCheck) !== count($selectedIds)) {
+                    throw new CartApiException(404, 'One or more selected cart items were not found in this cart.');
+                }
+
+                foreach ($itemsToCheck as $item) {
                     if ($item['stock'] < $item['quantity']) {
                         throw new CartApiException(409, 'Stock has changed. Please update your cart.', [
                             'product_id' => $item['product_id'],
