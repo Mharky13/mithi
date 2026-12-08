@@ -138,15 +138,26 @@ export default function DashboardPage() {
       try {
         const endpoint = "/backend-php/Seller/seller_dashboard.php";
         const headers = {};
+        let authToken = "";
         try {
-          const token =
+          authToken =
+            localStorage.getItem("mithi_auth_token") ||
             localStorage.getItem("mithi_token") ||
             localStorage.getItem("token") ||
             "";
-          if (token) headers.Authorization = `Bearer ${token}`;
+          if (authToken) headers.Authorization = `Bearer ${authToken}`;
         } catch {
           /* ignore storage access errors */
         }
+
+        const requestPayload = {
+          action: isApprove ? "approve_order" : "reject_order",
+          order_no: orderNo,
+          note: isApprove
+            ? "Seller approved order and sent to deliveries"
+            : "Seller marked order as not approved",
+          ...(authToken ? { auth_token: authToken } : {}),
+        };
 
         const res = await fetch(endpoint, {
           method: "POST",
@@ -155,13 +166,7 @@ export default function DashboardPage() {
             "Content-Type": "application/json",
             ...headers,
           },
-          body: JSON.stringify({
-            action: isApprove ? "approve_order" : "reject_order",
-            order_no: orderNo,
-            note: isApprove
-              ? "Seller approved order and sent to deliveries"
-              : "Seller marked order as not approved",
-          }),
+          body: JSON.stringify(requestPayload),
         });
 
         const rawText = await res.text();
