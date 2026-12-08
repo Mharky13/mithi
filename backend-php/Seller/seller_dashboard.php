@@ -20,6 +20,11 @@ function dashNextId(PDO $db, string $table): int
     return (int) ($stmt ? $stmt->fetchColumn() : 1);
 }
 
+function dashGenerateTrackingNo(): string
+{
+    return 'TRK-' . strtoupper(bin2hex(random_bytes(5)));
+}
+
 function dashResolveOrderStatus(PDO $db, array $candidates): string
 {
     $col = $db->query("SHOW COLUMNS FROM orders LIKE 'status'")->fetch();
@@ -48,13 +53,25 @@ function dashUpsertDelivery(
     string $deliveryStatus,
     ?string $carrier = null,
     ?string $trackingNo = null
-): int {
+): array {
     $cleanCarrier = ($carrier !== null && trim($carrier) !== '') ? trim($carrier) : null;
     $cleanTracking = ($trackingNo !== null && trim($trackingNo) !== '') ? trim($trackingNo) : null;
 
-    $check = $db->prepare('SELECT id FROM deliveries WHERE order_id = :order_id LIMIT 1');
+    $check = $db->prepare('SELECT id, tracking_no FROM deliveries WHERE order_id = :order_id LIMIT 1');
     $check->execute(['order_id' => $orderId]);
-    $existingId = (int) $check->fetchColumn();
+    $existing = $check->fetch();
+    $existingId = (int) ($existing['id'] ?? 0);
+    $existingTracking = isset($existing['tracking_no']) && trim((string) $existing['tracking_no']) !== ''
+        ? trim((string) $existing['tracking_no'])
+        : null;
+
+    $resolvedTracking = $cleanTracking ?? $existingTracking;
+    if (
+        $resolvedTracking === null
+        && in_array($deliveryStatus, ['preparing', 'shipped', 'in_transit', 'out_for_delivery'], true)
+    ) {
+        $resolvedTracking = dashGenerateTrackingNo();
+    }
 
     $delCols = $db->query('SHOW COLUMNS FROM deliveries')->fetchAll(PDO::FETCH_COLUMN);
     $hasUpdatedAt = in_array('updated_at', $delCols, true);
@@ -80,12 +97,12 @@ function dashUpsertDelivery(
         $stmt->execute([
             'status'      => $deliveryStatus,
             'carrier'     => $cleanCarrier,
-            'tracking_no' => $cleanTracking,
+            'tracking_no' => $resolvedTracking,
             'status_ship' => $deliveryStatus,
             'status_del'  => $deliveryStatus,
             'id'          => $existingId,
         ]);
-        return $existingId;
+        return ['delivery_id' => $existingId, 'tracking_no' => $resolvedTracking];
     }
 
     $nextId = dashNextId($db, 'deliveries');
@@ -109,13 +126,13 @@ function dashUpsertDelivery(
         'id'          => $nextId,
         'order_id'    => $orderId,
         'carrier'     => $cleanCarrier,
-        'tracking_no' => $cleanTracking,
+        'tracking_no' => $resolvedTracking,
         'status'      => $deliveryStatus,
         'status_ship' => $deliveryStatus,
         'status_del'  => $deliveryStatus,
     ]);
 
-    return $nextId;
+    return ['delivery_id' => $nextId, 'tracking_no' => $resolvedTracking];
 }
 
 function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): void
@@ -223,6 +240,9 @@ if ($method === 'POST') {
         $carrier = isset($input['carrier']) && trim((string) $input['carrier']) !== ''
             ? trim((string) $input['carrier'])
             : null;
+        $trackingInput = isset($input['tracking_no']) && trim((string) $input['tracking_no']) !== ''
+            ? trim((string) $input['tracking_no'])
+            : null;
         $orderCols = $db->query('SHOW COLUMNS FROM orders')->fetchAll(PDO::FETCH_COLUMN);
         $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
 
@@ -233,7 +253,7 @@ if ($method === 'POST') {
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
-            $deliveryId = dashUpsertDelivery($db, $orderId, 'preparing', $carrier);
+            $deliveryInfo = dashUpsertDelivery($db, $orderId, 'preparing', $carrier, $trackingInput);
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
 
@@ -243,7 +263,8 @@ if ($method === 'POST') {
                 'data'    => [
                     'order_id'        => $orderId,
                     'order_no'        => $orderRow['order_no'],
-                    'delivery_id'     => $deliveryId,
+                    'delivery_id'     => $deliveryInfo['delivery_id'],
+                    'tracking_no'     => $deliveryInfo['tracking_no'],
                     'order_status'    => $orderStatus,
                     'delivery_status' => 'preparing',
                 ],
@@ -303,12 +324,12 @@ if ($method === 'POST') {
             };
 
             $db->beginTransaction();
-            $deliveryId = dashUpsertDelivery(
+            $deliveryInfo = dashUpsertDelivery(
                 $db,
                 $orderId,
                 $deliveryStatus,
                 $carrier,
-                isset($input['tracking_no']) ? (string) $input['tracking_no'] : null
+                $trackingInput
             );
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $mappedOrderStatus, 'id' => $orderId]);
@@ -326,7 +347,8 @@ if ($method === 'POST') {
                 'data'    => [
                     'order_id'        => $orderId,
                     'order_no'        => $orderRow['order_no'],
-                    'delivery_id'     => $deliveryId,
+                    'delivery_id'     => $deliveryInfo['delivery_id'],
+                    'tracking_no'     => $deliveryInfo['tracking_no'],
                     'order_status'    => $mappedOrderStatus,
                     'delivery_status' => $deliveryStatus,
                 ],

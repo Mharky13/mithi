@@ -164,16 +164,30 @@ export default function DashboardPage() {
           }),
         });
 
-        const json = await res.json().catch(() => ({}));
+        const rawText = await res.text();
+        let json = {};
+        try {
+          json = JSON.parse(rawText.replace(/^\uFEFF/, "").trim());
+        } catch {
+          json = {};
+        }
+
         if (!res.ok || !json?.success) {
+          const detail =
+            json?.message ||
+            json?.error ||
+            (rawText && rawText.trim() ? rawText.trim().slice(0, 160) : "");
           throw new Error(
-            json?.message || `Could not update order (HTTP ${res.status}).`,
+            detail
+              ? `${detail} (HTTP ${res.status})`
+              : `Could not update order (HTTP ${res.status}).`,
           );
         }
 
+        const trk = json?.data?.tracking_no ? ` · Tracking: ${json.data.tracking_no}` : "";
         setPushBanner(
           isApprove
-            ? `Order ${orderNo}: Approved and sent to Deliveries.`
+            ? `Order ${orderNo}: Approved and sent to Deliveries${trk}.`
             : `Order ${orderNo}: Marked as Not Approved in Orders.`,
         );
         setRefreshKey((k) => k + 1);
