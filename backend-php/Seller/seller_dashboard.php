@@ -1,6 +1,25 @@
 <?php
 declare(strict_types=1);
 
+ob_start();
+register_shutdown_function(static function (): void {
+    $err = error_get_last();
+    if ($err !== null && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store');
+        }
+        echo json_encode([
+            'success' => false,
+            'message' => $err['message'] . ' in ' . basename((string) $err['file']) . ':' . (int) $err['line'],
+        ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+});
+
 require_once __DIR__ . '/../database.php';
 require_once __DIR__ . '/../Auth.php';
 
@@ -9,7 +28,12 @@ header('Cache-Control: no-store');
 
 function dashRespond(int $status, array $body): never
 {
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
     http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
     echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
