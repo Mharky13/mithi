@@ -205,19 +205,30 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
 
 $sessions = new SessionManager();
 $sessions->start();
+
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+$rawBody = file_get_contents('php://input');
+$decodedBody = json_decode($rawBody ?: '', true);
+$requestBody = is_array($decodedBody) ? $decodedBody : $_POST;
+
+if (empty($_SESSION['user_id'])) {
+    $fallbackToken = $requestBody['auth_token']
+        ?? $requestBody['token']
+        ?? ($_GET['auth_token'] ?? $_GET['token'] ?? null);
+    $tokenUser = $sessions->verifyTokenString(is_string($fallbackToken) ? $fallbackToken : null);
+    if ($tokenUser !== null) {
+        $_SESSION['user_id'] = $tokenUser['user_id'];
+        $_SESSION['user_role'] = $tokenUser['user_role'];
+    }
+}
+
 $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
 if ($userId === false || $userId === null || $userId <= 0) {
     dashRespond(401, ['success' => false, 'message' => 'Please log in first.']);
 }
 
-$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-
 if ($method === 'POST') {
-    $rawBody = file_get_contents('php://input');
-    $input = json_decode($rawBody ?: '', true);
-    if (!is_array($input)) {
-        $input = $_POST;
-    }
+    $input = $requestBody;
 
     $action = trim((string) ($input['action'] ?? $_GET['action'] ?? ''));
     $orderRef = trim((string) ($input['order_no'] ?? $input['order_id'] ?? ''));
