@@ -27,14 +27,67 @@ function nextDeliveryId(PDO $pdo, string $table): int
     return (int) ($stmt ? $stmt->fetchColumn() : 1);
 }
 
+function saveRefundEvidenceImage(array $file): ?string
+{
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+    if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+        deliveryRespond(400, ['success' => false, 'message' => 'Failed to upload refund image.', 'data' => []]);
+    }
+
+    $maxBytes = 5 * 1024 * 1024; // 5 MB
+    $size = (int) ($file['size'] ?? 0);
+    if ($size <= 0 || $size > $maxBytes) {
+        deliveryRespond(422, ['success' => false, 'message' => 'Refund image must be 5 MB or smaller.', 'data' => []]);
+    }
+
+    $tmpName = (string) ($file['tmp_name'] ?? '');
+    if ($tmpName === '' || !is_uploaded_file($tmpName)) {
+        deliveryRespond(400, ['success' => false, 'message' => 'Invalid uploaded file.', 'data' => []]);
+    }
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = (string) $finfo->file($tmpName);
+    $allowedMimes = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif',
+    ];
+    if (!isset($allowedMimes[$mime])) {
+        deliveryRespond(422, ['success' => false, 'message' => 'Only JPG, PNG, WebP, or GIF images are allowed.', 'data' => []]);
+    }
+
+    $uploadDir = __DIR__ . '/../uploads/refunds';
+    if (!is_dir($uploadDir) && !mkdir($uploadDir, 0775, true) && !is_dir($uploadDir)) {
+        deliveryRespond(500, ['success' => false, 'message' => 'Could not create refund upload folder.', 'data' => []]);
+    }
+
+    $fileName = 'refund_' . bin2hex(random_bytes(10)) . '.' . $allowedMimes[$mime];
+    $destPath = $uploadDir . '/' . $fileName;
+    if (!move_uploaded_file($tmpName, $destPath)) {
+        deliveryRespond(500, ['success' => false, 'message' => 'Could not save refund image.', 'data' => []]);
+    }
+
+    return '/uploads/refunds/' . $fileName;
+}
+
 try {
     $sessions = new SessionManager();
     $sessions->start();
 
     $rawInput = file_get_contents('php://input');
-    $input = json_decode($rawInput ?: '', true);
-    if (!is_array($input)) {
+    $contentType = strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? ''));
+    $isMultipart = str_contains($contentType, 'multipart/form-data');
+
+    if ($isMultipart) {
         $input = $_POST;
+    } else {
+        $input = json_decode($rawInput ?: '', true);
+        if (!is_array($input)) {
+            $input = $_POST;
+        }
     }
 
     if (empty($_SESSION['user_id'])) {
@@ -56,7 +109,11 @@ try {
     $pdo = Database::connect();
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-        if (!is_array($input) || ($rawInput !== '' && json_decode($rawInput, true) === null && empty($_POST))) {
+        if (
+            !$isMultipart
+            && !is_array($input)
+            && ($rawInput !== '' && json_decode($rawInput, true) === null && empty($_POST))
+        ) {
             deliveryRespond(400, ['success' => false, 'message' => 'Malformed JSON request.', 'data' => []]);
         }
         $action = is_string($input['action'] ?? null) ? trim($input['action']) : '';
@@ -72,6 +129,11 @@ try {
             $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
             if ($reason === '' || mb_strlen($reason) > 500) {
                 deliveryRespond(422, ['success' => false, 'message' => 'Enter a reason (up to 500 characters).', 'data' => []]);
+            }
+
+            $evidencePath = null;
+            if (isset($_FILES['image']) && is_array($_FILES['image'])) {
+                $evidencePath = saveRefundEvidenceImage($_FILES['image']);
             }
 
             try {
@@ -119,20 +181,41 @@ try {
                 $sellerOwnerId = (int) ($storeStmt->fetchColumn() ?: 0);
 
                 $reqId = nextDeliveryId($pdo, 'refund_requests');
-                $pdo->prepare("
-                    INSERT INTO refund_requests
-                        (id, payment_id, order_id, user_id, amount, reason, status, requested_at)
-                    VALUES
-                        (:id, :payment_id, :order_id, :user_id, :amount, :reason, 'pending', NOW())
-                ")->execute([
-                    'id'         => $reqId,
-                    'payment_id' => $paymentId,
-                    'order_id'   => $orderId,
-                    'user_id'    => (int) $userId,
-                    'amount'     => (float) $order['total'],
-                    'reason'     => $reason,
-                ]);
+                $refundCols = $pdo->query('SHOW COLUMNS FROM refund_requests')->fetchAll(PDO::FETCH_COLUMN);
+                $hasEvidenceCol = $evidencePath !== null && in_array('evidence_image', $refundCols, true);
 
+                if ($hasEvidenceCol) {
+                    $pdo->prepare("
+                        INSERT INTO refund_requests
+                            (id, payment_id, order_id, user_id, amount, reason, evidence_image, status, requested_at)
+                        VALUES
+                            (:id, :payment_id, :order_id, :user_id, :amount, :reason, :evidence_image, 'pending', NOW())
+                    ")->execute([
+                        'id'             => $reqId,
+                        'payment_id'     => $paymentId,
+                        'order_id'       => $orderId,
+                        'user_id'        => (int) $userId,
+                        'amount'         => (float) $order['total'],
+                        'reason'         => $reason,
+                        'evidence_image' => $evidencePath,
+                    ]);
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO refund_requests
+                            (id, payment_id, order_id, user_id, amount, reason, status, requested_at)
+                        VALUES
+                            (:id, :payment_id, :order_id, :user_id, :amount, :reason, 'pending', NOW())
+                    ")->execute([
+                        'id'         => $reqId,
+                        'payment_id' => $paymentId,
+                        'order_id'   => $orderId,
+                        'user_id'    => (int) $userId,
+                        'amount'     => (float) $order['total'],
+                        'reason'     => $reason,
+                    ]);
+                }
+
+                $historyNote = 'Customer requested refund: ' . $reason . ($evidencePath ? " [Photo: {$evidencePath}]" : '');
                 $historyId = nextDeliveryId($pdo, 'order_status_history');
                 $pdo->prepare("
                     INSERT INTO order_status_history (id, order_id, status, note)
@@ -140,15 +223,19 @@ try {
                 ")->execute([
                     'id'       => $historyId,
                     'order_id' => $orderId,
-                    'note'     => 'Customer requested refund: ' . $reason,
+                    'note'     => $historyNote,
                 ]);
 
                 if ($sellerOwnerId > 0 && class_exists('\App\SellerNotifications\SellerNotificationService')) {
+                    $notifContent = 'Customer requested ₱' . number_format((float) $order['total'], 2)
+                        . ' refund for order ' . $order['order_no']
+                        . '. Reason: ' . $reason
+                        . ($evidencePath ? ' | Evidence: ' . $evidencePath : '');
                     $notifService = new \App\SellerNotifications\SellerNotificationService($pdo);
                     $notifService->createNotification(
                         $sellerOwnerId,
                         'refund_request',
-                        'Customer requested ₱' . number_format((float) $order['total'], 2) . ' refund for order ' . $order['order_no'] . '. Reason: ' . $reason,
+                        $notifContent,
                         (string) $order['order_no']
                     );
                 }
@@ -164,7 +251,12 @@ try {
             deliveryRespond(200, [
                 'success' => true,
                 'message' => 'Refund request sent to seller for approval.',
-                'data'    => ['refund_request_id' => $reqId, 'order_no' => $orderNo, 'status' => 'pending'],
+                'data'    => [
+                    'refund_request_id' => $reqId,
+                    'order_no'          => $orderNo,
+                    'status'            => 'pending',
+                    'evidence_image'    => $evidencePath,
+                ],
             ]);
         }
 

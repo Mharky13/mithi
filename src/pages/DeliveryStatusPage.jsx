@@ -40,6 +40,18 @@ function readAuthToken() {
   }
 }
 
+async function parseJsonSafely(res) {
+  const text = await res.text();
+  if (!text || !text.trim()) {
+    throw new Error(`Server returned an empty response (HTTP ${res.status}).`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Invalid server response (HTTP ${res.status}): ${text.slice(0, 120)}`);
+  }
+}
+
 function readGeoCache() {
   try {
     return JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}');
@@ -282,11 +294,30 @@ export default function DeliveryStatusPage() {
   const [confirmingId, setConfirmingId] = useState(null);
   const [refundOpenId, setRefundOpenId] = useState(null);
   const [refundReason, setRefundReason] = useState('');
+  const [refundFile, setRefundFile] = useState(null);
+  const [refundPreviewUrl, setRefundPreviewUrl] = useState('');
   const [requestingRefundId, setRequestingRefundId] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [openMapIds, setOpenMapIds] = useState({});
   const prevStatusRef = useRef({});
+
+  useEffect(() => {
+    if (!refundFile) {
+      setRefundPreviewUrl('');
+      return undefined;
+    }
+    const objectUrl = URL.createObjectURL(refundFile);
+    setRefundPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [refundFile]);
+
+  function resetRefundForm() {
+    setRefundOpenId(null);
+    setRefundReason('');
+    setRefundFile(null);
+    setRefundPreviewUrl('');
+  }
 
   function loadOrders(isBackground = false) {
     return deliveryApi.list()
@@ -367,7 +398,7 @@ export default function DeliveryStatusPage() {
           ...(token ? { auth_token: token } : {}),
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafely(res);
       if (!res.ok || !json.success) {
         throw new Error(json.message || 'Could not confirm order receipt.');
       }
@@ -390,34 +421,38 @@ export default function DeliveryStatusPage() {
     setRequestingRefundId(order.id);
     try {
       const token = readAuthToken();
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = {};
       if (token) headers.Authorization = `Bearer ${token}`;
+
+      const formData = new FormData();
+      formData.append('action', 'request_refund');
+      formData.append('order_no', order.order_no);
+      formData.append('reason', cleanReason);
+      if (token) formData.append('auth_token', token);
+      if (refundFile) formData.append('image', refundFile);
 
       const res = await fetch('/api/delivery_status.php', {
         method: 'POST',
         headers,
         credentials: 'include',
-        body: JSON.stringify({
-          action: 'request_refund',
-          order_no: order.order_no,
-          reason: cleanReason,
-          ...(token ? { auth_token: token } : {}),
-        }),
+        body: formData,
       });
-      const json = await res.json();
+      const json = await parseJsonSafely(res);
       if (!res.ok || !json.success) {
+        if (res.status === 401) {
+          setAuthRequired(true);
+          return;
+        }
         throw new Error(json.message || 'Could not submit refund request.');
       }
       await loadOrders();
-      setRefundOpenId(null);
-      setRefundReason('');
+      resetRefundForm();
       setToast({
         message: json.message || 'Refund request sent to the seller for approval.',
         type: 'success',
       });
     } catch (err) {
-      if (err.status === 401) setAuthRequired(true);
-      else setToast({ message: err.message, type: 'error' });
+      setToast({ message: err.message, type: 'error' });
     } finally {
       setRequestingRefundId(null);
     }
@@ -799,6 +834,44 @@ export default function DeliveryStatusPage() {
                           className="custom-input"
                           style={{ width: '100%', fontSize: 13, padding: '8px 12px', marginBottom: 10 }}
                         />
+
+                        <div style={{ marginBottom: 10 }}>
+                          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--slate-d)', marginBottom: 6 }}>
+                            Attach photo proof (optional, max 5 MB)
+                          </label>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            onChange={e => setRefundFile(e.target.files?.[0] || null)}
+                            style={{ fontSize: 12.5, color: 'var(--slate-d)' }}
+                          />
+                          {refundPreviewUrl && (
+                            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <img
+                                src={refundPreviewUrl}
+                                alt="Refund proof preview"
+                                style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8, border: '1px solid #e2d5be' }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setRefundFile(null)}
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  padding: '4px 10px',
+                                  borderRadius: 999,
+                                  border: '1px solid #e2d5be',
+                                  background: '#fff',
+                                  color: 'var(--slate)',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Remove photo
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <button
                             type="button"
@@ -819,10 +892,7 @@ export default function DeliveryStatusPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setRefundOpenId(null);
-                              setRefundReason('');
-                            }}
+                            onClick={resetRefundForm}
                             style={{
                               padding: '8px 18px',
                               background: '#f0eade',
@@ -845,6 +915,8 @@ export default function DeliveryStatusPage() {
                           onClick={() => {
                             setRefundOpenId(order.id);
                             setRefundReason('');
+                            setRefundFile(null);
+                            setRefundPreviewUrl('');
                           }}
                           style={{
                             background: '#fff',
