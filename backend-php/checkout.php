@@ -491,34 +491,36 @@ final class CheckoutProcessor
                 throw new CheckoutRejected('Your cart is empty.');
             }
 
+            if ($cartItemIds === null) {
+                throw new CheckoutRejected('Select the specific cart items to check out.');
+            }
+
             $items = $cartItems;
             $isPartialCheckout = false;
             $selectedIds = [];
-            if ($cartItemIds !== null) {
-                foreach ($cartItemIds as $value) {
-                    if (!is_int($value) && !is_string($value)) {
-                        throw new CheckoutRejected('The selected cart items are invalid.');
-                    }
-                    $id = filter_var($value, FILTER_VALIDATE_INT);
-                    if ($id === false || $id <= 0) {
-                        throw new CheckoutRejected('The selected cart items are invalid.');
-                    }
-                    $selectedIds[(int) $id] = (int) $id;
+            foreach ($cartItemIds as $value) {
+                if (!is_int($value) && !is_string($value)) {
+                    throw new CheckoutRejected('The selected cart items are invalid.');
                 }
-                if ($selectedIds === []) {
-                    throw new CheckoutRejected('Select at least one item to check out.');
+                $id = filter_var($value, FILTER_VALIDATE_INT);
+                if ($id === false || $id <= 0) {
+                    throw new CheckoutRejected('The selected cart items are invalid.');
                 }
-
-                $selectedSet = array_fill_keys(array_keys($selectedIds), true);
-                $items = array_values(array_filter(
-                    $cartItems,
-                    static fn(array $item): bool => isset($selectedSet[(int) $item['cart_item_id']])
-                ));
-                if (count($items) !== count($selectedIds)) {
-                    throw new CheckoutRejected('One or more selected items are no longer in your cart.');
-                }
-                $isPartialCheckout = count($items) < count($cartItems);
+                $selectedIds[(int) $id] = (int) $id;
             }
+            if ($selectedIds === []) {
+                throw new CheckoutRejected('Select at least one item to check out.');
+            }
+
+            $selectedSet = array_fill_keys(array_keys($selectedIds), true);
+            $items = array_values(array_filter(
+                $cartItems,
+                static fn(array $item): bool => isset($selectedSet[(int) $item['cart_item_id']])
+            ));
+            if (count($items) !== count($selectedIds)) {
+                throw new CheckoutRejected('One or more selected items are no longer in your cart.');
+            }
+            $isPartialCheckout = count($items) < count($cartItems);
 
             $subtotal = 0.0;
             foreach ($items as &$item) {

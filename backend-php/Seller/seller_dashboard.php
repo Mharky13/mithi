@@ -14,6 +14,12 @@ function dashRespond(int $status, array $body): never
     exit;
 }
 
+function dashNextId(PDO $db, string $table): int
+{
+    $stmt = $db->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
+    return (int) ($stmt ? $stmt->fetchColumn() : 1);
+}
+
 function dashResolveOrderStatus(PDO $db, array $candidates): string
 {
     $col = $db->query("SHOW COLUMNS FROM orders LIKE 'status'")->fetch();
@@ -50,7 +56,11 @@ function dashUpsertDelivery(
     $check->execute(['order_id' => $orderId]);
     $existingId = (int) $check->fetchColumn();
 
+    $delCols = $db->query('SHOW COLUMNS FROM deliveries')->fetchAll(PDO::FETCH_COLUMN);
+    $hasUpdatedAt = in_array('updated_at', $delCols, true);
+
     if ($existingId > 0) {
+        $updatedSql = $hasUpdatedAt ? ', updated_at = NOW()' : '';
         $stmt = $db->prepare("
             UPDATE deliveries
             SET status = :status,
@@ -63,8 +73,8 @@ function dashUpsertDelivery(
                 delivered_at = CASE
                     WHEN :status_del = 'delivered' AND delivered_at IS NULL THEN NOW()
                     ELSE delivered_at
-                END,
-                updated_at = NOW()
+                END
+                {$updatedSql}
             WHERE id = :id
         ");
         $stmt->execute([
@@ -78,19 +88,25 @@ function dashUpsertDelivery(
         return $existingId;
     }
 
+    $nextId = dashNextId($db, 'deliveries');
+    $updatedCol = $hasUpdatedAt ? ', updated_at' : '';
+    $updatedVal = $hasUpdatedAt ? ', NOW()' : '';
+
     $insert = $db->prepare("
-        INSERT INTO deliveries (order_id, carrier, tracking_no, status, shipped_at, delivered_at, updated_at)
+        INSERT INTO deliveries (id, order_id, carrier, tracking_no, status, shipped_at, delivered_at{$updatedCol})
         VALUES (
+            :id,
             :order_id,
             :carrier,
             :tracking_no,
             :status,
             CASE WHEN :status_ship IN ('shipped', 'in_transit', 'out_for_delivery') THEN NOW() ELSE NULL END,
-            CASE WHEN :status_del = 'delivered' THEN NOW() ELSE NULL END,
-            NOW()
+            CASE WHEN :status_del = 'delivered' THEN NOW() ELSE NULL END
+            {$updatedVal}
         )
     ");
     $insert->execute([
+        'id'          => $nextId,
         'order_id'    => $orderId,
         'carrier'     => $cleanCarrier,
         'tracking_no' => $cleanTracking,
@@ -99,7 +115,7 @@ function dashUpsertDelivery(
         'status_del'  => $deliveryStatus,
     ]);
 
-    return (int) $db->lastInsertId();
+    return $nextId;
 }
 
 function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): void
@@ -110,25 +126,40 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
     }
 
     $cols = $db->query('SHOW COLUMNS FROM order_status_history')->fetchAll(PDO::FETCH_COLUMN);
-    $hasNotes = in_array('notes', $cols, true);
+    $hasId = in_array('id', $cols, true);
+    $noteCol = in_array('note', $cols, true) ? 'note' : (in_array('notes', $cols, true) ? 'notes' : null);
     $hasCreatedAt = in_array('created_at', $cols, true);
 
-    if ($hasNotes && $hasCreatedAt) {
-        $stmt = $db->prepare(
-            'INSERT INTO order_status_history (order_id, status, notes, created_at) VALUES (:order_id, :status, :notes, NOW())'
-        );
-        $stmt->execute(['order_id' => $orderId, 'status' => $status, 'notes' => $notes]);
-    } elseif ($hasNotes) {
-        $stmt = $db->prepare(
-            'INSERT INTO order_status_history (order_id, status, notes) VALUES (:order_id, :status, :notes)'
-        );
-        $stmt->execute(['order_id' => $orderId, 'status' => $status, 'notes' => $notes]);
-    } else {
-        $stmt = $db->prepare(
-            'INSERT INTO order_status_history (order_id, status) VALUES (:order_id, :status)'
-        );
-        $stmt->execute(['order_id' => $orderId, 'status' => $status]);
+    $columns = [];
+    $placeholders = [];
+    $params = ['order_id' => $orderId, 'status' => $status];
+
+    if ($hasId) {
+        $columns[] = 'id';
+        $placeholders[] = ':id';
+        $params['id'] = dashNextId($db, 'order_status_history');
     }
+
+    $columns[] = 'order_id';
+    $placeholders[] = ':order_id';
+    $columns[] = 'status';
+    $placeholders[] = ':status';
+
+    if ($noteCol !== null) {
+        $columns[] = $noteCol;
+        $placeholders[] = ':note_val';
+        $params['note_val'] = $notes;
+    }
+
+    if ($hasCreatedAt) {
+        $columns[] = 'created_at';
+        $placeholders[] = 'NOW()';
+    }
+
+    $stmt = $db->prepare(
+        'INSERT INTO order_status_history (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')'
+    );
+    $stmt->execute($params);
 }
 
 $sessions = new SessionManager();
@@ -192,13 +223,15 @@ if ($method === 'POST') {
         $carrier = isset($input['carrier']) && trim((string) $input['carrier']) !== ''
             ? trim((string) $input['carrier'])
             : null;
+        $orderCols = $db->query('SHOW COLUMNS FROM orders')->fetchAll(PDO::FETCH_COLUMN);
+        $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
 
         if ($action === 'approve_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['processing', 'approved', 'pending']);
+            $orderStatus = dashResolveOrderStatus($db, ['processing', 'to_ship', 'approved', 'pending']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
 
             $db->beginTransaction();
-            $db->prepare('UPDATE orders SET status = :status WHERE id = :id')
+            $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             $deliveryId = dashUpsertDelivery($db, $orderId, 'preparing', $carrier);
             dashLogHistory($db, $orderId, $orderStatus, $note);
@@ -218,11 +251,11 @@ if ($method === 'POST') {
         }
 
         if ($action === 'reject_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['not_approved', 'rejected', 'cancelled', 'pending']);
+            $orderStatus = dashResolveOrderStatus($db, ['not_approved', 'rejected', 'cancelled', 'canceled', 'pending']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
 
             $db->beginTransaction();
-            $db->prepare('UPDATE orders SET status = :status WHERE id = :id')
+            $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
 
             $delStmt = $db->prepare('SELECT id, status FROM deliveries WHERE order_id = :order_id LIMIT 1');
@@ -233,7 +266,7 @@ if ($method === 'POST') {
                     $db->prepare('DELETE FROM deliveries WHERE id = :id')
                         ->execute(['id' => (int) $delivery['id']]);
                 } else {
-                    $db->prepare("UPDATE deliveries SET status = 'cancelled', updated_at = NOW() WHERE id = :id")
+                    $db->prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = :id")
                         ->execute(['id' => (int) $delivery['id']]);
                 }
             }
@@ -261,7 +294,7 @@ if ($method === 'POST') {
             }
 
             $mappedOrderStatus = match ($deliveryStatus) {
-                'preparing'        => dashResolveOrderStatus($db, ['processing', 'approved', 'pending']),
+                'preparing'        => dashResolveOrderStatus($db, ['processing', 'to_ship', 'approved', 'pending']),
                 'shipped',
                 'in_transit',
                 'out_for_delivery' => dashResolveOrderStatus($db, ['shipped', 'to_ship', 'processing']),
@@ -277,7 +310,7 @@ if ($method === 'POST') {
                 $carrier,
                 isset($input['tracking_no']) ? (string) $input['tracking_no'] : null
             );
-            $db->prepare('UPDATE orders SET status = :status WHERE id = :id')
+            $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $mappedOrderStatus, 'id' => $orderId]);
             dashLogHistory(
                 $db,
@@ -306,7 +339,7 @@ if ($method === 'POST') {
             $db->rollBack();
         }
         error_log('Seller dashboard POST error: ' . $error->getMessage());
-        dashRespond(500, ['success' => false, 'message' => 'Could not update order or delivery.']);
+        dashRespond(500, ['success' => false, 'message' => 'Could not update order or delivery: ' . $error->getMessage()]);
     }
 }
 
