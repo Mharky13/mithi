@@ -63,6 +63,7 @@ async function geocodePlace(placeQuery) {
     if (!Array.isArray(data) || data.length === 0) return null;
 
     const coords = { lat: Number(data[0].lat), lon: Number(data[0].lon) };
+    if (!Number.isFinite(coords.lat) || !Number.isFinite(coords.lon)) return null;
     try {
       cache[key] = coords;
       localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache));
@@ -139,8 +140,12 @@ function LiveRouteMap({ order }) {
 
       if (cancelled || !mapContainerRef.current) return;
 
-      const start = oCoords || dCoords || liveCoords;
-      const end = dCoords || oCoords || liveCoords;
+      const validLive =
+        liveCoords && Number.isFinite(liveCoords.lat) && Number.isFinite(liveCoords.lon)
+          ? liveCoords
+          : null;
+      const start = oCoords || dCoords || validLive;
+      const end = dCoords || oCoords || validLive;
       if (!start || !end) {
         setStatusText('Map coordinates unavailable for this address.');
         return;
@@ -170,10 +175,15 @@ function LiveRouteMap({ order }) {
         maxZoom: 19,
       }).addTo(map);
 
-      const linePoints = road?.latLngs || [
+      const linePoints = (road?.latLngs || [
         [start.lat, start.lon],
         [end.lat, end.lon],
-      ];
+      ]).filter(([lat, lon]) => Number.isFinite(lat) && Number.isFinite(lon));
+
+      if (linePoints.length === 0) {
+        setStatusText('Map coordinates unavailable for this address.');
+        return;
+      }
 
       const routeLine = L.polyline(linePoints, {
         color: '#ea580c',
@@ -195,8 +205,8 @@ function LiveRouteMap({ order }) {
       }
 
       let riderPos;
-      if (liveCoords && Number.isFinite(liveCoords.lat) && Number.isFinite(liveCoords.lon)) {
-        riderPos = [liveCoords.lat, liveCoords.lon];
+      if (validLive) {
+        riderPos = [validLive.lat, validLive.lon];
       } else {
         const progress = normalizedStatus === 'out_for_delivery' ? 0.85 : normalizedStatus === 'shipped' ? 0.5 : 0.1;
         const pointIdx = Math.min(linePoints.length - 1, Math.floor((linePoints.length - 1) * progress));
@@ -210,7 +220,11 @@ function LiveRouteMap({ order }) {
           `${normalizedStatus === 'out_for_delivery' ? 'Arriving soon' : normalizedStatus === 'shipped' ? 'In transit' : 'Preparing at seller'}`
         );
 
-      map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+      try {
+        map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+      } catch {
+        map.setView(riderPos, 13);
+      }
     }
 
     renderLeafletMap();
@@ -266,6 +280,9 @@ export default function DeliveryStatusPage() {
   const [cancelOpenId, setCancelOpenId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
+  const [refundOpenId, setRefundOpenId] = useState(null);
+  const [refundReason, setRefundReason] = useState('');
+  const [requestingRefundId, setRequestingRefundId] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [openMapIds, setOpenMapIds] = useState({});
@@ -360,6 +377,49 @@ export default function DeliveryStatusPage() {
       setToast({ message: err.message, type: 'error' });
     } finally {
       setConfirmingId(null);
+    }
+  }
+
+  async function handleRequestRefund(order) {
+    const cleanReason = refundReason.trim();
+    if (!cleanReason) {
+      setToast({ message: 'Please enter a reason for your refund request.', type: 'error' });
+      return;
+    }
+
+    setRequestingRefundId(order.id);
+    try {
+      const token = readAuthToken();
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetch('/api/delivery_status.php', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'request_refund',
+          order_no: order.order_no,
+          reason: cleanReason,
+          ...(token ? { auth_token: token } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Could not submit refund request.');
+      }
+      await loadOrders();
+      setRefundOpenId(null);
+      setRefundReason('');
+      setToast({
+        message: json.message || 'Refund request sent to the seller for approval.',
+        type: 'success',
+      });
+    } catch (err) {
+      if (err.status === 401) setAuthRequired(true);
+      else setToast({ message: err.message, type: 'error' });
+    } finally {
+      setRequestingRefundId(null);
     }
   }
 
@@ -720,6 +780,87 @@ export default function DeliveryStatusPage() {
                     >
                       {confirmingId === order.id ? 'Confirming…' : '✓ Order Received'}
                     </button>
+                  </div>
+                )}
+
+                {normStatus === 'delivered' && (
+                  <div style={{ marginTop: 16 }}>
+                    {refundOpenId === order.id ? (
+                      <div style={{ background: '#fbf9f4', border: '1px solid #f0eade', borderRadius: 12, padding: 14 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--slate-d)', marginBottom: 8 }}>
+                          Request a refund ({peso(order.total)})
+                        </div>
+                        <input
+                          type="text"
+                          value={refundReason}
+                          onChange={e => setRefundReason(e.target.value)}
+                          placeholder="Reason for refund (e.g., damaged item, wrong variation)…"
+                          maxLength={500}
+                          className="custom-input"
+                          style={{ width: '100%', fontSize: 13, padding: '8px 12px', marginBottom: 10 }}
+                        />
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            disabled={requestingRefundId === order.id}
+                            onClick={() => handleRequestRefund(order)}
+                            style={{
+                              background: 'var(--orange)',
+                              color: '#fff',
+                              border: 0,
+                              fontWeight: 700,
+                              fontSize: 13,
+                              padding: '8px 18px',
+                              borderRadius: 999,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {requestingRefundId === order.id ? 'Submitting…' : 'Submit Refund Request'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRefundOpenId(null);
+                              setRefundReason('');
+                            }}
+                            style={{
+                              padding: '8px 18px',
+                              background: '#f0eade',
+                              border: 0,
+                              borderRadius: 999,
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: 'var(--slate)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRefundOpenId(order.id);
+                            setRefundReason('');
+                          }}
+                          style={{
+                            background: '#fff',
+                            border: '1px solid var(--orange)',
+                            color: 'var(--orange-d)',
+                            fontWeight: 700,
+                            fontSize: 13,
+                            padding: '8px 18px',
+                            borderRadius: 999,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Request Refund
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 

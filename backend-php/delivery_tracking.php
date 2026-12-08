@@ -4,6 +4,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/Auth.php';
 
+$sellerNotifServicePath = __DIR__ . '/Seller/Seller_Notificationservices.php';
+if (!is_file($sellerNotifServicePath)) {
+    $sellerNotifServicePath = __DIR__ . '/../Seller/Seller_Notificationservices.php';
+}
+if (is_file($sellerNotifServicePath)) {
+    require_once $sellerNotifServicePath;
+}
+
 function deliveryRespond(int $status, array $body): never
 {
     http_response_code($status);
@@ -52,12 +60,112 @@ try {
             deliveryRespond(400, ['success' => false, 'message' => 'Malformed JSON request.', 'data' => []]);
         }
         $action = is_string($input['action'] ?? null) ? trim($input['action']) : '';
-        if (!in_array($action, ['cancel', 'confirm_received'], true)) {
+        if (!in_array($action, ['cancel', 'confirm_received', 'request_refund'], true)) {
             deliveryRespond(400, ['success' => false, 'message' => 'Unsupported delivery action.', 'data' => []]);
         }
         $orderNo = is_string($input['order_no'] ?? null) ? trim($input['order_no']) : '';
         if ($orderNo === '') {
             deliveryRespond(422, ['success' => false, 'message' => 'Choose an order first.', 'data' => []]);
+        }
+
+        if ($action === 'request_refund') {
+            $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
+            if ($reason === '' || mb_strlen($reason) > 500) {
+                deliveryRespond(422, ['success' => false, 'message' => 'Enter a reason (up to 500 characters).', 'data' => []]);
+            }
+
+            try {
+                $pdo->beginTransaction();
+
+                $find = $pdo->prepare(
+                    'SELECT id, order_no, status, total FROM orders WHERE order_no = :order_no AND user_id = :user_id LIMIT 1 FOR UPDATE'
+                );
+                $find->execute(['order_no' => $orderNo, 'user_id' => (int) $userId]);
+                $order = $find->fetch();
+                if (!$order) {
+                    $pdo->rollBack();
+                    deliveryRespond(404, ['success' => false, 'message' => 'Order not found.', 'data' => []]);
+                }
+                if (strtolower((string) ($order['status'] ?? '')) !== 'delivered') {
+                    $pdo->rollBack();
+                    deliveryRespond(409, ['success' => false, 'message' => 'Refunds can only be requested after delivery.', 'data' => []]);
+                }
+
+                $orderId = (int) $order['id'];
+                $existing = $pdo->prepare(
+                    "SELECT id, status FROM refund_requests
+                     WHERE order_id = :order_id AND status IN ('pending', 'approved', 'completed')
+                     LIMIT 1"
+                );
+                $existing->execute(['order_id' => $orderId]);
+                if ($existing->fetch()) {
+                    $pdo->rollBack();
+                    deliveryRespond(409, ['success' => false, 'message' => 'A refund request already exists for this order.', 'data' => []]);
+                }
+
+                $payStmt = $pdo->prepare('SELECT id FROM payments WHERE order_id = :order_id ORDER BY id DESC LIMIT 1');
+                $payStmt->execute(['order_id' => $orderId]);
+                $paymentId = (int) ($payStmt->fetchColumn() ?: 0);
+
+                $storeStmt = $pdo->prepare("
+                    SELECT DISTINCT s.owner_id
+                    FROM order_items oi
+                    INNER JOIN products p ON p.id = oi.product_id
+                    INNER JOIN stores s ON s.id = p.store_id
+                    WHERE oi.order_id = :order_id
+                    LIMIT 1
+                ");
+                $storeStmt->execute(['order_id' => $orderId]);
+                $sellerOwnerId = (int) ($storeStmt->fetchColumn() ?: 0);
+
+                $reqId = nextDeliveryId($pdo, 'refund_requests');
+                $pdo->prepare("
+                    INSERT INTO refund_requests
+                        (id, payment_id, order_id, user_id, amount, reason, status, requested_at)
+                    VALUES
+                        (:id, :payment_id, :order_id, :user_id, :amount, :reason, 'pending', NOW())
+                ")->execute([
+                    'id'         => $reqId,
+                    'payment_id' => $paymentId,
+                    'order_id'   => $orderId,
+                    'user_id'    => (int) $userId,
+                    'amount'     => (float) $order['total'],
+                    'reason'     => $reason,
+                ]);
+
+                $historyId = nextDeliveryId($pdo, 'order_status_history');
+                $pdo->prepare("
+                    INSERT INTO order_status_history (id, order_id, status, note)
+                    VALUES (:id, :order_id, 'refund_requested', :note)
+                ")->execute([
+                    'id'       => $historyId,
+                    'order_id' => $orderId,
+                    'note'     => 'Customer requested refund: ' . $reason,
+                ]);
+
+                if ($sellerOwnerId > 0 && class_exists('\App\SellerNotifications\SellerNotificationService')) {
+                    $notifService = new \App\SellerNotifications\SellerNotificationService($pdo);
+                    $notifService->createNotification(
+                        $sellerOwnerId,
+                        'refund_request',
+                        'Customer requested ₱' . number_format((float) $order['total'], 2) . ' refund for order ' . $order['order_no'] . '. Reason: ' . $reason,
+                        (string) $order['order_no']
+                    );
+                }
+
+                $pdo->commit();
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $error;
+            }
+
+            deliveryRespond(200, [
+                'success' => true,
+                'message' => 'Refund request sent to seller for approval.',
+                'data'    => ['refund_request_id' => $reqId, 'order_no' => $orderNo, 'status' => 'pending'],
+            ]);
         }
 
         if ($action === 'confirm_received') {
