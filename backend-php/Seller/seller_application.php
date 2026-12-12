@@ -1055,7 +1055,13 @@ final class SellerApplicationService
             $trimmed = is_string($raw) ? trim($raw) : '';
             if ($trimmed === '') {
                 if ($isDeferred) {
-                    $validated[$key] = $key === 'store_name' ? 'Pending Store Name' : null;
+                    if ($key === 'store_name') {
+                        $validated[$key] = 'Pending Store Name';
+                    } elseif ($key === 'address') {
+                        $validated[$key] = 'Pending Business Address';
+                    } else {
+                        $validated[$key] = null;
+                    }
                     continue;
                 }
                 throw new SellerApplicationApiException(422, "{$label} is required.");
