@@ -700,7 +700,7 @@ final class SellerApplicationService
         $user['user_Role'] = strtolower(trim((string) $user['user_Role']));
 
         $latestApp = $this->applications->findLatestForUser($userId);
-        if ($latestApp !== null && $user['user_Role'] !== 'admin' && $latestApp['application_Status'] !== SellerApplicationStatus::APPROVED) {
+        if ($latestApp !== null && !in_array($user['user_Role'], ['admin', 'seller'], true) && $latestApp['application_Status'] !== SellerApplicationStatus::APPROVED) {
             $trial = $this->applications->computeTrialState($latestApp);
             if ($trial['isTrialExpired'] && $latestApp['application_Status'] !== SellerApplicationStatus::TRIAL_EXPIRED) {
                 $this->applications->expireTrialAndRevertUser($userId, (int) $latestApp['application_ID']);
@@ -761,14 +761,15 @@ final class SellerApplicationService
 
     public function submit(array $user, array $info, array $files): array
     {
-        if ($user['user_Role'] !== 'customer') {
-            throw new SellerApplicationApiException(403, 'Only customer accounts may apply to become a seller.');
+        $role = strtolower(trim((string) ($user['user_Role'] ?? '')));
+        if (!in_array($role, ['customer', 'seller'], true)) {
+            throw new SellerApplicationApiException(403, 'Only customer or seller accounts may submit a seller application.');
         }
 
         $existing = $this->applications->findLatestForUser((int) $user['user_ID']);
         $existingId = null;
         if ($existing !== null) {
-            if ($existing['application_Status'] === SellerApplicationStatus::APPROVED) {
+            if ($existing['application_Status'] === SellerApplicationStatus::APPROVED && $role !== 'seller') {
                 throw new SellerApplicationApiException(409, 'Your account is already an active seller.');
             }
             $existingId = (int) $existing['application_ID'];
@@ -846,7 +847,7 @@ final class SellerApplicationService
 
         return [
             'status' => $existingId === null ? 201 : 200,
-            'isApproved' => false,
+            'isApproved' => $role === 'seller',
             'hasSellerAccess' => true,
             'isTrialActive' => true,
             'trialEndsAt' => $trial['trialEndsAt'],
