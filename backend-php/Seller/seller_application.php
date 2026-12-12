@@ -32,20 +32,31 @@ final class SellerApplicationRepository
     {
     }
 
-    private function availableColumns(string $table = 'SELLER_APPLICATIONS'): array
-    {
-        $stmt = $this->database->query("SHOW COLUMNS FROM `{$table}`");
-        if ($stmt === false) {
-            return [];
-        }
-        return array_map('strtolower', $stmt->fetchAll(PDO::FETCH_COLUMN));
-    }
-
     private function tableExists(string $table): bool
     {
-        $stmt = $this->database->prepare('SHOW TABLES LIKE :table_name');
-        $stmt->execute(['table_name' => $table]);
-        return $stmt->fetchColumn() !== false;
+        try {
+            $stmt = $this->database->prepare('SHOW TABLES LIKE :table_name');
+            $stmt->execute(['table_name' => $table]);
+            return $stmt->fetchColumn() !== false;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function availableColumns(string $table = 'SELLER_APPLICATIONS'): array
+    {
+        if (!$this->tableExists($table)) {
+            return [];
+        }
+        try {
+            $stmt = $this->database->query("SHOW COLUMNS FROM `{$table}`");
+            if ($stmt === false) {
+                return [];
+            }
+            return array_map('strtolower', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     public function findLatestForUser(int $userId): ?array
@@ -314,6 +325,9 @@ final class SellerApplicationRepository
 
     public function deleteDocumentsForApplication(int $applicationId): void
     {
+        if (!$this->tableExists('SELLER_APPLICATION_DOCUMENTS')) {
+            return;
+        }
         $query = $this->database->prepare(
             'DELETE FROM SELLER_APPLICATION_DOCUMENTS WHERE application_ID = :application_id'
         );
@@ -322,6 +336,9 @@ final class SellerApplicationRepository
 
     public function saveDocument(int $applicationId, string $type, string $path): void
     {
+        if (!$this->tableExists('SELLER_APPLICATION_DOCUMENTS')) {
+            return;
+        }
         $query = $this->database->prepare(
             'INSERT INTO SELLER_APPLICATION_DOCUMENTS (application_ID, document_Type, file_Path) VALUES (:application_id, :document_type, :file_path)'
         );
@@ -334,6 +351,9 @@ final class SellerApplicationRepository
 
     public function documentsForApplication(int $applicationId): array
     {
+        if (!$this->tableExists('SELLER_APPLICATION_DOCUMENTS')) {
+            return [];
+        }
         $query = $this->database->prepare(
             'SELECT document_ID, document_Type FROM SELLER_APPLICATION_DOCUMENTS WHERE application_ID = :application_id ORDER BY document_ID'
         );
@@ -344,6 +364,9 @@ final class SellerApplicationRepository
 
     public function findDocument(int $applicationId, string $type): ?array
     {
+        if (!$this->tableExists('SELLER_APPLICATION_DOCUMENTS')) {
+            return null;
+        }
         $query = $this->database->prepare(
             'SELECT file_Path FROM SELLER_APPLICATION_DOCUMENTS WHERE application_ID = :application_id AND document_Type = :document_type LIMIT 1'
         );
@@ -386,6 +409,9 @@ final class SellerApplicationRepository
 
     public function logAudit(int $applicationId, int $adminId, string $action, ?string $reason): void
     {
+        if (!$this->tableExists('SELLER_APPLICATION_AUDIT_LOGS')) {
+            return;
+        }
         $query = $this->database->prepare(
             'INSERT INTO SELLER_APPLICATION_AUDIT_LOGS (application_ID, admin_ID, action, reason) VALUES (:application_id, :admin_id, :action, :reason)'
         );
@@ -406,8 +432,12 @@ final class SellerApplicationUserRepository
 
     private function tableColumns(string $table): array
     {
-        $statement = $this->database->query("SHOW COLUMNS FROM `{$table}`");
-        return $statement === false ? [] : $statement->fetchAll(PDO::FETCH_COLUMN);
+        try {
+            $statement = $this->database->query("SHOW COLUMNS FROM `{$table}`");
+            return $statement === false ? [] : $statement->fetchAll(PDO::FETCH_COLUMN);
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     public function findActiveUser(int $userId): ?array
@@ -966,14 +996,23 @@ final class SellerApplicationService
 
     private function notify(int $userId, string $title, string $message): void
     {
-        $query = $this->database->prepare(
-            'INSERT INTO NOTIFICATIONS (user_ID, notificationTitle, notificationMessage) VALUES (:user_id, :title, :message)'
-        );
-        $query->execute([
-            'user_id' => $userId,
-            'title' => $title,
-            'message' => $message,
-        ]);
+        try {
+            $stmt = $this->database->prepare('SHOW TABLES LIKE :t');
+            $stmt->execute(['t' => 'NOTIFICATIONS']);
+            if ($stmt->fetchColumn() === false) {
+                return;
+            }
+            $query = $this->database->prepare(
+                'INSERT INTO NOTIFICATIONS (user_ID, notificationTitle, notificationMessage) VALUES (:user_id, :title, :message)'
+            );
+            $query->execute([
+                'user_id' => $userId,
+                'title' => $title,
+                'message' => $message,
+            ]);
+        } catch (Throwable $e) {
+            error_log('Seller notification insert skipped/failed: ' . $e->getMessage());
+        }
     }
 }
 
@@ -1068,7 +1107,13 @@ final class SellerApplicationController
                 ...($error->details === [] ? [] : ['errors' => $error->details]),
             ], $error->httpStatus);
         } catch (Throwable $error) {
-            error_log('Seller applications API error: ' . $error->getMessage());
+            error_log(sprintf(
+                'Seller applications API error [%s]: %s in %s:%d',
+                $error::class,
+                $error->getMessage(),
+                $error->getFile(),
+                $error->getLine()
+            ));
             $this->sendJson([
                 'status' => 500,
                 'message' => 'The request could not be completed. Please try again later.',
