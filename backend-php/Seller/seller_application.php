@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
-
-require_once __DIR__ . '/database.php';
-require_once __DIR__ . '/Auth.php';
+require_once __DIR__ . '/../database.php';
+require_once __DIR__ . '/../Auth.php';
 
 final class SellerApplicationApiException extends RuntimeException
 {

@@ -65,7 +65,7 @@ const DEFAULT_BACKEND_URL = "https://mithi-kgae.onrender.com";
 const API_BASE = (
   (import.meta.env.VITE_API_BASE_URL || "").trim() || DEFAULT_BACKEND_URL
 ).replace(/\/+$/, "");
-const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/seller_application.php?action=submit`;
+const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/seller/seller_application.php?action=submit`;
 
 function saveVerificationState(status, message = "", extra = {}) {
   try {
