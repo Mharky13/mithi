@@ -1,33 +1,101 @@
 import { useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, Link, useLocation, useParams, useNavigate } from 'react-router-dom';
-import Navbar             from './components/shared/Navbar';
-import Footer             from './components/shared/Footer';
-import Toast              from './components/shared/Toast';
+import Navbar from './components/shared/Navbar';
+import Footer from './components/shared/Footer';
+import Toast from './components/shared/Toast';
+import DashboardOnlyGuard from './components/DashboardOnlyGuard';
 import { catalogApi, cartApi, authApi, stagePendingCart } from './api/auth';
-import mithiLogo           from './assets/shared/mithi-circlelogo.png';
-import LoginPage            from './pages/LoginPage';
-import HomePage             from './pages/HomePage';
-import VouchersPage         from './pages/VouchersPage';
-import RegionalFindsPage    from './pages/RegionalFindsPage';
-import CartPage             from './pages/CartPage';
+import mithiLogo from './assets/shared/mithi-circlelogo.png';
+import LoginPage from './pages/LoginPage';
+import HomePage from './pages/HomePage';
+import VouchersPage from './pages/VouchersPage';
+import RegionalFindsPage from './pages/RegionalFindsPage';
+import CartPage from './pages/CartPage';
 import CustomerProfilePage, { WishlistPage } from './pages/CustomerProfilePage';
-import CheckoutPage         from './pages/CheckoutPage';
-import DeliveryStatusPage   from './pages/DeliveryStatusPage';
-import PurchaseHistoryPage  from './pages/PurchaseHistoryPage';
-import NotificationsPage    from './pages/NotificationsPage';
-import LastViewedPage       from './pages/LastViewedPage';
+import CheckoutPage from './pages/CheckoutPage';
+import DeliveryStatusPage from './pages/DeliveryStatusPage';
+import PurchaseHistoryPage from './pages/PurchaseHistoryPage';
+import NotificationsPage from './pages/NotificationsPage';
+import LastViewedPage from './pages/LastViewedPage';
 import './seller/seller.css';
-import SellerLoginPage   from './seller-pages/pages/LoginPage';
-import SignupPage        from './seller-pages/pages/SignupPage';
-import ShopSetupPage     from './seller-pages/pages/ShopSetupPage';
-import BusinessInfoPage  from './seller-pages/pages/BusinessInfoPage';
-import DashboardPage     from './seller-pages/pages/DashboardPage';
+import SellerLoginPage from './seller-pages/pages/LoginPage';
+import SignupPage from './seller-pages/pages/SignupPage';
+import ShopSetupPage from './seller-pages/pages/ShopSetupPage';
+import BusinessInfoPage from './seller-pages/pages/BusinessInfoPage';
+import DashboardPage from './seller-pages/pages/DashboardPage';
 import StoreSettingsPage from './seller-pages/pages/StoreSettingsPage';
-import InventoryPage     from './seller-pages/pages/InventoryPage';
-import AddProductPage    from './seller-pages/pages/AddProductPage';
-import OrdersPage        from './seller-pages/pages/OrdersPage';
+import InventoryPage from './seller-pages/pages/InventoryPage';
+import AddProductPage from './seller-pages/pages/AddProductPage';
+import OrdersPage from './seller-pages/pages/OrdersPage';
 import SellerNotificationsPage from './seller-pages/pages/NotificationsPage';
-import ReportsPage       from './seller-pages/pages/ReportsPage';
+import ReportsPage from './seller-pages/pages/ReportsPage';
+
+const VERIFICATION_STORAGE_KEY = 'mithi_seller_verification';
+const BUSINESS_INFO_BLOCK_MESSAGE =
+  'You need to submit your business info before accessing other seller features.';
+
+function readSellerVerification() {
+  try {
+    const raw = localStorage.getItem(VERIFICATION_STORAGE_KEY);
+    if (!raw) return { status: 'none', message: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      status: parsed?.status || 'none',
+      message: parsed?.message || '',
+    };
+  } catch {
+    return { status: 'none', message: '' };
+  }
+}
+
+function SellerDeferredBanner({ children }) {
+  const { pathname } = useLocation();
+  const verification = readSellerVerification();
+  const isDeferred = verification.status === 'deferred';
+
+  return (
+    <>
+      {isDeferred && (
+        <div
+          role="alert"
+          data-seller-blocked="true"
+          data-current-route={pathname}
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 1050,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            padding: '12px 18px',
+            background: '#fff4e5',
+            borderBottom: '1px solid #f2c078',
+            color: '#7a3e00',
+            font: "600 13px/1.4 'Montserrat', sans-serif",
+          }}
+        >
+          <span>
+            🔒 <strong>Features blocked:</strong>{' '}
+            {verification.message || BUSINESS_INFO_BLOCK_MESSAGE}
+          </span>
+          <Link
+            to="/seller/onboarding/business"
+            style={{
+              color: '#9c4200',
+              fontWeight: 700,
+              textDecoration: 'underline',
+            }}
+          >
+            Submit business info
+          </Link>
+        </div>
+      )}
+      {children}
+    </>
+  );
+}
 
 const POLICIES = [
   {
@@ -1085,7 +1153,7 @@ function ProductDetailPage() {
       <main className="product-detail-page" style={{ maxWidth: 1200, margin: '32px auto', padding: '0 clamp(14px,3vw,40px) 60px' }}>
         {body}
       </main>
-            {cartModalOpen && product && (
+      {cartModalOpen && product && (
         <div
           onClick={() => !busy && setCartModalOpen(false)}
           style={{
@@ -1423,34 +1491,95 @@ export default function App() {
   return (
     <>
       <Routes>
-        <Route path="/"                 element={<HomePage />} />
-        <Route path="/home"             element={<HomePage />} />
-        <Route path="/login"            element={<LoginPage />} />
-        <Route path="/product/:id"      element={<ProductDetailPage />} />
-        <Route path="/shop/:id"         element={<ShopPage />} />
-        <Route path="/terms"            element={<TermsPage />} />
-        <Route path="/vouchers"         element={<VouchersPage />} />
-        <Route path="/regional-finds"   element={<RegionalFindsPage />} />
-        <Route path="/cart"             element={<CartPage />} />
-        <Route path="/checkout"         element={<CheckoutPage />} />
-        <Route path="/profile"          element={<CustomerProfilePage />} />
-        <Route path="/wishlist"         element={<WishlistPage />} />
-        <Route path="/delivery-status"  element={<DeliveryStatusPage />} />
+        <Route path="/" element={<HomePage />} />
+        <Route path="/home" element={<HomePage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/product/:id" element={<ProductDetailPage />} />
+        <Route path="/shop/:id" element={<ShopPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/vouchers" element={<VouchersPage />} />
+        <Route path="/regional-finds" element={<RegionalFindsPage />} />
+        <Route path="/cart" element={<CartPage />} />
+        <Route path="/checkout" element={<CheckoutPage />} />
+        <Route path="/profile" element={<CustomerProfilePage />} />
+        <Route path="/wishlist" element={<WishlistPage />} />
+        <Route path="/delivery-status" element={<DeliveryStatusPage />} />
         <Route path="/purchase-history" element={<PurchaseHistoryPage />} />
-        <Route path="/notifications"    element={<NotificationsPage />} />
-        <Route path="/last-viewed"      element={<LastViewedPage />} />
-        <Route path="/seller/login"            element={<SellerLoginPage />} />
-        <Route path="/seller/signup"           element={<SignupPage />} />
-        <Route path="/seller/onboarding/shop"  element={<ShopSetupPage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/last-viewed" element={<LastViewedPage />} />
+        <Route path="/seller/login" element={<SellerLoginPage />} />
+        <Route path="/seller/signup" element={<SignupPage />} />
+        <Route path="/seller/onboarding/shop" element={<ShopSetupPage />} />
         <Route path="/seller/onboarding/business" element={<BusinessInfoPage />} />
-        <Route path="/seller/dashboard"        element={<DashboardPage />} />
-        <Route path="/seller/store"            element={<StoreSettingsPage />} />
-        <Route path="/seller/products"         element={<InventoryPage />} />
-        <Route path="/seller/products/add"     element={<AddProductPage />} />
-        <Route path="/seller/orders"           element={<OrdersPage />} />
-        <Route path="/seller/notifications"    element={<SellerNotificationsPage />} />
-        <Route path="/seller/reports"          element={<ReportsPage />} />
-        <Route path="*"                 element={<Navigate to="/" replace />} />
+        <Route
+          path="/seller/dashboard"
+          element={
+            <SellerDeferredBanner>
+              <DashboardPage />
+            </SellerDeferredBanner>
+          }
+        />
+        <Route
+          path="/seller/store"
+          element={
+            <DashboardOnlyGuard>
+              <SellerDeferredBanner>
+                <StoreSettingsPage />
+              </SellerDeferredBanner>
+            </DashboardOnlyGuard>
+          }
+        />
+        <Route
+          path="/seller/products"
+          element={
+            <DashboardOnlyGuard>
+              <SellerDeferredBanner>
+                <InventoryPage />
+              </SellerDeferredBanner>
+            </DashboardOnlyGuard>
+          }
+        />
+        <Route
+          path="/seller/products/add"
+          element={
+            <DashboardOnlyGuard>
+              <SellerDeferredBanner>
+                <AddProductPage />
+              </SellerDeferredBanner>
+            </DashboardOnlyGuard>
+          }
+        />
+        <Route
+          path="/seller/orders"
+          element={
+            <DashboardOnlyGuard>
+              <SellerDeferredBanner>
+                <OrdersPage />
+              </SellerDeferredBanner>
+            </DashboardOnlyGuard>
+          }
+        />
+        <Route
+          path="/seller/notifications"
+          element={
+            <DashboardOnlyGuard>
+              <SellerDeferredBanner>
+                <SellerNotificationsPage />
+              </SellerDeferredBanner>
+            </DashboardOnlyGuard>
+          }
+        />
+        <Route
+          path="/seller/reports"
+          element={
+            <DashboardOnlyGuard>
+              <SellerDeferredBanner>
+                <ReportsPage />
+              </SellerDeferredBanner>
+            </DashboardOnlyGuard>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </>
   );

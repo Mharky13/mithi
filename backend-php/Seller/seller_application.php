@@ -17,6 +17,7 @@ final class SellerApplicationApiException extends RuntimeException
 
 final class SellerApplicationStatus
 {
+    public const DEFERRED = 'Deferred';
     public const PENDING = 'Pending';
     public const REVISION_REQUESTED = 'Revision Requested';
     public const APPROVED = 'Approved';
@@ -32,7 +33,7 @@ final class SellerApplicationRepository
     public function findLatestForUser(int $userId): ?array
     {
         $query = $this->database->prepare(
-            'SELECT * FROM SELLER_APPLICATIONS WHERE user_ID = :user_id ORDER BY application_Date DESC, application_ID DESC LIMIT 1'
+            'SELECT * FROM SELLER_APPLICATIONS WHERE user_id = :user_id ORDER BY application_Date DESC, application_ID DESC LIMIT 1'
         );
         $query->execute(['user_id' => $userId]);
         $application = $query->fetch();
@@ -51,22 +52,124 @@ final class SellerApplicationRepository
         return $application === false ? null : $application;
     }
 
-    public function create(int $userId, array $info): int
+    public function upsertForUser(int $userId, array $info, string $status, string $submissionMode, ?int $existingId = null): int
     {
+        if ($existingId !== null) {
+            $query = $this->database->prepare("
+                UPDATE SELLER_APPLICATIONS
+                SET
+                    store_Name = :store_name,
+                    tax_ID = :tax_id,
+                    seller_type = :seller_type,
+                    registered_name = :registered_name,
+                    store_Address = :store_address,
+                    region = :region,
+                    province = :province,
+                    municipality = :municipality,
+                    barangay = :barangay,
+                    zip_code = :zip_code,
+                    business_email = :business_email,
+                    business_phone = :business_phone,
+                    vat_status = :vat_status,
+                    sworn_declaration = :sworn_declaration,
+                    submission_mode = :submission_mode,
+                    application_Status = :status,
+                    application_Date = NOW(),
+                    application_ReviewedAt = NULL
+                WHERE application_ID = :application_id AND user_id = :user_id
+            ");
+            $query->execute([
+                'application_id' => $existingId,
+                'user_id' => $userId,
+                'store_name' => $info['store_name'],
+                'tax_id' => $info['tax_id'],
+                'seller_type' => $info['seller_type'],
+                'registered_name' => $info['registered_name'],
+                'store_address' => $info['address'],
+                'region' => $info['region'],
+                'province' => $info['province'],
+                'municipality' => $info['municipality'],
+                'barangay' => $info['barangay'],
+                'zip_code' => $info['zip_code'],
+                'business_email' => $info['business_email'],
+                'business_phone' => $info['business_phone'],
+                'vat_status' => $info['vat_status'],
+                'sworn_declaration' => $info['sworn_declaration'],
+                'submission_mode' => $submissionMode,
+                'status' => $status,
+            ]);
+
+            return $existingId;
+        }
+
         $query = $this->database->prepare("
-            INSERT INTO SELLER_APPLICATIONS
-                (user_ID, store_Name, tax_ID, business_Address, application_Status)
-            VALUES
-                (:user_id, :store_name, :tax_id, :business_address, 'Pending')
+            INSERT INTO SELLER_APPLICATIONS (
+                user_id,
+                store_Name,
+                tax_ID,
+                seller_type,
+                registered_name,
+                store_Address,
+                region,
+                province,
+                municipality,
+                barangay,
+                zip_code,
+                business_email,
+                business_phone,
+                vat_status,
+                sworn_declaration,
+                submission_mode,
+                application_Status
+            ) VALUES (
+                :user_id,
+                :store_name,
+                :tax_id,
+                :seller_type,
+                :registered_name,
+                :store_address,
+                :region,
+                :province,
+                :municipality,
+                :barangay,
+                :zip_code,
+                :business_email,
+                :business_phone,
+                :vat_status,
+                :sworn_declaration,
+                :submission_mode,
+                :status
+            )
         ");
         $query->execute([
             'user_id' => $userId,
             'store_name' => $info['store_name'],
             'tax_id' => $info['tax_id'],
-            'business_address' => $info['address'],
+            'seller_type' => $info['seller_type'],
+            'registered_name' => $info['registered_name'],
+            'store_address' => $info['address'],
+            'region' => $info['region'],
+            'province' => $info['province'],
+            'municipality' => $info['municipality'],
+            'barangay' => $info['barangay'],
+            'zip_code' => $info['zip_code'],
+            'business_email' => $info['business_email'],
+            'business_phone' => $info['business_phone'],
+            'vat_status' => $info['vat_status'],
+            'sworn_declaration' => $info['sworn_declaration'],
+            'submission_mode' => $submissionMode,
+            'status' => $status,
         ]);
 
         return (int) $this->database->lastInsertId();
+    }
+
+    public function deleteDocumentsForApplication(int $applicationId): void
+    {
+        $query = $this->database->prepare(
+            'DELETE FROM SELLER_APPLICATION_DOCUMENTS WHERE application_ID = :application_id'
+        );
+        $query->execute(['application_id' => $applicationId]);
     }
 
     public function saveDocument(int $applicationId, string $type, string $path): void
@@ -339,6 +442,7 @@ final class SellerApplicationService
         }
 
         $existing = $this->applications->findLatestForUser((int) $user['user_ID']);
+        $existingId = null;
         if ($existing !== null) {
             if ($existing['application_Status'] === SellerApplicationStatus::PENDING) {
                 throw new SellerApplicationApiException(409, 'Your application is already under review.');
@@ -346,26 +450,60 @@ final class SellerApplicationService
             if ($existing['application_Status'] === SellerApplicationStatus::APPROVED) {
                 throw new SellerApplicationApiException(409, 'Your account is already an active seller.');
             }
+            $existingId = (int) $existing['application_ID'];
         }
 
-        $validated = $this->validateInfo($info);
-        foreach (['government_id', 'business_permit'] as $requiredFile) {
-            if (!isset($files[$requiredFile]) || !is_array($files[$requiredFile])) {
-                throw new SellerApplicationApiException(422, "The {$requiredFile} document is required.");
-            }
-        }
+        $mode = strtolower(trim((string) ($info['submission_mode'] ?? 'submit_now')));
+        $isDeferred = in_array($mode, ['submit_later', 'later', 'deferred'], true);
+        $validated = $this->validateInfo($info, $isDeferred);
 
         $storedPaths = [];
+        if (!$isDeferred) {
+            foreach (['government_id', 'business_permit'] as $requiredFile) {
+                if (!isset($files[$requiredFile]) || !is_array($files[$requiredFile])) {
+                    throw new SellerApplicationApiException(422, "The {$requiredFile} document is required.");
+                }
+            }
+        }
+
         $this->database->beginTransaction();
         try {
-            foreach (['government_id', 'business_permit'] as $type) {
-                $storedPaths[$type] = $this->documents->store($files[$type], $type);
+            if (!$isDeferred) {
+                foreach (['government_id', 'business_permit'] as $type) {
+                    $storedPaths[$type] = $this->documents->store($files[$type], $type);
+                }
             }
-            $applicationId = $this->applications->create((int) $user['user_ID'], $validated);
+
+            $status = $isDeferred ? SellerApplicationStatus::DEFERRED : SellerApplicationStatus::PENDING;
+            $applicationId = $this->applications->upsertForUser(
+                (int) $user['user_ID'],
+                $validated,
+                $status,
+                $isDeferred ? 'submit_later' : 'submit_now',
+                $existingId
+            );
+
+            if (!$isDeferred && $existingId !== null) {
+                $this->applications->deleteDocumentsForApplication($applicationId);
+            }
             foreach ($storedPaths as $type => $path) {
                 $this->applications->saveDocument($applicationId, $type, $path);
             }
-            $this->notify((int) $user['user_ID'], 'Application received', 'Your seller application has been received.');
+
+            if ($isDeferred) {
+                $this->notify(
+                    (int) $user['user_ID'],
+                    'Business info deferred',
+                    'You chose Submit Later. Submit your business info anytime to unlock full seller features.'
+                );
+            } else {
+                $this->notify(
+                    (int) $user['user_ID'],
+                    'Application received',
+                    'Your seller application has been received.'
+                );
+            }
+
             $this->database->commit();
         } catch (Throwable $error) {
             if ($this->database->inTransaction()) {
@@ -380,8 +518,11 @@ final class SellerApplicationService
         }
 
         return [
-            'status' => 201,
-            'message' => 'Seller application submitted successfully.',
+            'status' => $existingId === null ? 201 : 200,
+            'message' => $isDeferred
+                ? 'Saved as deferred. You need to submit your business info to unlock full seller features.'
+                : 'Seller application submitted successfully.',
+            'applicationStatus' => $isDeferred ? SellerApplicationStatus::DEFERRED : SellerApplicationStatus::PENDING,
             'applicationId' => $applicationId,
         ];
     }
@@ -396,7 +537,7 @@ final class SellerApplicationService
         if ($application === null) {
             throw new SellerApplicationApiException(404, 'Application not found.');
         }
-        if ((int) $application['user_ID'] !== (int) $user['user_ID'] && $user['user_Role'] !== 'admin') {
+        if ((int) $application['user_id'] !== (int) $user['user_ID'] && $user['user_Role'] !== 'admin') {
             throw new SellerApplicationApiException(403, 'You are not allowed to view this application.');
         }
 
@@ -406,7 +547,7 @@ final class SellerApplicationService
                 'applicationId' => (int) $application['application_ID'],
                 'storeName' => $application['store_Name'],
                 'taxId' => $application['tax_ID'],
-                'address' => $application['business_Address'],
+                'address' => $application['store_Address'],
                 'applicationStatus' => $application['application_Status'],
                 'submittedAt' => $application['application_Date'],
                 'reviewedAt' => $application['application_ReviewedAt'],
@@ -418,6 +559,7 @@ final class SellerApplicationService
     {
         $this->assertAdmin($admin);
         $allowedStatuses = [
+            SellerApplicationStatus::DEFERRED,
             SellerApplicationStatus::PENDING,
             SellerApplicationStatus::REVISION_REQUESTED,
             SellerApplicationStatus::APPROVED,
@@ -487,13 +629,13 @@ final class SellerApplicationService
             }
 
             if ($decision === 'APPROVE') {
-                $customer = $this->users->findCustomer((int) $application['user_ID']);
-                $user = $this->users->findActiveUser((int) $application['user_ID']);
+                $customer = $this->users->findCustomer((int) $application['user_id']);
+                $user = $this->users->findActiveUser((int) $application['user_id']);
                 if ($customer === null || $user === null) {
                     throw new SellerApplicationApiException(409, 'The applicant account is incomplete.');
                 }
                 $this->users->promoteToSeller(
-                    (int) $application['user_ID'],
+                    (int) $application['user_id'],
                     $customer,
                     $user,
                     (string) $application['store_Name']
@@ -519,7 +661,7 @@ final class SellerApplicationService
             $this->applications->updateDecision($applicationId, $adminId, $status);
             $this->applications->logAudit($applicationId, $adminId, $decision, $auditReason);
             $this->notify(
-                (int) $application['user_ID'],
+                (int) $application['user_id'],
                 'Seller application update',
                 "Your seller application status is {$status}. {$auditReason}"
             );
@@ -534,22 +676,48 @@ final class SellerApplicationService
         return ['status' => 200, 'message' => 'Application decision recorded.'];
     }
 
-    private function validateInfo(array $info): array
+    private function validateInfo(array $info, bool $isDeferred): array
     {
         $validated = [];
         foreach ([
-            'store_name' => ['Store name', 150],
+            'store_name' => ['Store name', 100],
             'tax_id' => ['Tax ID', 100],
-            'address' => ['Business address', 500],
+            'address' => ['Business address', 255],
         ] as $key => [$label, $maximumLength]) {
-            $value = $info[$key] ?? null;
-            if (!is_string($value) || trim($value) === '' || strlen(trim($value)) > $maximumLength) {
+            $raw = $info[$key] ?? null;
+            $trimmed = is_string($raw) ? trim($raw) : '';
+            if ($trimmed === '') {
+                if ($isDeferred) {
+                    $validated[$key] = $key === 'store_name' ? 'Pending Store Name' : null;
+                    continue;
+                }
+                throw new SellerApplicationApiException(422, "{$label} is required.");
+            }
+            if (strlen($trimmed) > $maximumLength) {
                 throw new SellerApplicationApiException(
                     422,
-                    "{$label} is required and must be no longer than {$maximumLength} characters."
+                    "{$label} must be no longer than {$maximumLength} characters."
                 );
             }
-            $validated[$key] = trim($value);
+            $validated[$key] = $trimmed;
+        }
+
+        foreach ([
+            'seller_type' => 100,
+            'registered_name' => 200,
+            'region' => 120,
+            'province' => 120,
+            'municipality' => 120,
+            'barangay' => 120,
+            'zip_code' => 20,
+            'business_email' => 190,
+            'business_phone' => 40,
+            'vat_status' => 50,
+            'sworn_declaration' => 10,
+        ] as $key => $maxLen) {
+            $raw = $info[$key] ?? null;
+            $trimmed = is_string($raw) ? trim($raw) : '';
+            $validated[$key] = $trimmed === '' ? null : substr($trimmed, 0, $maxLen);
         }
 
         return $validated;

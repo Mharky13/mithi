@@ -60,6 +60,25 @@ const GROUPS = [
 ];
 const UPLOAD_IDS = ["primaryDoc", "idFront", "birCert", "birSeal"];
 
+const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/Backend/seller_application.php?action=submit`;
+
+function saveVerificationState(status, message = "") {
+  try {
+    localStorage.setItem(
+      VERIFICATION_STORAGE_KEY,
+      JSON.stringify({
+        status,
+        message,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 const $ = (id) => document.getElementById(id);
 
 export default function BusinessInfoPage() {
@@ -81,15 +100,13 @@ export default function BusinessInfoPage() {
 
     const later = () => {
       const checked = form?.querySelector('input[name="timing"]:checked');
-      return checked ? checked.value === "later" : false;
+      return checked ? checked.value === "later" : true;
     };
 
-    // static selects
     fillSelect($("suffix"), SUFFIXES, "Select suffix");
     fillSelect($("docType"), DOCUMENT_TYPES, "Select document type");
     fillSelect($("idType"), ID_TYPES, "Select government ID type");
 
-    // uploads
     const next = {};
     UPLOAD_IDS.forEach((id) => {
       next[id] = bindUpload(id, () => {
@@ -98,7 +115,6 @@ export default function BusinessInfoPage() {
     });
     uploadsRef.current = next;
 
-    // masks
     bindPhone($("phone"));
     bindDigits($("zip"), 4);
     bindDigits($("emailOtp"), 6);
@@ -111,16 +127,45 @@ export default function BusinessInfoPage() {
 
     const validate = () => {
       const e = {};
+      const isDeferred = later();
+      if (isDeferred) return e;
+
       const firstName = ($("firstName")?.value || "").trim();
       const lastName = ($("lastName")?.value || "").trim();
-      if (!later()) {
-        if (!firstName) e.firstName = "Enter your first name.";
-        if (!lastName) e.lastName = "Enter your last name.";
-        e.businessSubmission =
-          "Business document storage and OTP verification are not connected yet. Select Submit Later to continue.";
-      }
+      const businessName = ($("businessName")?.value || "").trim();
+      const region = ($("region")?.value || "").trim();
+      const province = ($("province")?.value || "").trim();
+      const city = ($("city")?.value || "").trim();
+      const barangay = ($("barangay")?.value || "").trim();
+      const address = ($("address")?.value || "").trim();
+      const zip = ($("zip")?.value || "").trim();
+      const docType = ($("docType")?.value || "").trim();
+      const idType = ($("idType")?.value || "").trim();
+      const email = ($("email")?.value || "").trim();
+      const phone = ($("phone")?.value || "").trim();
+      const tin = ($("tin")?.value || "").trim();
+
+      if (!firstName) e.firstName = "Enter your first name.";
+      if (!lastName) e.lastName = "Enter your last name.";
+      if (!businessName) e.businessName = "Enter your business or trade name.";
+      if (!region) e.region = "Select a region.";
+      if (!province) e.province = "Select a province.";
+      if (!city) e.city = "Select a municipality or city.";
+      if (!barangay) e.barangay = "Select a barangay.";
+      if (!address) e.address = "Enter your registered address.";
+      if (!zip) e.zip = "Enter your zip code.";
+      if (!docType) e.docType = "Select a primary business document type.";
+      if (!idType) e.idType = "Select a government ID type.";
+      if (!$("primaryDoc")?.files?.length)
+        e.primaryDoc = "Upload your primary business document.";
+      if (!$("idFront")?.files?.length)
+        e.idFront = "Upload the front of your government ID.";
+      if (!email) e.email = "Enter your business email.";
+      if (!phone) e.phone = "Enter your business phone number.";
+      if (!tin) e.tin = "Enter your TIN.";
       if (!agree?.checked)
         e.agree = "Confirm the details and accept the terms to submit.";
+
       return e;
     };
 
@@ -160,10 +205,12 @@ export default function BusinessInfoPage() {
       const errors = force || submittedRef.current ? validate() : {};
       const count = Object.keys(errors).length;
       const shown = { ...errors };
-      Object.keys(uploadsRef.current).forEach((id) => {
-        const local = uploadsRef.current[id]?.getLocalError();
-        if (local) shown[id] = local;
-      });
+      if (!later()) {
+        Object.keys(uploadsRef.current).forEach((id) => {
+          const local = uploadsRef.current[id]?.getLocalError();
+          if (local) shown[id] = local;
+        });
+      }
       formsApplyErrors(form, shown);
       if (errsAgree(errors)) {
         agree?.setAttribute("aria-invalid", "true");
@@ -232,14 +279,126 @@ export default function BusinessInfoPage() {
     };
     bindLocation();
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
       e.preventDefault();
       submittedRef.current = true;
-      if (Object.keys(render(true)).length === 0) {
-        navigate("/seller/dashboard");
+      if (Object.keys(render(true)).length > 0) {
+        if (banner) focusBanner(banner);
         return;
       }
-      if (banner) focusBanner(banner);
+
+      const choseLater = later();
+      const formData = new FormData();
+      formData.append("action", "submit");
+      formData.append("submission_mode", choseLater ? "submit_later" : "submit_now");
+
+      const fullAddress = [
+        ($("address")?.value || "").trim(),
+        ($("barangay")?.value || "").trim(),
+        ($("city")?.value || "").trim(),
+        ($("province")?.value || "").trim(),
+        ($("region")?.value || "").trim(),
+        ($("zip")?.value || "").trim(),
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      const registeredName = [
+        ($("firstName")?.value || "").trim(),
+        ($("middleName")?.value || "").trim(),
+        ($("lastName")?.value || "").trim(),
+        ($("suffix")?.value || "").trim(),
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      formData.append("store_name", ($("businessName")?.value || "").trim());
+      formData.append("tax_id", ($("tin")?.value || "").trim());
+      formData.append("address", fullAddress);
+      formData.append(
+        "seller_type",
+        form?.querySelector('input[name="sellerType"]:checked')?.value || "",
+      );
+      formData.append("registered_name", registeredName);
+      formData.append("region", ($("region")?.value || "").trim());
+      formData.append("province", ($("province")?.value || "").trim());
+      formData.append("municipality", ($("city")?.value || "").trim());
+      formData.append("barangay", ($("barangay")?.value || "").trim());
+      formData.append("zip_code", ($("zip")?.value || "").trim());
+      formData.append("business_email", ($("email")?.value || "").trim());
+      formData.append("business_phone", ($("phone")?.value || "").trim());
+      formData.append(
+        "vat_status",
+        form?.querySelector('input[name="vat"]:checked')?.value || "",
+      );
+      formData.append(
+        "sworn_declaration",
+        form?.querySelector('input[name="sworn"]:checked')?.value || "",
+      );
+
+      if (!choseLater) {
+        const primaryDocFile = $("primaryDoc")?.files?.[0];
+        const idFrontFile = $("idFront")?.files?.[0];
+        if (primaryDocFile) formData.append("business_permit", primaryDocFile);
+        if (idFrontFile) formData.append("government_id", idFrontFile);
+      }
+
+      try {
+        const res = await fetch(SELLER_APPLICATION_ENDPOINT, {
+          method: "POST",
+          body: formData,
+          credentials: "include",
+        });
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = { message: rawText.slice(0, 200) || `HTTP ${res.status}` };
+        }
+
+        if (!res.ok) {
+          if (banner) {
+            showBanner(
+              banner,
+              `Submission failed (${res.status})`,
+              `<p>${escapeHtml(data.message || "Unable to submit your business information.")}</p>`,
+            );
+            focusBanner(banner);
+          }
+          return;
+        }
+
+        if (choseLater) {
+          saveVerificationState(
+            "deferred",
+            "You need to submit your business info to unlock other seller features.",
+          );
+          navigate("/seller/dashboard", {
+            state: { verificationStatus: "deferred" },
+          });
+        } else {
+          saveVerificationState(
+            "pending",
+            "Waiting for admin approval. Your submission is under review.",
+          );
+          navigate("/seller/dashboard", {
+            state: {
+              verificationStatus: "pending",
+              justSubmittedNow: true,
+            },
+          });
+        }
+      } catch {
+        if (banner) {
+          showBanner(
+            banner,
+            "Network error",
+            "<p>Could not reach the server. Check your backend endpoint and try again.</p>",
+          );
+          focusBanner(banner);
+        }
+      }
     };
 
     const handleInput = () => {
@@ -269,8 +428,8 @@ export default function BusinessInfoPage() {
         <h1 className="page-title">Tell us about your business</h1>
         <div className="page-lead">
           <p>
-            Your shop is active. You can provide registered business details
-            later.
+            Choose Submit Later for limited access now, or submit your business
+            details for admin approval to unlock all features.
           </p>
           <p className="required-note">* Required fields</p>
         </div>
@@ -326,7 +485,8 @@ export default function BusinessInfoPage() {
                     <span className="radio-label">Submit Later</span>
                   </label>
                   <p className="radio-aside">
-                    Your shop is active. You can provide these details later.
+                    Submit Later gives limited access. You can click Submit now
+                    from your dashboard anytime.
                   </p>
                 </div>
               </fieldset>

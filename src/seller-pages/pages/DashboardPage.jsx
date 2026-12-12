@@ -1,17 +1,49 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import SellerShell from "../components/SellerShell";
 import { peso } from "../hooks/sellerData";
 import { pill } from "../hooks/useSeller";
 import { sellerApi } from "../../api/auth";
 
+const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
+
+function readVerificationState() {
+  try {
+    const raw = localStorage.getItem(VERIFICATION_STORAGE_KEY);
+    if (!raw) return { status: "approved", message: "" };
+    const parsed = JSON.parse(raw);
+    return {
+      status: String(parsed?.status || "approved").toLowerCase(),
+      message: String(parsed?.message || ""),
+    };
+  } catch {
+    return { status: "approved", message: "" };
+  }
+}
+
 export default function DashboardPage() {
+  const location = useLocation();
   const statsRef = useRef(null);
   const ordersBodyRef = useRef(null);
   const stockListRef = useRef(null);
   const loaderRef = useRef(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [pushBanner, setPushBanner] = useState("");
+  const [verification, setVerification] = useState(() =>
+    readVerificationState(),
+  );
+
+  useEffect(() => {
+    setVerification(readVerificationState());
+  }, [location.key, refreshKey]);
+
+  const effectiveStatus = String(
+    location.state?.verificationStatus || verification.status || "approved",
+  ).toLowerCase();
+  const isLimitedAccess =
+    effectiveStatus === "deferred" || effectiveStatus === "rejected";
+  const isWaitingApproval =
+    effectiveStatus === "pending" || Boolean(location.state?.justSubmittedNow);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,7 +120,8 @@ export default function DashboardPage() {
 
                 let actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`;
                 if (canDecide) {
-                  actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve" style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject" style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
+                  const disabledAttr = isLimitedAccess ? " disabled" : "";
+                  actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve"${disabledAttr} style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject"${disabledAttr} style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
                 } else if (
                   ["cancelled", "canceled", "rejected"].includes(st)
                 ) {
@@ -124,10 +157,18 @@ export default function DashboardPage() {
       const btn = event.target.closest("button[data-decision]");
       if (!btn || !bodyEl?.contains(btn)) return;
 
+      if (isLimitedAccess) {
+        setPushBanner(
+          "Limited access: Click Submit now to complete business verification and wait for admin approval.",
+        );
+        return;
+      }
+
       const orderNo = btn.dataset.orderId;
       const decision = btn.dataset.decision; // "approve" | "reject"
       const isApprove = decision === "approve";
-      const rowButtons = btn.parentElement?.querySelectorAll("button[data-decision]") || [btn];
+      const rowButtons =
+        btn.parentElement?.querySelectorAll("button[data-decision]") || [btn];
 
       rowButtons.forEach((b) => {
         b.disabled = true;
@@ -189,7 +230,9 @@ export default function DashboardPage() {
           );
         }
 
-        const trk = json?.data?.tracking_no ? ` · Tracking: ${json.data.tracking_no}` : "";
+        const trk = json?.data?.tracking_no
+          ? ` · Tracking: ${json.data.tracking_no}`
+          : "";
         setPushBanner(
           isApprove
             ? `Order ${orderNo}: Approved and sent to Deliveries${trk}.`
@@ -201,8 +244,12 @@ export default function DashboardPage() {
         rowButtons.forEach((b) => {
           b.disabled = false;
         });
-        const rejectBtn = btn.parentElement?.querySelector('button[data-decision="reject"]');
-        const approveBtn = btn.parentElement?.querySelector('button[data-decision="approve"]');
+        const rejectBtn = btn.parentElement?.querySelector(
+          'button[data-decision="reject"]',
+        );
+        const approveBtn = btn.parentElement?.querySelector(
+          'button[data-decision="approve"]',
+        );
         if (approveBtn) approveBtn.textContent = "Approve";
         if (rejectBtn) rejectBtn.textContent = "Not Approve";
       }
@@ -213,7 +260,7 @@ export default function DashboardPage() {
       cancelled = true;
       bodyEl?.removeEventListener("click", onTableClick);
     };
-  }, []);
+  }, [isLimitedAccess]);
 
   useEffect(() => {
     if (refreshKey > 0) {
@@ -244,6 +291,54 @@ export default function DashboardPage() {
         </Link>
         <span data-banner-mark></span>
       </section>
+
+      {isLimitedAccess && (
+        <section
+          className="panel"
+          role="region"
+          aria-label="Limited seller access"
+          style={{
+            marginBottom: 16,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 16,
+            flexWrap: "wrap",
+            borderLeft: "4px solid var(--orange, #f97316)",
+          }}
+        >
+          <div>
+            <strong>Limited Access</strong>
+            <p className="panel-desc" style={{ marginTop: 4 }}>
+              {verification.message ||
+                "You selected Submit Later. Your access to seller actions is limited until you submit your business information and an admin approves it."}
+            </p>
+          </div>
+          <Link to="/seller/onboarding/business" className="btn-pill">
+            Submit now
+          </Link>
+        </section>
+      )}
+
+      {isWaitingApproval && (
+        <section
+          className="panel"
+          role="status"
+          aria-label="Verification status"
+          style={{
+            marginBottom: 16,
+            borderLeft: "4px solid #d97706",
+          }}
+        >
+          <strong>Waiting for admin approval</strong>
+          <p className="panel-desc" style={{ marginTop: 4 }}>
+            Your business information has been submitted and is waiting for
+            admin approval. Full access to all seller features will unlock once
+            approved.
+          </p>
+        </section>
+      )}
+
       <div className="stats-grid" id="stats" ref={statsRef}></div>
       <div className="dash-grid">
         <section className="panel flex-col">
@@ -324,7 +419,7 @@ function escapeHtml(s) {
     /[&<>"']/g,
     (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-      c
+        c
       ],
   );
 }

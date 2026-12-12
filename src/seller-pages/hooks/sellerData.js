@@ -32,7 +32,7 @@ export const REGIONS = [
       },
     ],
   },
-    {
+  {
     name: 'Region III (Central Luzon)',
     provinces: [
       {
@@ -106,6 +106,27 @@ export const REGIONS = [
     ],
   },
 ];
+
+export const VERIFICATION_STORAGE_KEY = 'mithi_seller_verification';
+
+export function getSellerVerification() {
+  try {
+    const raw = localStorage.getItem(VERIFICATION_STORAGE_KEY);
+    if (!raw) return { status: 'none', message: '', updatedAt: null };
+    const parsed = JSON.parse(raw);
+    return {
+      status: parsed?.status || 'none',
+      message: parsed?.message || '',
+      updatedAt: parsed?.updatedAt || null,
+    };
+  } catch {
+    return { status: 'none', message: '', updatedAt: null };
+  }
+}
+
+export function isDashboardOnlyMode() {
+  return getSellerVerification().status === 'deferred';
+}
 
 export function peso(n) {
   return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
