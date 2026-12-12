@@ -43,7 +43,7 @@ final class SellerApplicationRepository
         }
     }
 
-    private function availableColumns(string $table = 'SELLER_APPLICATIONS'): array
+    private function rawColumns(string $table = 'SELLER_APPLICATIONS'): array
     {
         if (!$this->tableExists($table)) {
             return [];
@@ -53,16 +53,53 @@ final class SellerApplicationRepository
             if ($stmt === false) {
                 return [];
             }
-            return array_map('strtolower', $stmt->fetchAll(PDO::FETCH_COLUMN));
+            return array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
         } catch (Throwable) {
             return [];
         }
     }
 
+    private function availableColumns(string $table = 'SELLER_APPLICATIONS'): array
+    {
+        return array_map('strtolower', $this->rawColumns($table));
+    }
+
+    public function resolveUserColumn(string $table = 'SELLER_APPLICATIONS'): string
+    {
+        $rawCols = $this->rawColumns($table);
+        foreach ($rawCols as $col) {
+            if (strtolower($col) === 'user_id') {
+                return $col;
+            }
+        }
+        foreach ($rawCols as $col) {
+            if (strtolower($col) === 'userid') {
+                return $col;
+            }
+        }
+        return 'user_ID';
+    }
+
+    public function extractUserId(array $row): int
+    {
+        foreach (['user_id', 'user_ID', 'userId', 'userid'] as $key) {
+            if (array_key_exists($key, $row) && $row[$key] !== null) {
+                return (int) $row[$key];
+            }
+        }
+        return 0;
+    }
+
     public function findLatestForUser(int $userId): ?array
     {
+        $cols = $this->availableColumns('SELLER_APPLICATIONS');
+        $userCol = $this->resolveUserColumn('SELLER_APPLICATIONS');
+        $orderBy = in_array('application_date', $cols, true)
+            ? 'application_Date DESC, application_ID DESC'
+            : 'application_ID DESC';
+
         $query = $this->database->prepare(
-            'SELECT * FROM SELLER_APPLICATIONS WHERE user_id = :user_id ORDER BY application_Date DESC, application_ID DESC LIMIT 1'
+            "SELECT * FROM `SELLER_APPLICATIONS` WHERE `{$userCol}` = :user_id ORDER BY {$orderBy} LIMIT 1"
         );
         $query->execute(['user_id' => $userId]);
         $application = $query->fetch();
@@ -73,7 +110,7 @@ final class SellerApplicationRepository
     public function findById(int $applicationId, bool $lock = false): ?array
     {
         $query = $this->database->prepare(
-            'SELECT * FROM SELLER_APPLICATIONS WHERE application_ID = :application_id' . ($lock ? ' FOR UPDATE' : '')
+            'SELECT * FROM `SELLER_APPLICATIONS` WHERE `application_ID` = :application_id' . ($lock ? ' FOR UPDATE' : '')
         );
         $query->execute(['application_id' => $applicationId]);
         $application = $query->fetch();
@@ -90,6 +127,7 @@ final class SellerApplicationRepository
         bool $startTrial = true
     ): int {
         $existingCols = $this->availableColumns('SELLER_APPLICATIONS');
+        $userCol = $this->resolveUserColumn('SELLER_APPLICATIONS');
 
         $candidateData = [
             'store_Name' => $info['store_name'],
@@ -143,15 +181,15 @@ final class SellerApplicationRepository
                 }
             }
 
-            $sql = 'UPDATE `SELLER_APPLICATIONS` SET ' . implode(', ', $setClauses)
-                . ' WHERE `application_ID` = :application_id AND `user_id` = :user_id';
+            $sql = "UPDATE `SELLER_APPLICATIONS` SET " . implode(', ', $setClauses)
+                . " WHERE `application_ID` = :application_id AND `{$userCol}` = :user_id";
             $query = $this->database->prepare($sql);
             $query->execute($params);
 
             return $existingId;
         }
 
-        $columns = ['`user_id`'];
+        $columns = ["`{$userCol}`"];
         $placeholders = [':user_id'];
         $params = ['user_id' => $userId];
 
@@ -248,11 +286,12 @@ final class SellerApplicationRepository
     public function expireTrialAndRevertUser(int $userId, int $applicationId): void
     {
         $cols = $this->availableColumns('SELLER_APPLICATIONS');
+        $userCol = $this->resolveUserColumn('SELLER_APPLICATIONS');
         $newStatus = SellerApplicationStatus::TRIAL_EXPIRED;
 
         if (in_array('application_status', $cols, true)) {
             $stmt = $this->database->prepare(
-                'UPDATE `SELLER_APPLICATIONS` SET `application_Status` = :status WHERE `application_ID` = :app_id AND `user_id` = :user_id'
+                "UPDATE `SELLER_APPLICATIONS` SET `application_Status` = :status WHERE `application_ID` = :app_id AND `{$userCol}` = :user_id"
             );
             $stmt->execute([
                 'status' => $newStatus,
@@ -492,7 +531,7 @@ final class SellerApplicationUserRepository
     public function findAdminId(int $userId): ?int
     {
         $query = $this->database->prepare(
-            'SELECT admin_ID FROM ADMINS WHERE user_ID = :user_id LIMIT 1'
+            'SELECT admin_ID FROM ADMINS WHERE user_ID = :user__id LIMIT 1'
         );
         $query->execute(['user_id' => $userId]);
         $adminId = $query->fetchColumn();
@@ -787,7 +826,8 @@ final class SellerApplicationService
         if ($application === null) {
             throw new SellerApplicationApiException(404, 'Application not found.');
         }
-        if ((int) $application['user_id'] !== (int) $user['user_ID'] && $user['user_Role'] !== 'admin') {
+        $applicantUserId = $this->applications->extractUserId($application);
+        if ($applicantUserId !== (int) $user['user_ID'] && $user['user_Role'] !== 'admin') {
             throw new SellerApplicationApiException(403, 'You are not allowed to view this application.');
         }
 
@@ -891,14 +931,16 @@ final class SellerApplicationService
                 throw new SellerApplicationApiException(409, 'A final decision has already been recorded.');
             }
 
+            $applicantUserId = $this->applications->extractUserId($application);
+
             if ($decision === 'APPROVE') {
-                $customer = $this->users->findCustomer((int) $application['user_id']);
-                $user = $this->users->findActiveUser((int) $application['user_id']);
+                $customer = $this->users->findCustomer($applicantUserId);
+                $user = $this->users->findActiveUser($applicantUserId);
                 if ($customer === null || $user === null) {
                     throw new SellerApplicationApiException(409, 'The applicant account is incomplete.');
                 }
                 $this->users->promoteToSeller(
-                    (int) $application['user_id'],
+                    $applicantUserId,
                     $customer,
                     $user,
                     (string) $application['store_Name']
@@ -909,7 +951,7 @@ final class SellerApplicationService
                 if ($reason === null || $reason === '') {
                     throw new SellerApplicationApiException(422, 'A reason is required to reject an application.');
                 }
-                $this->applications->expireTrialAndRevertUser((int) $application['user_id'], $applicationId);
+                $this->applications->expireTrialAndRevertUser($applicantUserId, $applicationId);
                 $status = SellerApplicationStatus::REJECTED;
                 $auditReason = $reason;
             } elseif ($decision === 'REQUEST_REVISION') {
@@ -925,7 +967,7 @@ final class SellerApplicationService
             $this->applications->updateDecision($applicationId, $adminId, $status);
             $this->applications->logAudit($applicationId, $adminId, $decision, $auditReason);
             $this->notify(
-                (int) $application['user_id'],
+                $applicantUserId,
                 'Seller application update',
                 "Your seller application status is {$status}. {$auditReason}"
             );
