@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "")
-  .trim()
-  .replace(/\/+$/, "");
+const DEFAULT_BACKEND_URL = "https://mithi-kgae.onrender.com";
+const API_BASE = (
+  (import.meta.env.VITE_API_BASE_URL || "").trim() || DEFAULT_BACKEND_URL
+).replace(/\/+$/, "");
 
 function readSellerVerification() {
   try {
@@ -55,7 +56,7 @@ export default function DashboardOnlyGuard({ children }) {
     async function verifyWithBackend() {
       try {
         const res = await fetch(
-          `${API_BASE}/Backend/seller_application.php?action=my_status`,
+          `${API_BASE}/Seller/seller_application.php?action=my_status`,
           { credentials: "include" },
         );
         const payload = await res.json().catch(() => null);
