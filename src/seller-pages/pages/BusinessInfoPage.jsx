@@ -61,16 +61,20 @@ const GROUPS = [
 const UPLOAD_IDS = ["primaryDoc", "idFront", "birCert", "birSeal"];
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "")
+  .trim()
+  .replace(/\/+$/, "");
 const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/Backend/seller_application.php?action=submit`;
 
-function saveVerificationState(status, message = "") {
+function saveVerificationState(status, message = "", extra = {}) {
   try {
     localStorage.setItem(
       VERIFICATION_STORAGE_KEY,
       JSON.stringify({
         status,
+        isApproved: status === "approved",
         message,
+        ...extra,
         updatedAt: new Date().toISOString(),
       }),
     );
@@ -290,7 +294,10 @@ export default function BusinessInfoPage() {
       const choseLater = later();
       const formData = new FormData();
       formData.append("action", "submit");
-      formData.append("submission_mode", choseLater ? "submit_later" : "submit_now");
+      formData.append(
+        "submission_mode",
+        choseLater ? "submit_later" : "submit_now",
+      );
 
       const fullAddress = [
         ($("address")?.value || "").trim(),
@@ -312,7 +319,21 @@ export default function BusinessInfoPage() {
         .filter(Boolean)
         .join(" ");
 
-      formData.append("store_name", ($("businessName")?.value || "").trim());
+      const shopDraft = (() => {
+        try {
+          return JSON.parse(
+            localStorage.getItem("mithi_seller_shop_draft") || "{}",
+          );
+        } catch {
+          return {};
+        }
+      })();
+
+      const storeName =
+        ($("businessName")?.value || "").trim() ||
+        (shopDraft.shopName || "").trim();
+
+      formData.append("store_name", storeName);
       formData.append("tax_id", ($("tin")?.value || "").trim());
       formData.append("address", fullAddress);
       formData.append(
@@ -350,19 +371,22 @@ export default function BusinessInfoPage() {
           credentials: "include",
         });
         const rawText = await res.text();
-        let data = {};
+        let data = null;
         try {
-          data = rawText ? JSON.parse(rawText) : {};
+          data = rawText ? JSON.parse(rawText) : null;
         } catch {
-          data = { message: rawText.slice(0, 200) || `HTTP ${res.status}` };
+          data = null;
         }
 
-        if (!res.ok) {
+        if (!res.ok || !data || !data.applicationId) {
+          const fallbackMsg =
+            data?.message ||
+            "Backend did not save the application. Check VITE_API_BASE_URL on Render so it points to your PHP backend service.";
           if (banner) {
             showBanner(
               banner,
               `Submission failed (${res.status})`,
-              `<p>${escapeHtml(data.message || "Unable to submit your business information.")}</p>`,
+              `<p>${escapeHtml(fallbackMsg)}</p>`,
             );
             focusBanner(banner);
           }
@@ -372,19 +396,27 @@ export default function BusinessInfoPage() {
         if (choseLater) {
           saveVerificationState(
             "deferred",
-            "You need to submit your business info to unlock other seller features.",
+            "Limited access only. Submit your business info for admin approval to unlock full seller features.",
+            { applicationId: data.applicationId },
           );
           navigate("/seller/dashboard", {
-            state: { verificationStatus: "deferred" },
+            state: {
+              verificationStatus: "deferred",
+              isApprovedSeller: false,
+              applicationId: data.applicationId,
+            },
           });
         } else {
           saveVerificationState(
             "pending",
-            "Waiting for admin approval. Your submission is under review.",
+            "Waiting for admin approval. Full shop features stay locked until approved.",
+            { applicationId: data.applicationId },
           );
           navigate("/seller/dashboard", {
             state: {
               verificationStatus: "pending",
+              isApprovedSeller: false,
+              applicationId: data.applicationId,
               justSubmittedNow: true,
             },
           });
@@ -394,7 +426,7 @@ export default function BusinessInfoPage() {
           showBanner(
             banner,
             "Network error",
-            "<p>Could not reach the server. Check your backend endpoint and try again.</p>",
+            "<p>Could not reach the backend server. Verify VITE_API_BASE_URL and try again.</p>",
           );
           focusBanner(banner);
         }

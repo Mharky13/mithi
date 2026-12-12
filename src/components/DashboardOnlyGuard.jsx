@@ -16,6 +16,29 @@ function readSellerVerification() {
   }
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+
+async function syncSellerApprovalStatus() {
+  const res = await fetch(`${API_BASE}/Backend/seller_application.php?action=my_status`, {
+    credentials: "include",
+  });
+  const payload = await res.json().catch(() => null);
+  if (res.ok && payload) {
+    const appStatus = (payload.data?.applicationStatus || "deferred").toLowerCase();
+    const isApproved = Boolean(payload.isApproved);
+    localStorage.setItem(
+      "mithi_seller_verification",
+      JSON.stringify({
+        status: isApproved ? "approved" : appStatus,
+        isApproved,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    return isApproved;
+  }
+  return false;
+}
+
 export default function DashboardOnlyGuard({ children }) {
   const verification = readSellerVerification();
 

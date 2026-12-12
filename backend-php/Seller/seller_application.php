@@ -30,6 +30,15 @@ final class SellerApplicationRepository
     {
     }
 
+    private function availableColumns(): array
+    {
+        $stmt = $this->database->query('SHOW COLUMNS FROM `SELLER_APPLICATIONS`');
+        if ($stmt === false) {
+            return [];
+        }
+        return array_map('strtolower', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    }
+
     public function findLatestForUser(int $userId): ?array
     {
         $query = $this->database->prepare(
@@ -54,100 +63,14 @@ final class SellerApplicationRepository
 
     public function upsertForUser(int $userId, array $info, string $status, string $submissionMode, ?int $existingId = null): int
     {
-        if ($existingId !== null) {
-            $query = $this->database->prepare("
-                UPDATE SELLER_APPLICATIONS
-                SET
-                    store_Name = :store_name,
-                    tax_ID = :tax_id,
-                    seller_type = :seller_type,
-                    registered_name = :registered_name,
-                    store_Address = :store_address,
-                    region = :region,
-                    province = :province,
-                    municipality = :municipality,
-                    barangay = :barangay,
-                    zip_code = :zip_code,
-                    business_email = :business_email,
-                    business_phone = :business_phone,
-                    vat_status = :vat_status,
-                    sworn_declaration = :sworn_declaration,
-                    submission_mode = :submission_mode,
-                    application_Status = :status,
-                    application_Date = NOW(),
-                    application_ReviewedAt = NULL
-                WHERE application_ID = :application_id AND user_id = :user_id
-            ");
-            $query->execute([
-                'application_id' => $existingId,
-                'user_id' => $userId,
-                'store_name' => $info['store_name'],
-                'tax_id' => $info['tax_id'],
-                'seller_type' => $info['seller_type'],
-                'registered_name' => $info['registered_name'],
-                'store_address' => $info['address'],
-                'region' => $info['region'],
-                'province' => $info['province'],
-                'municipality' => $info['municipality'],
-                'barangay' => $info['barangay'],
-                'zip_code' => $info['zip_code'],
-                'business_email' => $info['business_email'],
-                'business_phone' => $info['business_phone'],
-                'vat_status' => $info['vat_status'],
-                'sworn_declaration' => $info['sworn_declaration'],
-                'submission_mode' => $submissionMode,
-                'status' => $status,
-            ]);
+        $existingCols = $this->availableColumns();
 
-            return $existingId;
-        }
-
-        $query = $this->database->prepare("
-            INSERT INTO SELLER_APPLICATIONS (
-                user_id,
-                store_Name,
-                tax_ID,
-                seller_type,
-                registered_name,
-                store_Address,
-                region,
-                province,
-                municipality,
-                barangay,
-                zip_code,
-                business_email,
-                business_phone,
-                vat_status,
-                sworn_declaration,
-                submission_mode,
-                application_Status
-            ) VALUES (
-                :user_id,
-                :store_name,
-                :tax_id,
-                :seller_type,
-                :registered_name,
-                :store_address,
-                :region,
-                :province,
-                :municipality,
-                :barangay,
-                :zip_code,
-                :business_email,
-                :business_phone,
-                :vat_status,
-                :sworn_declaration,
-                :submission_mode,
-                :status
-            )
-        ");
-        $query->execute([
-            'user_id' => $userId,
-            'store_name' => $info['store_name'],
-            'tax_id' => $info['tax_id'],
+        $candidateData = [
+            'store_Name' => $info['store_name'],
+            'tax_ID' => $info['tax_id'],
             'seller_type' => $info['seller_type'],
             'registered_name' => $info['registered_name'],
-            'store_address' => $info['address'],
+            'store_Address' => $info['address'],
             'region' => $info['region'],
             'province' => $info['province'],
             'municipality' => $info['municipality'],
@@ -158,8 +81,57 @@ final class SellerApplicationRepository
             'vat_status' => $info['vat_status'],
             'sworn_declaration' => $info['sworn_declaration'],
             'submission_mode' => $submissionMode,
-            'status' => $status,
-        ]);
+            'application_Status' => $status,
+        ];
+
+        $filteredData = [];
+        foreach ($candidateData as $col => $val) {
+            if ($existingCols === [] || in_array(strtolower($col), $existingCols, true)) {
+                $filteredData[$col] = $val;
+            }
+        }
+
+        if ($existingId !== null) {
+            $setClauses = [];
+            $params = [
+                'application_id' => $existingId,
+                'user_id' => $userId,
+            ];
+            foreach ($filteredData as $col => $val) {
+                $paramKey = strtolower($col);
+                $setClauses[] = "`{$col}` = :{$paramKey}";
+                $params[$paramKey] = $val;
+            }
+            if ($existingCols === [] || in_array('application_date', $existingCols, true)) {
+                $setClauses[] = '`application_Date` = NOW()';
+            }
+            if ($existingCols === [] || in_array('application_reviewedat', $existingCols, true)) {
+                $setClauses[] = '`application_ReviewedAt` = NULL';
+            }
+
+            $sql = 'UPDATE `SELLER_APPLICATIONS` SET ' . implode(', ', $setClauses)
+                . ' WHERE `application_ID` = :application_id AND `user_id` = :user_id';
+            $query = $this->database->prepare($sql);
+            $query->execute($params);
+
+            return $existingId;
+        }
+
+        $columns = ['`user_id`'];
+        $placeholders = [':user_id'];
+        $params = ['user_id' => $userId];
+
+        foreach ($filteredData as $col => $val) {
+            $paramKey = strtolower($col);
+            $columns[] = "`{$col}`";
+            $placeholders[] = ":{$paramKey}";
+            $params[$paramKey] = $val;
+        }
+
+        $sql = 'INSERT INTO `SELLER_APPLICATIONS` (' . implode(', ', $columns)
+            . ') VALUES (' . implode(', ', $placeholders) . ')';
+        $query = $this->database->prepare($sql);
+        $query->execute($params);
 
         return (int) $this->database->lastInsertId();
     }
@@ -363,7 +335,7 @@ final class SellerApplicationUserRepository
 
 final class SellerApplicationDocumentStorage
 {
-    private const MAX_FILE_SIZE = 5242880;
+    private const MAX_FILE_SIZE = 20971520; // 20 MB to match frontend upload hint
     private const ALLOWED_MIME_TYPES = [
         'image/jpeg' => 'jpg',
         'image/png' => 'png',
@@ -385,7 +357,7 @@ final class SellerApplicationDocumentStorage
             throw new SellerApplicationApiException(422, "The {$type} upload failed.");
         }
         if (!isset($file['tmp_name'], $file['size']) || (int) $file['size'] > self::MAX_FILE_SIZE) {
-            throw new SellerApplicationApiException(422, "The {$type} file must not exceed 5 MB.");
+            throw new SellerApplicationApiException(422, "The {$type} file must not exceed 20 MB.");
         }
         if (!is_uploaded_file($file['tmp_name'])) {
             throw new SellerApplicationApiException(422, "The {$type} upload is invalid.");
@@ -433,6 +405,27 @@ final class SellerApplicationService
 
         $user['user_Role'] = strtolower(trim((string) $user['user_Role']));
         return $user;
+    }
+
+    public function myStatus(array $user): array
+    {
+        $application = $this->applications->findLatestForUser((int) $user['user_ID']);
+        $isApproved = $user['user_Role'] === 'seller'
+            || ($application !== null && $application['application_Status'] === SellerApplicationStatus::APPROVED);
+
+        return [
+            'status' => 200,
+            'isApproved' => $isApproved,
+            'userRole' => $user['user_Role'],
+            'data' => $application === null ? null : [
+                'applicationId' => (int) $application['application_ID'],
+                'storeName' => $application['store_Name'],
+                'applicationStatus' => $application['application_Status'],
+                'submissionMode' => $application['submission_mode'] ?? null,
+                'submittedAt' => $application['application_Date'],
+                'reviewedAt' => $application['application_ReviewedAt'],
+            ],
+        ];
     }
 
     public function submit(array $user, array $info, array $files): array
@@ -500,7 +493,7 @@ final class SellerApplicationService
                 $this->notify(
                     (int) $user['user_ID'],
                     'Application received',
-                    'Your seller application has been received.'
+                    'Your seller application has been received and is awaiting admin approval.'
                 );
             }
 
@@ -519,9 +512,10 @@ final class SellerApplicationService
 
         return [
             'status' => $existingId === null ? 201 : 200,
+            'isApproved' => false,
             'message' => $isDeferred
-                ? 'Saved as deferred. You need to submit your business info to unlock full seller features.'
-                : 'Seller application submitted successfully.',
+                ? 'Saved as deferred. Full shop access stays locked until you submit your business info and receive admin approval.'
+                : 'Seller application submitted. Full shop access stays locked until admin approval.',
             'applicationStatus' => $isDeferred ? SellerApplicationStatus::DEFERRED : SellerApplicationStatus::PENDING,
             'applicationId' => $applicationId,
         ];
@@ -543,6 +537,7 @@ final class SellerApplicationService
 
         return [
             'status' => 200,
+            'isApproved' => $application['application_Status'] === SellerApplicationStatus::APPROVED,
             'data' => [
                 'applicationId' => (int) $application['application_ID'],
                 'storeName' => $application['store_Name'],
@@ -753,8 +748,26 @@ final class SellerApplicationController
         $this->sessions = new SessionManager();
     }
 
+    private function applyCors(): void
+    {
+        $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+        if ($origin !== '') {
+            header("Access-Control-Allow-Origin: {$origin}");
+            header('Vary: Origin');
+            header('Access-Control-Allow-Credentials: true');
+            header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+            header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+        }
+
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+            http_response_code(204);
+            exit;
+        }
+    }
+
     public function handle(): never
     {
+        $this->applyCors();
         header('Cache-Control: no-store');
         try {
             $this->sessions->start();
@@ -774,6 +787,9 @@ final class SellerApplicationController
             if ($action === 'submit') {
                 $this->requireMethod('POST');
                 $this->sendJson($this->service->submit($user, $_POST, $_FILES));
+            } elseif ($action === 'my_status') {
+                $this->requireMethod('GET');
+                $this->sendJson($this->service->myStatus($user));
             } elseif ($action === 'status') {
                 $this->requireMethod('GET');
                 $this->sendJson($this->service->status(
