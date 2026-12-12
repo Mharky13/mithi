@@ -67,13 +67,43 @@ const API_BASE = (
 ).replace(/\/+$/, "");
 const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/Seller/seller_application.php?action=submit`;
 
+function readAuthToken() {
+  const keys = [
+    "mithi_token",
+    "mithi_auth_token",
+    "auth_token",
+    "token",
+    "access_token",
+  ];
+  for (const key of keys) {
+    try {
+      const val =
+        localStorage.getItem(key) || sessionStorage.getItem(key) || "";
+      if (val.trim()) return val.trim().replace(/^Bearer\s+/i, "");
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+  return "";
+}
+
 function saveVerificationState(status, message = "", extra = {}) {
   try {
+    const isApproved = status === "approved";
+    const isTrialActive = Boolean(extra.isTrialActive);
+    const hasSellerAccess =
+      typeof extra.hasSellerAccess === "boolean"
+        ? extra.hasSellerAccess
+        : isApproved || isTrialActive;
+
     localStorage.setItem(
       VERIFICATION_STORAGE_KEY,
       JSON.stringify({
         status,
-        isApproved: status === "approved",
+        isApproved,
+        hasSellerAccess,
+        isTrialActive,
+        trialEndsAt: extra.trialEndsAt || null,
         message,
         ...extra,
         updatedAt: new Date().toISOString(),
@@ -365,10 +395,14 @@ export default function BusinessInfoPage() {
         if (idFrontFile) formData.append("government_id", idFrontFile);
       }
 
+      const token = readAuthToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
       try {
         const res = await fetch(SELLER_APPLICATION_ENDPOINT, {
           method: "POST",
           body: formData,
+          headers,
           credentials: "include",
         });
         const rawText = await res.text();
@@ -394,29 +428,54 @@ export default function BusinessInfoPage() {
           return;
         }
 
+        const trialDays = Number(data.trialDaysRemaining ?? 3);
+        const trialEndsAt = data.trialEndsAt || null;
+        const isTrialActive =
+          typeof data.isTrialActive === "boolean" ? data.isTrialActive : true;
+        const hasSellerAccess =
+          typeof data.hasSellerAccess === "boolean"
+            ? data.hasSellerAccess
+            : isTrialActive;
+
         if (choseLater) {
           saveVerificationState(
             "deferred",
-            "Limited access only. Submit your business info for admin approval to unlock full seller features.",
-            { applicationId: data.applicationId },
+            `3-day seller trial active (${trialDays} day${trialDays === 1 ? "" : "s"} left) while awaiting admin approval. Complete your business info anytime; if unapproved after 3 days, your account reverts to customer and your products are hidden.`,
+            {
+              applicationId: data.applicationId,
+              hasSellerAccess,
+              isTrialActive,
+              trialEndsAt,
+            },
           );
           navigate("/seller/dashboard", {
             state: {
               verificationStatus: "deferred",
               isApprovedSeller: false,
+              hasSellerAccess,
+              isTrialActive,
+              trialEndsAt,
               applicationId: data.applicationId,
             },
           });
         } else {
           saveVerificationState(
             "pending",
-            "Waiting for admin approval. Full shop features stay locked until approved.",
-            { applicationId: data.applicationId },
+            `3-day seller trial active (${trialDays} day${trialDays === 1 ? "" : "s"} left) while awaiting admin approval. If unapproved after 3 days, your account reverts to customer and your products are hidden.`,
+            {
+              applicationId: data.applicationId,
+              hasSellerAccess,
+              isTrialActive,
+              trialEndsAt,
+            },
           );
           navigate("/seller/dashboard", {
             state: {
               verificationStatus: "pending",
               isApprovedSeller: false,
+              hasSellerAccess,
+              isTrialActive,
+              trialEndsAt,
               applicationId: data.applicationId,
               justSubmittedNow: true,
             },
@@ -461,8 +520,9 @@ export default function BusinessInfoPage() {
         <h1 className="page-title">Tell us about your business</h1>
         <div className="page-lead">
           <p>
-            Choose Submit Later for limited access now, or submit your business
-            details for admin approval to unlock all features.
+            Choose Submit Now or Submit Later to start a 3-day seller trial while
+            awaiting admin approval. If unapproved after 3 days, your account
+            reverts to customer and your products are hidden.
           </p>
           <p className="required-note">* Required fields</p>
         </div>
@@ -518,8 +578,8 @@ export default function BusinessInfoPage() {
                     <span className="radio-label">Submit Later</span>
                   </label>
                   <p className="radio-aside">
-                    Submit Later gives limited access. You can click Submit now
-                    from your dashboard anytime.
+                    Both options start a 3-day seller trial while awaiting admin
+                    approval. You can complete your details anytime.
                   </p>
                 </div>
               </fieldset>
