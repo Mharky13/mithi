@@ -1,57 +1,127 @@
+import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "")
+  .trim()
+  .replace(/\/+$/, "");
 
 function readSellerVerification() {
   try {
     const raw = localStorage.getItem(VERIFICATION_STORAGE_KEY);
-    if (!raw) return { status: "none", message: "" };
+    if (!raw) return { status: "none", isApproved: false, message: "" };
     const parsed = JSON.parse(raw);
+    const status = String(parsed?.status || "none").toLowerCase();
+    const isApproved =
+      typeof parsed?.isApproved === "boolean"
+        ? parsed.isApproved
+        : status === "approved";
+
     return {
-      status: parsed?.status || "none",
+      status: isApproved ? "approved" : status,
+      isApproved,
       message: parsed?.message || "",
     };
   } catch {
-    return { status: "none", message: "" };
+    return { status: "none", isApproved: false, message: "" };
   }
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
-
-async function syncSellerApprovalStatus() {
-  const res = await fetch(`${API_BASE}/Backend/seller_application.php?action=my_status`, {
-    credentials: "include",
-  });
-  const payload = await res.json().catch(() => null);
-  if (res.ok && payload) {
-    const appStatus = (payload.data?.applicationStatus || "deferred").toLowerCase();
-    const isApproved = Boolean(payload.isApproved);
+function writeSellerVerification(status, isApproved, message = "") {
+  try {
     localStorage.setItem(
-      "mithi_seller_verification",
+      VERIFICATION_STORAGE_KEY,
       JSON.stringify({
-        status: isApproved ? "approved" : appStatus,
+        status: isApproved ? "approved" : status,
         isApproved,
+        message,
         updatedAt: new Date().toISOString(),
       }),
     );
-    return isApproved;
+  } catch {
+    /* ignore storage errors */
   }
-  return false;
 }
 
 export default function DashboardOnlyGuard({ children }) {
-  const verification = readSellerVerification();
+  const [verification, setVerification] = useState(() =>
+    readSellerVerification(),
+  );
+  const [checking, setChecking] = useState(true);
 
-  if (verification.status === "deferred") {
+  useEffect(() => {
+    let active = true;
+
+    async function verifyWithBackend() {
+      try {
+        const res = await fetch(
+          `${API_BASE}/Backend/seller_application.php?action=my_status`,
+          { credentials: "include" },
+        );
+        const payload = await res.json().catch(() => null);
+
+        if (!active) return;
+
+        if (res.ok && payload) {
+          const isApproved = Boolean(payload.isApproved);
+          const rawStatus = String(
+            payload.data?.applicationStatus ||
+              (isApproved ? "approved" : "deferred"),
+          ).toLowerCase();
+          const nextStatus = isApproved ? "approved" : rawStatus;
+          const nextMessage = isApproved
+            ? ""
+            : nextStatus === "pending"
+              ? "Waiting for admin approval. Full shop features stay locked until approved."
+              : "Other seller features are locked while business verification is incomplete. Complete verification to unlock them.";
+
+          writeSellerVerification(nextStatus, isApproved, nextMessage);
+          setVerification({
+            status: nextStatus,
+            isApproved,
+            message: nextMessage,
+          });
+        } else if (res.status === 401 || res.status === 403) {
+          writeSellerVerification(
+            "none",
+            false,
+            "Sign in with an approved seller account to access full shop features.",
+          );
+          setVerification({
+            status: "none",
+            isApproved: false,
+            message:
+              "Sign in with an approved seller account to access full shop features.",
+          });
+        }
+      } catch {
+        /* keep cached state if offline */
+      } finally {
+        if (active) setChecking(false);
+      }
+    }
+
+    verifyWithBackend();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (checking && !verification.isApproved) {
+    return null;
+  }
+
+  if (!verification.isApproved) {
     return (
       <Navigate
         to="/seller/dashboard"
         replace
         state={{
-          verificationStatus: "deferred",
+          verificationStatus: verification.status,
+          isApprovedSeller: false,
           blockedFeatureNotice:
             verification.message ||
-            "Other seller features are locked while Submit Later is active. Complete business verification to unlock them.",
+            "Full shop features stay locked until admin approval is granted.",
         }}
       />
     );
