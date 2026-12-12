@@ -300,15 +300,15 @@ final class SellerApplicationRepository
             ]);
         }
 
-        if ($this->tableExists('USERS')) {
-            $this->database->prepare(
-                "UPDATE `USERS` SET `user_Role` = 'Customer' WHERE `user_ID` = :user_id"
-            )->execute(['user_id' => $userId]);
-        }
-
         if ($this->tableExists('users')) {
             $this->database->prepare(
                 "UPDATE `users` SET `role` = 'customer' WHERE `id` = :user_id"
+            )->execute(['user_id' => $userId]);
+        }
+
+        if ($this->tableExists('USERS')) {
+            $this->database->prepare(
+                "UPDATE `USERS` SET `user_Role` = 'Customer' WHERE `user_ID` = :user_id"
             )->execute(['user_id' => $userId]);
         }
 
@@ -469,11 +469,25 @@ final class SellerApplicationUserRepository
     {
     }
 
-    private function tableColumns(string $table): array
+    private function tableExists(string $table): bool
     {
         try {
+            $statement = $this->database->prepare('SHOW TABLES LIKE :table_name');
+            $statement->execute(['table_name' => $table]);
+            return $statement->fetchColumn() !== false;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function tableColumns(string $table): array
+    {
+        if (!$this->tableExists($table)) {
+            return [];
+        }
+        try {
             $statement = $this->database->query("SHOW COLUMNS FROM `{$table}`");
-            return $statement === false ? [] : $statement->fetchAll(PDO::FETCH_COLUMN);
+            return $statement === false ? [] : array_map('strval', $statement->fetchAll(PDO::FETCH_COLUMN));
         } catch (Throwable) {
             return [];
         }
@@ -482,7 +496,10 @@ final class SellerApplicationUserRepository
     public function findActiveUser(int $userId): ?array
     {
         $query = $this->database->prepare(
-            "SELECT user_ID, user_Email, user_Role FROM USERS WHERE user_ID = :user_id AND LOWER(TRIM(user_Status)) = 'active' LIMIT 1"
+            "SELECT id AS user_ID, id, email AS user_Email, email, role AS user_Role, role, first_name, last_name, phone, name
+             FROM `users`
+             WHERE `id` = :user_id AND `status` = 'active'
+             LIMIT 1"
         );
         $query->execute(['user_id' => $userId]);
         $user = $query->fetch();
@@ -492,44 +509,66 @@ final class SellerApplicationUserRepository
 
     public function findCustomer(int $userId): ?array
     {
-        $customerCols = $this->tableColumns('CUSTOMERS');
-        $hasFirstLast = in_array('first_name', $customerCols, true) && in_array('last_name', $customerCols, true);
+        if ($this->tableExists('CUSTOMERS')) {
+            $customerCols = $this->tableColumns('CUSTOMERS');
+            $hasFirstLast = in_array('first_name', $customerCols, true) && in_array('last_name', $customerCols, true);
 
-        if ($hasFirstLast) {
-            $query = $this->database->prepare(
-                'SELECT customer_ID, customer_Phone, first_name, last_name FROM CUSTOMERS WHERE user_ID = :user_id LIMIT 1'
-            );
-            $query->execute(['user_id' => $userId]);
-            $customer = $query->fetch();
-            if ($customer === false) {
-                return null;
+            if ($hasFirstLast) {
+                $query = $this->database->prepare(
+                    'SELECT customer_ID, customer_Phone, first_name, last_name FROM CUSTOMERS WHERE user_ID = :user_id LIMIT 1'
+                );
+                $query->execute(['user_id' => $userId]);
+                $customer = $query->fetch();
+                if ($customer !== false) {
+                    $customer['first_name'] = (string) ($customer['first_name'] ?? '');
+                    $customer['last_name'] = (string) ($customer['last_name'] ?? '');
+                    $customer['full_name'] = AuthService::formatFullName($customer['first_name'], $customer['last_name']);
+                    return $customer;
+                }
+            } else {
+                $query = $this->database->prepare(
+                    'SELECT customer_ID, customer_Phone, customer_FN, customer_LN FROM CUSTOMERS WHERE user_ID = :user_id LIMIT 1'
+                );
+                $query->execute(['user_id' => $userId]);
+                $customer = $query->fetch();
+                if ($customer !== false) {
+                    $firstName = (string) ($customer['customer_FN'] ?? '');
+                    $lastName = (string) ($customer['customer_LN'] ?? '');
+                    $customer['first_name'] = $firstName;
+                    $customer['last_name'] = $lastName;
+                    $customer['full_name'] = AuthService::formatFullName($firstName, $lastName);
+                    return $customer;
+                }
             }
-            $customer['first_name'] = (string) ($customer['first_name'] ?? '');
-            $customer['last_name'] = (string) ($customer['last_name'] ?? '');
-            $customer['full_name'] = AuthService::formatFullName($customer['first_name'], $customer['last_name']);
-            return $customer;
         }
 
-        $query = $this->database->prepare(
-            'SELECT customer_ID, customer_Phone, customer_FN, customer_LN FROM CUSTOMERS WHERE user_ID = :user_id LIMIT 1'
-        );
-        $query->execute(['user_id' => $userId]);
-        $customer = $query->fetch();
-        if ($customer === false) {
+        $user = $this->findActiveUser($userId);
+        if ($user === null) {
             return null;
         }
 
-        $firstName = (string) ($customer['customer_FN'] ?? '');
-        $lastName = (string) ($customer['customer_LN'] ?? '');
-        $customer['first_name'] = $firstName;
-        $customer['last_name'] = $lastName;
-        $customer['full_name'] = AuthService::formatFullName($firstName, $lastName);
+        $firstName = (string) ($user['first_name'] ?? '');
+        $lastName = (string) ($user['last_name'] ?? '');
+        if ($firstName === '' && $lastName === '' && !empty($user['name'])) {
+            $parts = preg_split('/\s+/', trim((string) $user['name']), 2) ?: [];
+            $firstName = $parts[0] ?? '';
+            $lastName = $parts[1] ?? '';
+        }
 
-        return $customer;
+        return [
+            'customer_ID' => null,
+            'customer_Phone' => (string) ($user['phone'] ?? ''),
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'full_name' => AuthService::formatFullName($firstName, $lastName),
+        ];
     }
 
     public function findAdminId(int $userId): ?int
     {
+        if (!$this->tableExists('ADMINS')) {
+            return null;
+        }
         $query = $this->database->prepare(
             'SELECT admin_ID FROM ADMINS WHERE user_ID = :user_id LIMIT 1'
         );
@@ -542,12 +581,16 @@ final class SellerApplicationUserRepository
     public function promoteToSeller(int $userId, array $customer, array $user, string $storeName): void
     {
         $update = $this->database->prepare(
-            "UPDATE USERS SET user_Role = 'Seller' WHERE user_ID = :user_id"
+            "UPDATE `users` SET `role` = 'seller' WHERE `id` = :user_id"
         );
         $update->execute(['user_id' => $userId]);
 
-        $firstName = (string) ($customer['first_name'] ?? $customer['customer_FN'] ?? '');
-        $lastName = (string) ($customer['last_name'] ?? $customer['customer_LN'] ?? '');
+        if (!$this->tableExists('SELLERS')) {
+            return;
+        }
+
+        $firstName = (string) ($customer['first_name'] ?? $customer['customer_FN'] ?? $user['first_name'] ?? '');
+        $lastName = (string) ($customer['last_name'] ?? $customer['customer_LN'] ?? $user['last_name'] ?? '');
         $sellerCols = $this->tableColumns('SELLERS');
         $usesSplitCols = in_array('first_name', $sellerCols, true) && in_array('last_name', $sellerCols, true);
 
@@ -575,8 +618,8 @@ final class SellerApplicationUserRepository
 
         $insert->execute([
             'user_id' => $userId,
-            'phone' => $customer['customer_Phone'] ?? '',
-            'email' => $user['user_Email'],
+            'phone' => $customer['customer_Phone'] ?? $user['phone'] ?? '',
+            'email' => $user['email'] ?? $user['user_Email'] ?? '',
             'first_name' => $firstName,
             'last_name' => $lastName,
             'store_name' => $storeName,
