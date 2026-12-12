@@ -181,7 +181,7 @@ final class SellerApplicationRepository
                 }
             }
 
-            $sql = "UPDATE `SELLER_APPLICATIONS` SET " . implode(', ', $setClauses)
+            $sql = 'UPDATE `SELLER_APPLICATIONS` SET ' . implode(', ', $setClauses)
                 . " WHERE `application_ID` = :application_id AND `{$userCol}` = :user_id";
             $query = $this->database->prepare($sql);
             $query->execute($params);
@@ -531,7 +531,7 @@ final class SellerApplicationUserRepository
     public function findAdminId(int $userId): ?int
     {
         $query = $this->database->prepare(
-            'SELECT admin_ID FROM ADMINS WHERE user_ID = :user__id LIMIT 1'
+            'SELECT admin_ID FROM ADMINS WHERE user_ID = :user_id LIMIT 1'
         );
         $query->execute(['user_id' => $userId]);
         $adminId = $query->fetchColumn();
