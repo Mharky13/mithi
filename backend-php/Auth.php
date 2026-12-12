@@ -1,25 +1,36 @@
 <?php
 declare(strict_types=1);
 
-$allowedOrigins = [
-    'https://mithi-app.onrender.com',
-    'http://localhost:5173',
-];
-$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if (in_array($origin, $allowedOrigins, true)) {
-    header("Access-Control-Allow-Origin: $origin");
-    header('Access-Control-Allow-Credentials: true');
-    header('Vary: Origin');
-    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
-    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-}
-
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
-    http_response_code(200);
-    exit;
-}
-
 require_once __DIR__ . '/database.php';
+
+if (!function_exists('mithi_apply_cors')) {
+    function mithi_apply_cors(): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+
+        $allowedOrigins = [
+            'https://mithi-app.onrender.com',
+            'http://localhost:5173',
+        ];
+        $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+        if (is_string($origin) && in_array($origin, $allowedOrigins, true)) {
+            header("Access-Control-Allow-Origin: {$origin}");
+            header('Access-Control-Allow-Credentials: true');
+            header('Vary: Origin');
+            header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
+            header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+        }
+
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+            http_response_code(204);
+            exit;
+        }
+    }
+}
+
+mithi_apply_cors();
 
 final class ApiException extends RuntimeException
 {
@@ -69,12 +80,14 @@ final class JsonResponse
 {
     public static function send(int $status, array $body): never
     {
-        if (ob_get_level() > 0) {
-            ob_clean();
+        while (ob_get_level() > 0) {
+            ob_end_clean();
         }
         http_response_code($status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store');
+        }
         echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
@@ -150,14 +163,27 @@ final class SessionManager
         return hash('sha256', 'mithi_auth_token_v1:' . $secret, true);
     }
 
+    private function shouldUseSecureCookie(): bool
+    {
+        if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
+            return true;
+        }
+        $forwardedProto = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
+        if ($forwardedProto === 'https') {
+            return true;
+        }
+        $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+        return !str_starts_with($host, 'localhost') && !str_starts_with($host, '127.0.0.1');
+    }
+
     public function issueToken(int $userId, string $role): string
     {
         $payload = json_encode([
             'uid' => $userId,
             'role' => $role,
-            'exp' => time() + (86400 * 7), // 7 days
+            'exp' => time() + (86400 * 7),
         ]);
-        $b64 = rtrim(strtr(base64_encode($payload), '+/', '-_'), '=');
+        $b64 = rtrim(strtr(base64_encode((string) $payload), '+/', '-_'), '=');
         $sig = rtrim(strtr(base64_encode(hash_hmac('sha256', $b64, $this->signingSecret(), true)), '+/', '-_'), '=');
         return $b64 . '.' . $sig;
     }
@@ -197,7 +223,7 @@ final class SessionManager
         if (!preg_match('/^([A-Za-z0-9\-_]+)\.([A-Za-z0-9\-_]+)$/', $token, $parts)) {
             return null;
         }
-        [$full, $b64, $sig] = $parts;
+        [, $b64, $sig] = $parts;
         $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', $b64, $this->signingSecret(), true)), '+/', '-_'), '=');
         if (!hash_equals($expected, $sig)) {
             return null;
@@ -218,31 +244,8 @@ final class SessionManager
         return $this->verifyTokenString($this->extractBearerHeader());
     }
 
-    public function start(): void
+    private function restoreFromBearerIfEmpty(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            if (empty($_SESSION['user_id'])) {
-                $tokenUser = $this->verifyBearerToken();
-                if ($tokenUser !== null) {
-                    $_SESSION['user_id'] = $tokenUser['user_id'];
-                    $_SESSION['user_role'] = $tokenUser['user_role'];
-                }
-            }
-            return;
-        }
-        session_name('mithi_session');
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => true,
-            'httponly' => true,
-            'samesite' => 'None',
-        ]);
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_only_cookies', '1');
-        session_start();
-
-        // Fallback: restore session user from Bearer token if cross-site cookie was blocked
         if (empty($_SESSION['user_id'])) {
             $tokenUser = $this->verifyBearerToken();
             if ($tokenUser !== null) {
@@ -250,6 +253,31 @@ final class SessionManager
                 $_SESSION['user_role'] = $tokenUser['user_role'];
             }
         }
+    }
+
+    public function start(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $this->restoreFromBearerIfEmpty();
+            return;
+        }
+
+        $secure = $this->shouldUseSecureCookie();
+        $sameSite = $secure ? 'None' : 'Lax';
+
+        session_name('mithi_session');
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => $sameSite,
+        ]);
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        session_start();
+
+        $this->restoreFromBearerIfEmpty();
     }
 
     public function completeLogin(int $userId, string $role): string
@@ -266,15 +294,15 @@ final class SessionManager
         $this->start();
         $_SESSION = [];
 
-        if (ini_get('session.use_cookies')) {
+        if (ini_get('session.use_cookies') && !headers_sent()) {
             $cookie = session_get_cookie_params();
             setcookie(session_name(), '', [
                 'expires' => time() - 42000,
-                'path' => $cookie['path'],
-                'domain' => $cookie['domain'],
-                'secure' => true,
+                'path' => $cookie['path'] ?: '/',
+                'domain' => $cookie['domain'] ?: '',
+                'secure' => (bool) ($cookie['secure'] ?? $this->shouldUseSecureCookie()),
                 'httponly' => true,
-                'samesite' => 'None',
+                'samesite' => (string) ($cookie['samesite'] ?? ($this->shouldUseSecureCookie() ? 'None' : 'Lax')),
             ]);
         }
 
@@ -373,13 +401,13 @@ final class AuthService
             }
             throw $error;
         }
-        $token = $this->sessions->completeLogin((int) $nextUserId, $role);
+        $token = $this->sessions->completeLogin($nextUserId, $role);
         return new ApiResult(201, [
             'success' => true,
             'message' => 'Account created.',
             'token' => $token,
             'user' => [
-                'id' => (int) $nextUserId,
+                'id' => $nextUserId,
                 'first_name' => $firstName,
                 'last_name' => $lastName,
                 'name' => self::formatFullName($firstName, $lastName),
@@ -433,7 +461,9 @@ final class AuthService
             }
             $this->database->commit();
         } catch (Throwable $error) {
-            $this->database->rollBack();
+            if ($this->database->inTransaction()) {
+                $this->database->rollBack();
+            }
             throw $error;
         }
     }
@@ -722,8 +752,9 @@ final class ReviewsHandler
 
     private function hasColumn(string $table, string $column): bool
     {
-        $stmt = $this->database->query("SHOW COLUMNS FROM `{$table}` LIKE '{$column}'");
-        return $stmt !== false && $stmt->fetch() !== false;
+        $stmt = $this->database->prepare("SHOW COLUMNS FROM `{$table}` LIKE :column_name");
+        $stmt->execute(['column_name' => $column]);
+        return $stmt->fetch() !== false;
     }
 }
 

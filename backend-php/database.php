@@ -1,23 +1,25 @@
 <?php
-$allowedOrigins = [
-    'https://mithi-app.onrender.com',
-    'http://localhost:5173',
-];
-$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if (in_array($origin, $allowedOrigins, true)) {
-    header("Access-Control-Allow-Origin: $origin");
-    header('Access-Control-Allow-Credentials: true');
-    header('Vary: Origin');
-}
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
-header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+declare(strict_types=1);
 
+if (!headers_sent()) {
+    $allowedOrigins = [
+        'https://mithi-app.onrender.com',
+        'http://localhost:5173',
+    ];
+    $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+    if (is_string($origin) && in_array($origin, $allowedOrigins, true)) {
+        header("Access-Control-Allow-Origin: {$origin}");
+        header('Access-Control-Allow-Credentials: true');
+        header('Vary: Origin');
+    }
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
+    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+}
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
-    http_response_code(200);
+    http_response_code(204);
     exit;
 }
-
 
 $envFile = __DIR__ . '/.env';
 if (is_file($envFile) && is_readable($envFile)) {
@@ -29,15 +31,22 @@ if (is_file($envFile) && is_readable($envFile)) {
         [$k, $v] = explode('=', $line, 2);
         $k = trim($k);
         $v = trim($v, " \t\n\r\0\x0B\"'");
-        if (getenv($k) === false) {
+        if ($k !== '' && getenv($k) === false) {
             putenv("{$k}={$v}");
         }
     }
 }
+
 final class Database
 {
+    private static ?PDO $connection = null;
+
     public static function connect(): PDO
     {
+        if (self::$connection instanceof PDO) {
+            return self::$connection;
+        }
+
         $host = getenv('DB_HOST') ?: 'gateway01.ap-southeast-1.prod.aws.tidbcloud.com';
         $port = getenv('DB_PORT') ?: '4000';
         $name = getenv('DB_NAME') ?: 'mithi_v2';
@@ -48,18 +57,25 @@ final class Database
             throw new RuntimeException('Database configuration is incomplete.');
         }
 
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => true,
+        ];
+        $caPath = __DIR__ . '/isrgrootx1.pem';
+        if (is_file($caPath) && is_readable($caPath)) {
+            $options[PDO::MYSQL_ATTR_SSL_CA] = $caPath;
+        }
+
         $connection = new PDO(
             "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4",
             $user,
             $password,
-            [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => true,
-                PDO::MYSQL_ATTR_SSL_CA => __DIR__ . '/isrgrootx1.pem',
-            ]
+            $options
         );
         $connection->exec("SET time_zone = '+00:00'");
+        self::$connection = $connection;
+
         return $connection;
     }
 
