@@ -61,9 +61,10 @@ const GROUPS = [
 const UPLOAD_IDS = ["primaryDoc", "idFront", "birCert", "birSeal"];
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "")
-  .trim()
-  .replace(/\/+$/, "");
+const DEFAULT_BACKEND_URL = "https://mithi-kgae.onrender.com";
+const API_BASE = (
+  (import.meta.env.VITE_API_BASE_URL || "").trim() || DEFAULT_BACKEND_URL
+).replace(/\/+$/, "");
 const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/Backend/seller_application.php?action=submit`;
 
 function saveVerificationState(status, message = "", extra = {}) {
