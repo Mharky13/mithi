@@ -82,7 +82,7 @@ function rememberViewed(item) {
   }
 }
 
-/* ── Details revealed only when hovering mouse over a product ──────── */
+/* ── Hover details shown on screen when hovering a product ────────── */
 function HoverDetails({ item }) {
   const region = item.region ? String(item.region).trim() : "";
   const categoryLabel =
@@ -91,7 +91,7 @@ function HoverDetails({ item }) {
   const summary = String(item.short_description || item.description || "").trim();
 
   return (
-    <div className="prod-hover-panel">
+    <div className="prod-hover-box">
       {(region || categoryLabel) && (
         <div className="prod-hover-tags">
           {region && (
@@ -107,7 +107,7 @@ function HoverDetails({ item }) {
         </div>
       )}
       {summary && <p className="prod-hover-desc">{summary}</p>}
-      <div className="prod-hover-footer">
+      <div className="prod-hover-meta">
         <span>{formatSoldLabel(item.sold_count)}</span>
         {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
       </div>
