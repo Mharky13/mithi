@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import SellerShell from "../components/SellerShell";
 import { peso } from "../hooks/sellerData";
@@ -7,6 +7,14 @@ import { sellerApi } from "../../api/auth";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
 const DASHBOARD_ENDPOINT = "/backend-php/Seller/seller_dashboard.php";
+
+const RANGE_PRESETS = [
+  { id: "7d", label: "Last 7 days", days: 7 },
+  { id: "30d", label: "Last 30 days", days: 30 },
+  { id: "90d", label: "Last 90 days", days: 90 },
+  { id: "all", label: "All time", days: null },
+  { id: "custom", label: "Custom range", days: null },
+];
 
 function readVerificationState() {
   try {
@@ -35,6 +43,39 @@ function readAuthHeader() {
   }
 }
 
+function parseOrderDate(order) {
+  const raw =
+    order?.created_at ||
+    order?.createdAt ||
+    order?.date ||
+    order?.order_date ||
+    order?.updated_at ||
+    "";
+  if (!raw) return null;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function toDateKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatShortDate(dateKey) {
+  const [y, m, d] = String(dateKey).split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString("en-PH", { month: "short", day: "numeric" });
+}
+
+function isCancelledOrRejected(status) {
+  return ["cancelled", "canceled", "rejected", "refunded"].includes(
+    String(status || "").toLowerCase(),
+  );
+}
+
 export default function DashboardPage() {
   const location = useLocation();
   const statsRef = useRef(null);
@@ -46,6 +87,15 @@ export default function DashboardPage() {
   const [verification, setVerification] = useState(() =>
     readVerificationState(),
   );
+
+  // Analytics & chart state
+  const [dateRangePreset, setDateRangePreset] = useState("30d");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [chartMetric, setChartMetric] = useState("revenue"); // "revenue" | "orders"
+  const [hoveredBucket, setHoveredBucket] = useState(null);
+  const [allOrders, setAllOrders] = useState([]);
+  const [reportSummary, setReportSummary] = useState({});
 
   // Price-only product management & price history state
   const [productsList, setProductsList] = useState([]);
@@ -94,12 +144,17 @@ export default function DashboardPage() {
           const reportData = reports?.data || {};
           const orders = Array.isArray(orderResponse?.data?.items)
             ? orderResponse.data.items
-            : [];
+            : Array.isArray(orderResponse?.data)
+              ? orderResponse.data
+              : [];
           const products = Array.isArray(productResponse?.data?.items)
             ? productResponse.data.items
             : Array.isArray(dashExtra?.data?.products)
               ? dashExtra.data.products
               : [];
+
+          setReportSummary(reportData);
+          setAllOrders(orders);
 
           const resolvedProducts = Array.isArray(dashExtra?.data?.products)
             ? dashExtra.data.products
@@ -109,14 +164,22 @@ export default function DashboardPage() {
 
           setProductsList(resolvedProducts);
           setSelectedProductId((prev) => {
-            if (prev && resolvedProducts.some((item) => String(item.id) === String(prev))) {
+            if (
+              prev &&
+              resolvedProducts.some((item) => String(item.id) === String(prev))
+            ) {
               return prev;
             }
-            const firstId = resolvedProducts[0]?.id ? String(resolvedProducts[0].id) : "";
+            const firstId = resolvedProducts[0]?.id
+              ? String(resolvedProducts[0].id)
+              : "";
             if (firstId) {
               setPriceForm((f) => ({
                 ...f,
-                price: f.price === "" ? String(resolvedProducts[0].price ?? "") : f.price,
+                price:
+                  f.price === ""
+                    ? String(resolvedProducts[0].price ?? "")
+                    : f.price,
               }));
             }
             return firstId;
@@ -152,7 +215,7 @@ export default function DashboardPage() {
             },
             {
               label: "Total orders",
-              value: Number(reportData.order_count ?? 0),
+              value: Number(reportData.order_count ?? orders.length ?? 0),
               icon: "receipt-text",
             },
             { label: "Pending Orders", value: pendingCount, icon: "box" },
@@ -182,7 +245,8 @@ export default function DashboardPage() {
 
                 let actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`;
                 if (canDecide) {
-                  const disabledAttr = isLimitedAccess || isBanned ? " disabled" : "";
+                  const disabledAttr =
+                    isLimitedAccess || isBanned ? " disabled" : "";
                   actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve"${disabledAttr} style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject"${disabledAttr} style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
                 } else if (
                   ["cancelled", "canceled", "rejected"].includes(st)
@@ -327,9 +391,234 @@ export default function DashboardPage() {
     return () => clearInterval(pollTimer);
   }, []);
 
+  const analytics = useMemo(() => {
+    const now = new Date();
+    const endOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      23,
+      59,
+      59,
+      999,
+    );
+
+    let startDate = null;
+    let endDate = endOfToday;
+
+    const presetObj = RANGE_PRESETS.find((r) => r.id === dateRangePreset);
+    if (presetObj && typeof presetObj.days === "number") {
+      startDate = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - (presetObj.days - 1),
+        0,
+        0,
+        0,
+        0,
+      );
+    } else if (dateRangePreset === "custom") {
+      if (customStart) {
+        const s = new Date(`${customStart}T00:00:00`);
+        if (!Number.isNaN(s.getTime())) startDate = s;
+      }
+      if (customEnd) {
+        const e = new Date(`${customEnd}T23:59:59.999`);
+        if (!Number.isNaN(e.getTime())) endDate = e;
+      }
+    }
+
+    const filteredOrders = allOrders.filter((order) => {
+      const dt = parseOrderDate(order);
+      if (!dt) return dateRangePreset === "all";
+      if (startDate && dt < startDate) return false;
+      if (endDate && dt > endDate) return false;
+      return true;
+    });
+
+    const validOrders = filteredOrders.filter(
+      (o) => !isCancelledOrRejected(o.status),
+    );
+
+    const periodRevenue = validOrders.reduce(
+      (acc, o) => acc + Number(o.total ?? o.amount ?? 0),
+      0,
+    );
+    const periodOrderCount = validOrders.length;
+    const avgOrderValue =
+      periodOrderCount > 0 ? periodRevenue / periodOrderCount : 0;
+
+    // Build daily buckets for chart
+    const bucketMap = new Map();
+    if (startDate && endDate && startDate <= endDate) {
+      const cursor = new Date(
+        startDate.getFullYear(),
+        startDate.getMonth(),
+        startDate.getDate(),
+      );
+      const limit = new Date(
+        endDate.getFullYear(),
+        endDate.getMonth(),
+        endDate.getDate(),
+      );
+      let safety = 0;
+      while (cursor <= limit && safety < 180) {
+        const key = toDateKey(cursor);
+        bucketMap.set(key, {
+          key,
+          label: formatShortDate(key),
+          revenue: 0,
+          orders: 0,
+        });
+        cursor.setDate(cursor.getDate() + 1);
+        safety += 1;
+      }
+    }
+
+    for (const order of validOrders) {
+      const dt = parseOrderDate(order);
+      const key = dt ? toDateKey(dt) : "undated";
+      if (!bucketMap.has(key)) {
+        bucketMap.set(key, {
+          key,
+          label: key === "undated" ? "Recent" : formatShortDate(key),
+          revenue: 0,
+          orders: 0,
+        });
+      }
+      const b = bucketMap.get(key);
+      b.revenue += Number(order.total ?? order.amount ?? 0);
+      b.orders += 1;
+    }
+
+    const series = Array.from(bucketMap.values());
+
+    // Top-selling product breakdown
+    const productSalesMap = new Map();
+    const productById = new Map();
+    const productByName = new Map();
+    for (const prod of productsList) {
+      if (prod.id != null) productById.set(String(prod.id), prod);
+      if (prod.name) {
+        productByName.set(String(prod.name).trim().toLowerCase(), prod);
+      }
+    }
+
+    for (const order of validOrders) {
+      const orderTotal = Number(order.total ?? order.amount ?? 0);
+      const items = Array.isArray(order.items)
+        ? order.items
+        : Array.isArray(order.line_items)
+          ? order.line_items
+          : [];
+
+      if (items.length > 0) {
+        for (const item of items) {
+          const name =
+            item.name ||
+            item.product_name ||
+            item.title ||
+            (item.product_id && productById.get(String(item.product_id))?.name) ||
+            "Store Item";
+          const qty = Math.max(1, Number(item.quantity ?? item.qty ?? 1));
+          const unitPrice = Number(
+            item.price ??
+              item.unit_price ??
+              (item.product_id && productById.get(String(item.product_id))?.price) ??
+              0,
+          );
+          const lineRevenue =
+            item.subtotal != null
+              ? Number(item.subtotal)
+              : item.total != null
+                ? Number(item.total)
+                : unitPrice > 0
+                  ? unitPrice * qty
+                  : orderTotal / items.length;
+
+          const key = String(name).trim().toLowerCase();
+          const current = productSalesMap.get(key) || {
+            name: String(name).trim(),
+            units: 0,
+            revenue: 0,
+            orders: 0,
+          };
+          current.units += qty;
+          current.revenue += lineRevenue;
+          current.orders += 1;
+          productSalesMap.set(key, current);
+        }
+      } else {
+        const label =
+          order.product_name ||
+          order.item_name ||
+          (order.product_id && productById.get(String(order.product_id))?.name) ||
+          productsList[0]?.name ||
+          `Order ${order.order_no || order.id || ""}`.trim();
+        const key = String(label).trim().toLowerCase();
+        const current = productSalesMap.get(key) || {
+          name: String(label).trim(),
+          units: 0,
+          revenue: 0,
+          orders: 0,
+        };
+        current.units += Math.max(1, Number(order.quantity ?? order.items_count ?? 1));
+        current.revenue += orderTotal;
+        current.orders += 1;
+        productSalesMap.set(key, current);
+      }
+    }
+
+    // If orders lack item lines, blend in catalog products as baseline breakdown when zero sales exist
+    if (productSalesMap.size === 0 && productsList.length > 0) {
+      for (const prod of productsList.slice(0, 5)) {
+        const key = String(prod.name || prod.id).toLowerCase();
+        productSalesMap.set(key, {
+          name: prod.name || `Product #${prod.id}`,
+          units: 0,
+          revenue: 0,
+          orders: 0,
+          stock: Number(prod.quantity ?? 0),
+        });
+      }
+    }
+
+    const totalBreakdownRevenue = Array.from(productSalesMap.values()).reduce(
+      (sum, item) => sum + item.revenue,
+      0,
+    );
+
+    const topProducts = Array.from(productSalesMap.values())
+      .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
+      .slice(0, 6)
+      .map((item) => {
+        const matchedCatalog = productByName.get(item.name.toLowerCase());
+        return {
+          ...item,
+          sharePct:
+            totalBreakdownRevenue > 0
+              ? Math.round((item.revenue / totalBreakdownRevenue) * 1000) / 10
+              : 0,
+          currentPrice:
+            matchedCatalog?.price != null ? Number(matchedCatalog.price) : null,
+        };
+      });
+
+    return {
+      periodRevenue,
+      periodOrderCount,
+      avgOrderValue,
+      series,
+      topProducts,
+      totalBreakdownRevenue,
+    };
+  }, [allOrders, dateRangePreset, customStart, customEnd, productsList]);
+
   const handleSelectProduct = (idStr) => {
     setSelectedProductId(idStr);
-    const match = productsList.find((item) => String(item.id) === String(idStr));
+    const match = productsList.find(
+      (item) => String(item.id) === String(idStr),
+    );
     setPriceForm((prev) => ({
       ...prev,
       price: match ? String(match.price ?? "") : "",
@@ -342,7 +631,11 @@ export default function DashboardPage() {
       setPushBanner("Account is blocked/banned from updating prices.");
       return;
     }
-    if (!selectedProductId || priceForm.price === "" || Number(priceForm.price) < 0) {
+    if (
+      !selectedProductId ||
+      priceForm.price === "" ||
+      Number(priceForm.price) < 0
+    ) {
       setPushBanner("Select an existing product and enter a valid price.");
       return;
     }
@@ -366,7 +659,9 @@ export default function DashboardPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) {
-        throw new Error(json?.message || `Could not update price (HTTP ${res.status})`);
+        throw new Error(
+          json?.message || `Could not update price (HTTP ${res.status})`,
+        );
       }
       setPushBanner(json.message || "Product price updated.");
       setPriceForm((prev) => ({ ...prev, reason: "" }));
@@ -378,12 +673,21 @@ export default function DashboardPage() {
     }
   };
 
+  const maxMetricValue = useMemo(() => {
+    const vals = analytics.series.map((d) =>
+      chartMetric === "revenue" ? d.revenue : d.orders,
+    );
+    return Math.max(1, ...vals);
+  }, [analytics.series, chartMetric]);
+
   return (
     <SellerShell>
       <section className="page-banner">
         <div>
           <h1>Kamusta, Sis</h1>
-          <p>Overview of your shop, product pricing, price history, and orders.</p>
+          <p>
+            Overview of your shop, sales analytics, product pricing, and orders.
+          </p>
         </div>
         <Link
           to="/home"
@@ -459,7 +763,372 @@ export default function DashboardPage() {
 
       <div className="stats-grid" id="stats" ref={statsRef}></div>
 
-      <div className="dash-grid">
+      {/* Interactive Sales Analytics & Charts */}
+      <section className="panel" style={{ marginTop: 20 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <h2>Sales analytics &amp; reports</h2>
+            <p className="panel-desc">
+              Filter by date range, switch between revenue and order volume, and
+              inspect top-selling products.
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              gap: 6,
+              flexWrap: "wrap",
+              alignItems: "center",
+            }}
+          >
+            {RANGE_PRESETS.map((preset) => {
+              const active = dateRangePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={active ? "btn-primary" : "btn-outline"}
+                  style={{ padding: "6px 12px", fontSize: 12 }}
+                  onClick={() => setDateRangePreset(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {dateRangePreset === "custom" && (
+          <div
+            style={{
+              display: "flex",
+              gap: 10,
+              flexWrap: "wrap",
+              alignItems: "center",
+              marginTop: 12,
+            }}
+          >
+            <label style={{ fontSize: 12 }}>
+              From{" "}
+              <input
+                type="date"
+                className="control"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                style={{ width: "auto", display: "inline-block" }}
+              />
+            </label>
+            <label style={{ fontSize: 12 }}>
+              To{" "}
+              <input
+                type="date"
+                className="control"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                style={{ width: "auto", display: "inline-block" }}
+              />
+            </label>
+          </div>
+        )}
+
+        {/* Filtered Period Summary Strip */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+            gap: 12,
+            marginTop: 16,
+          }}
+        >
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 10,
+              border: "1px solid var(--border, #e5e7eb)",
+            }}
+          >
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+              Filtered Sales
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+              {peso(analytics.periodRevenue)}
+            </div>
+          </div>
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 10,
+              border: "1px solid var(--border, #e5e7eb)",
+            }}
+          >
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+              Filtered Orders
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+              {analytics.periodOrderCount}
+            </div>
+          </div>
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 10,
+              border: "1px solid var(--border, #e5e7eb)",
+            }}
+          >
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+              Avg. Order Value
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+              {peso(analytics.avgOrderValue)}
+            </div>
+          </div>
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 10,
+              border: "1px solid var(--border, #e5e7eb)",
+            }}
+          >
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+              Lifetime Reported Sales
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+              {peso(Number(reportSummary?.sales_total ?? 0))}
+            </div>
+          </div>
+        </div>
+
+        <div className="dash-grid" style={{ marginTop: 18 }}>
+          {/* Visual Sales Graph */}
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 12,
+              border: "1px solid var(--border, #e5e7eb)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                marginBottom: 10,
+              }}
+            >
+              <strong>
+                {chartMetric === "revenue"
+                  ? "Daily sales trend (₱)"
+                  : "Daily order volume"}
+              </strong>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className={chartMetric === "revenue" ? "btn-pill" : "btn-outline"}
+                  style={{ padding: "4px 10px", fontSize: 12 }}
+                  onClick={() => setChartMetric("revenue")}
+                >
+                  Revenue
+                </button>
+                <button
+                  type="button"
+                  className={chartMetric === "orders" ? "btn-pill" : "btn-outline"}
+                  style={{ padding: "4px 10px", fontSize: 12 }}
+                  onClick={() => setChartMetric("orders")}
+                >
+                  Orders
+                </button>
+              </div>
+            </div>
+
+            {hoveredBucket && (
+              <div
+                style={{
+                  fontSize: 12,
+                  marginBottom: 8,
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  background: "var(--muted, #f3f4f6)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
+              >
+                <strong>{hoveredBucket.label}</strong>
+                <span>
+                  Sales: <strong>{peso(hoveredBucket.revenue)}</strong> · Orders:{" "}
+                  <strong>{hoveredBucket.orders}</strong>
+                </span>
+              </div>
+            )}
+
+            {analytics.series.length === 0 ? (
+              <p className="panel-desc" style={{ padding: "28px 0" }}>
+                No order dates in this range yet. Try "All time" or adjust dates.
+              </p>
+            ) : (
+              <div style={{ width: "100%", overflowX: "auto" }}>
+                <svg
+                  viewBox={`0 0 ${Math.max(420, analytics.series.length * 36)} 190`}
+                  style={{ width: "100%", height: 190, display: "block" }}
+                  role="img"
+                  aria-label="Sales chart"
+                >
+                  {[0, 0.5, 1].map((ratio, i) => {
+                    const y = 150 - ratio * 120;
+                    return (
+                      <line
+                        key={i}
+                        x1={28}
+                        y1={y}
+                        x2={Math.max(420, analytics.series.length * 36) - 12}
+                        y2={y}
+                        stroke="#e5e7eb"
+                        strokeDasharray="3 3"
+                      />
+                    );
+                  })}
+
+                  {analytics.series.map((pt, idx) => {
+                    const colWidth = 36;
+                    const x = 32 + idx * colWidth;
+                    const barW = 18;
+                    const rawVal =
+                      chartMetric === "revenue" ? pt.revenue : pt.orders;
+                    const barH = Math.max(
+                      rawVal > 0 ? 6 : 2,
+                      Math.round((rawVal / maxMetricValue) * 120),
+                    );
+                    const y = 150 - barH;
+                    const isHovered = hoveredBucket?.key === pt.key;
+                    const showLabel =
+                      analytics.series.length <= 14 ||
+                      idx % Math.ceil(analytics.series.length / 8) === 0 ||
+                      idx === analytics.series.length - 1;
+
+                    return (
+                      <g
+                        key={pt.key}
+                        style={{ cursor: "pointer" }}
+                        onMouseEnter={() => setHoveredBucket(pt)}
+                        onFocus={() => setHoveredBucket(pt)}
+                        onClick={() => setHoveredBucket(pt)}
+                      >
+                        <rect
+                          x={x}
+                          y={y}
+                          width={barW}
+                          height={barH}
+                          rx={4}
+                          fill={isHovered ? "#059669" : "#10b981"}
+                          opacity={isHovered ? 1 : 0.85}
+                        />
+                        {showLabel && (
+                          <text
+                            x={x + barW / 2}
+                            y={170}
+                            textAnchor="middle"
+                            fontSize="10"
+                            fill="#6b7280"
+                          >
+                            {pt.label}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            )}
+          </div>
+
+          {/* Top-Selling Product Breakdown */}
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 12,
+              border: "1px solid var(--border, #e5e7eb)",
+            }}
+          >
+            <strong>Top-selling products breakdown</strong>
+            <p className="panel-desc" style={{ marginTop: 2 }}>
+              Ranked by revenue share within the selected date range.
+            </p>
+
+            {analytics.topProducts.length === 0 ? (
+              <p className="panel-desc" style={{ marginTop: 14 }}>
+                No product sales recorded yet.
+              </p>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gap: 12,
+                  marginTop: 14,
+                }}
+              >
+                {analytics.topProducts.map((prod, idx) => (
+                  <div key={`${prod.name}-${idx}`}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "baseline",
+                        gap: 8,
+                        fontSize: 13,
+                      }}
+                    >
+                      <span>
+                        <strong>#{idx + 1}</strong> {escapeHtml(prod.name)}
+                        <span
+                          style={{
+                            marginLeft: 6,
+                            fontSize: 11,
+                            color: "var(--muted-foreground)",
+                          }}
+                        >
+                          ({prod.units} unit{prod.units === 1 ? "" : "s"} ·{" "}
+                          {prod.sharePct}%)
+                        </span>
+                      </span>
+                      <strong>{peso(prod.revenue)}</strong>
+                    </div>
+                    <div
+                      style={{
+                        height: 7,
+                        borderRadius: 999,
+                        background: "#e5e7eb",
+                        overflow: "hidden",
+                        marginTop: 5,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.min(100, Math.max(2, prod.sharePct))}%`,
+                          height: "100%",
+                          background: "#10b981",
+                          borderRadius: 999,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <div className="dash-grid" style={{ marginTop: 20 }}>
         <section className="panel flex-col">
           <h2>Recent Order</h2>
           <p className="panel-desc">
@@ -524,8 +1193,17 @@ export default function DashboardPage() {
             Change the price of an existing product. Every price change logs to
             Price History.
           </p>
-          <form onSubmit={handleUpdatePrice} style={{ display: "grid", gap: 10, marginTop: 14 }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <form
+            onSubmit={handleUpdatePrice}
+            style={{ display: "grid", gap: 10, marginTop: 14 }}
+          >
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 10,
+              }}
+            >
               <select
                 className="control"
                 value={selectedProductId}
@@ -549,7 +1227,9 @@ export default function DashboardPage() {
                 min="0"
                 placeholder="New price (₱)"
                 value={priceForm.price}
-                onChange={(e) => setPriceForm((prev) => ({ ...prev, price: e.target.value }))}
+                onChange={(e) =>
+                  setPriceForm((prev) => ({ ...prev, price: e.target.value }))
+                }
                 disabled={productsList.length === 0 || isBanned}
               />
             </div>
@@ -558,7 +1238,9 @@ export default function DashboardPage() {
               type="text"
               placeholder="Price change note / reason (optional)"
               value={priceForm.reason}
-              onChange={(e) => setPriceForm((prev) => ({ ...prev, reason: e.target.value }))}
+              onChange={(e) =>
+                setPriceForm((prev) => ({ ...prev, reason: e.target.value }))
+              }
               disabled={productsList.length === 0 || isBanned}
             />
             <div>
@@ -585,7 +1267,9 @@ export default function DashboardPage() {
               <tbody>
                 {productsList.slice(0, 8).map((p) => (
                   <tr key={p.id}>
-                    <td><strong>{p.name}</strong></td>
+                    <td>
+                      <strong>{p.name}</strong>
+                    </td>
                     <td>{peso(Number(p.price ?? 0))}</td>
                     <td>{Number(p.quantity ?? 0)}</td>
                     <td>
@@ -623,16 +1307,25 @@ export default function DashboardPage() {
               <tbody>
                 {priceHistory.length === 0 ? (
                   <tr>
-                    <td colSpan={4} style={{ color: "var(--muted-foreground)" }}>
+                    <td
+                      colSpan={4}
+                      style={{ color: "var(--muted-foreground)" }}
+                    >
                       No price changes recorded yet.
                     </td>
                   </tr>
                 ) : (
                   priceHistory.slice(0, 10).map((row) => (
                     <tr key={row.id}>
-                      <td><strong>{row.product_name || `#${row.product_id}`}</strong></td>
+                      <td>
+                        <strong>
+                          {row.product_name || `#${row.product_id}`}
+                        </strong>
+                      </td>
                       <td>{peso(Number(row.old_price ?? 0))}</td>
-                      <td><strong>{peso(Number(row.new_price ?? 0))}</strong></td>
+                      <td>
+                        <strong>{peso(Number(row.new_price ?? 0))}</strong>
+                      </td>
                       <td>{row.reason || "Price update"}</td>
                     </tr>
                   ))
