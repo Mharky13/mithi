@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import Footer from "../components/shared/Footer";
@@ -25,15 +25,41 @@ const TOP_CATS = [
   { key: "sale", title: "Flash Sale", g: ["#6c82d8", "#4a60b8"] },
 ];
 
-const peso = (n) =>
-  "₱" + Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2 });
+const peso = (n) => {
+  const value = Number(n);
+  const safe = Number.isFinite(value) ? value : 0;
+  return "₱" + safe.toLocaleString("en-PH", { minimumFractionDigits: 2 });
+};
+
+function getEffectivePrice(item) {
+  if (!item) return 0;
+  const base = Number(item.base_price) || 0;
+  const sale = Number(item.sale_price);
+  return sale > 0 && sale < base ? sale : base;
+}
+
+function hasDiscount(item) {
+  if (!item) return false;
+  const base = Number(item.base_price) || 0;
+  const sale = Number(item.sale_price);
+  return sale > 0 && sale < base;
+}
+
+function formatSoldLabel(soldCount) {
+  const sold = Number(soldCount) || 0;
+  return sold > 0 ? `${sold.toLocaleString("en-PH")} sold` : "New arrival";
+}
+
+function getItemKey(item, fallback = "") {
+  return String(item?.id ?? item?.slug ?? item?.name ?? fallback);
+}
 
 function rememberViewed(item) {
   try {
     const entry = {
       id: item.id,
       name: item.name,
-      price: item.price,
+      price: item.price ?? getEffectivePrice(item),
       image: item.image || null,
       at: Date.now(),
     };
@@ -71,7 +97,7 @@ function CardReviews({ item }) {
       }}
     >
       <span style={{ color: "var(--orange)", fontWeight: 700 }}>
-        ★ {Number(item.rating).toFixed(1)}
+        ★ {Number(item.rating || 0).toFixed(1)}
       </span>
       <span>
         · {count} review{count === 1 ? "" : "s"}
@@ -99,12 +125,15 @@ function WishlistButton({ item, isWishlisted, busy, onClick }) {
   );
 }
 
-function TopCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
-  const sold = Number(item.sold_count) || 0;
-  const price =
-    item.sale_price && item.sale_price < item.base_price
-      ? item.sale_price
-      : item.base_price;
+function TopCard({
+  item,
+  onOpen,
+  isWishlisted,
+  wishlistBusy,
+  onWishlist,
+  eager = false,
+}) {
+  const price = getEffectivePrice(item);
   return (
     <div className="top-card-wrap">
       <button
@@ -114,10 +143,8 @@ function TopCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
         style={{ textAlign: "left" }}
       >
         <span className="thumb">
-          <Thumb item={item} />
-          <span className="sales">
-            {sold > 0 ? `${sold.toLocaleString("en-PH")} sold` : "New arrival"}
-          </span>
+          <Thumb item={item} eager={eager} />
+          <span className="sales">{formatSoldLabel(item.sold_count)}</span>
         </span>
         <span className="card-name">{item.name}</span>
         <span className="top-price">{peso(price)}</span>
@@ -133,8 +160,13 @@ function TopCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
 }
 
 /* ── Product thumb (falls back to the item name when no image) ──────── */
-function Thumb({ item, className = "" }) {
+function Thumb({ item, className = "", eager = false }) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [item.image]);
+
   if (!item.image || failed) {
     return (
       <span
@@ -153,7 +185,7 @@ function Thumb({ item, className = "" }) {
     <img
       src={item.image}
       alt={item.name}
-      loading="lazy"
+      loading={eager ? "eager" : "lazy"}
       className={className}
       style={{
         width: "100%",
@@ -167,8 +199,14 @@ function Thumb({ item, className = "" }) {
 }
 
 /* ── FlashCard ─────────────────────────────────────────────────────── */
-function FlashCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
-  const sold = Number(item.sold_count) || 0;
+function FlashCard({
+  item,
+  onOpen,
+  isWishlisted,
+  wishlistBusy,
+  onWishlist,
+  eager = false,
+}) {
   return (
     <div className="flash-item-wrap">
       <button
@@ -178,7 +216,7 @@ function FlashCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
         style={{ textAlign: "left" }}
       >
         <div className="thumb">
-          <Thumb item={item} />
+          <Thumb item={item} eager={eager} />
         </div>
         {item.off > 0 && <span className="discount">{item.off}% OFF</span>}
         <span className="name">{item.name}</span>
@@ -186,9 +224,7 @@ function FlashCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
           <strong>{peso(item.price)}</strong>
         </span>
         <span className="sold">
-          <b>
-            {sold > 0 ? `${sold.toLocaleString("en-PH")} sold` : "New arrival"}
-          </b>
+          <b>{formatSoldLabel(item.sold_count)}</b>
         </span>
       </button>
       <WishlistButton
@@ -241,7 +277,6 @@ function DiscoverCard({
 
 /* ── SearchCard (Shopee-style result tile) ─────────────────────────── */
 function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
-  const sold = Number(item.sold_count) || 0;
   return (
     <div className="discover-card-wrap">
       <button
@@ -270,11 +305,7 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
               color: "var(--muted)",
             }}
           >
-            <span>
-              {sold > 0
-                ? `${sold.toLocaleString("en-PH")} sold`
-                : "New arrival"}
-            </span>
+            <span>{formatSoldLabel(item.sold_count)}</span>
             {item.region && <span>{item.region}</span>}
           </div>
         </div>
@@ -294,6 +325,7 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
    ═══════════════════════════════════════════════════════════════════ */
 export default function HomePage() {
   const [topIdx, setTopIdx] = useState(0);
+  const [topPaused, setTopPaused] = useState(false);
   const [flashIdx, setFlashIdx] = useState(0);
   const [toast, setToast] = useState({ message: "", type: "info" });
   const [products, setProducts] = useState([]);
@@ -312,31 +344,28 @@ export default function HomePage() {
     categories.find((category) => category.slug === categorySlug)?.name ||
     categorySlug;
 
-  const availableTopIndices =
-    products.length === 0
-      ? [0]
-      : [
-          0,
-          1,
-          ...(products.some((product) => product.region) ? [2] : []),
-          ...(products.some(
-            (product) =>
-              product.sale_price && product.sale_price < product.base_price,
-          )
-            ? [3]
-            : []),
-        ];
+  const availableTopIndices = useMemo(() => {
+    if (products.length === 0) return [0];
+    return [
+      0,
+      1,
+      ...(products.some((product) => product.region) ? [2] : []),
+      ...(products.some((product) => hasDiscount(product)) ? [3] : []),
+    ];
+  }, [products]);
+
   const availableTopKey = availableTopIndices.join(",");
   const activeTopIdx = availableTopIndices.includes(topIdx)
     ? topIdx
     : availableTopIndices[0];
   const activeCat = TOP_CATS[activeTopIdx];
 
-  /* Load catalogue from the backend (filtered when searching) */
+  /* Load catalogue from the backend (filtered when searching or filtering by category) */
   useEffect(() => {
     let cancelled = false;
     setLoaded(false);
     setSearchSort("relevant");
+    setFlashIdx(0);
     if (q || categorySlug) setProducts([]);
     catalogApi
       .products({
@@ -452,9 +481,9 @@ export default function HomePage() {
     }
   }
 
-  /* Keep the carousel on categories that have products to show. */
+  /* Keep the carousel on categories that have products to show; pause on hover/focus. */
   useEffect(() => {
-    if (!loaded) return undefined;
+    if (!loaded || topPaused) return undefined;
     const topIndices = availableTopKey.split(",").map(Number);
     if (topIndices.length < 2) return undefined;
     const t = setInterval(
@@ -468,9 +497,9 @@ export default function HomePage() {
       4000,
     );
     return () => clearInterval(t);
-  }, [loaded, availableTopKey]);
+  }, [loaded, topPaused, availableTopKey]);
 
-  const sectionProducts = (() => {
+  const sectionProducts = useMemo(() => {
     if (products.length === 0) return [];
     const list = [...products];
     switch (activeCat.key) {
@@ -482,15 +511,19 @@ export default function HomePage() {
         return list.filter((p) => p.region).slice(0, 6);
       case "sale":
         return list
-          .filter((p) => p.sale_price && p.sale_price < p.base_price)
+          .filter((p) => hasDiscount(p))
           .sort(
-            (a, b) => a.sale_price / a.base_price - b.sale_price / b.base_price,
+            (a, b) =>
+              Number(a.sale_price) / Number(a.base_price) -
+              Number(b.sale_price) / Number(b.base_price),
           )
           .slice(0, 6);
       default:
-        return list.sort((a, b) => b.sold_count - a.sold_count).slice(0, 6);
+        return list
+          .sort((a, b) => (Number(b.sold_count) || 0) - (Number(a.sold_count) || 0))
+          .slice(0, 6);
     }
-  })();
+  }, [products, activeCat.key]);
 
   function moveTopCategory(direction) {
     setTopIdx((current) => {
@@ -503,38 +536,43 @@ export default function HomePage() {
     });
   }
 
-  const flashItems = products
-    .filter((p) => p.sale_price && p.sale_price < p.base_price)
-    .sort((a, b) => a.sale_price / a.base_price - b.sale_price / b.base_price)
-    .slice(0, 7)
-    .map((p) => ({
-      ...p,
-      price: p.sale_price,
-      off: Math.round((1 - p.sale_price / p.base_price) * 100),
-    }));
+  const flashItems = useMemo(
+    () =>
+      products
+        .filter((p) => hasDiscount(p))
+        .sort(
+          (a, b) =>
+            Number(a.sale_price) / Number(a.base_price) -
+            Number(b.sale_price) / Number(b.base_price),
+        )
+        .slice(0, 7)
+        .map((p) => ({
+          ...p,
+          price: Number(p.sale_price),
+          off: Math.round((1 - Number(p.sale_price) / Number(p.base_price)) * 100),
+        })),
+    [products],
+  );
 
-  const discoverItems = products.map((p) => ({
-    ...p,
-    price:
-      p.sale_price && p.sale_price < p.base_price ? p.sale_price : p.base_price,
-    old: p.sale_price && p.sale_price < p.base_price ? p.base_price : 0,
-  }));
+  const discoverItems = useMemo(
+    () =>
+      products.map((p) => ({
+        ...p,
+        price: getEffectivePrice(p),
+        old: hasDiscount(p) ? Number(p.base_price) : 0,
+      })),
+    [products],
+  );
+
   const dailyPick = products[0] || null;
   const dailySold = Number(dailyPick?.sold_count) || 0;
-  const dailyPrice = dailyPick
-    ? dailyPick.sale_price && dailyPick.sale_price < dailyPick.base_price
-      ? dailyPick.sale_price
-      : dailyPick.base_price
-    : 0;
+  const dailyPrice = getEffectivePrice(dailyPick);
 
-  const searchResults = (() => {
+  const searchResults = useMemo(() => {
     const list = products.map((p) => ({
       ...p,
-      price:
-        p.sale_price && p.sale_price < p.base_price
-          ? p.sale_price
-          : p.base_price,
-      old: p.sale_price && p.sale_price < p.base_price ? p.base_price : 0,
+      price: getEffectivePrice(p),
+      old: hasDiscount(p) ? Number(p.base_price) : 0,
     }));
     switch (searchSort) {
       case "price_asc":
@@ -548,14 +586,23 @@ export default function HomePage() {
       default:
         return list;
     }
-  })();
+  }, [products, searchSort]);
+
+  function getVisibleFlashCount() {
+    if (!flashRef.current) return 5;
+    return (
+      Number(getComputedStyle(flashRef.current).getPropertyValue("--visible")) || 5
+    );
+  }
+
+  useEffect(() => {
+    const visible = getVisibleFlashCount();
+    const max = Math.max(0, flashItems.length - visible);
+    setFlashIdx((current) => Math.min(current, max));
+  }, [flashItems.length]);
 
   function moveFlash(dir) {
-    const visible = flashRef.current
-      ? Number(
-          getComputedStyle(flashRef.current).getPropertyValue("--visible"),
-        ) || 5
-      : 5;
+    const visible = getVisibleFlashCount();
     setFlashIdx((i) => {
       const max = Math.max(0, flashItems.length - visible);
       return Math.max(0, Math.min(max, i + dir));
@@ -604,6 +651,12 @@ export default function HomePage() {
     if (dailyPick) openProduct(dailyPick);
   }
 
+  const emptyFilterHeading = catalogError
+    ? "Products are temporarily unavailable"
+    : q
+      ? `No products found for “${q}”`
+      : `No products found in “${categoryName}”`;
+
   return (
     <>
       <Navbar />
@@ -621,7 +674,6 @@ export default function HomePage() {
               margin: "28px auto 60px",
               padding: "0 clamp(14px,3vw,40px)",
             }}
-            aria-live="polite"
           >
             <nav
               aria-label="Breadcrumb"
@@ -678,7 +730,10 @@ export default function HomePage() {
                 margin: "10px 0 20px",
               }}
             >
-              <span style={{ fontSize: 13, color: "var(--muted)" }}>
+              <span
+                aria-live="polite"
+                style={{ fontSize: 13, color: "var(--muted)" }}
+              >
                 {loaded
                   ? `${searchResults.length} product${searchResults.length === 1 ? "" : "s"} found`
                   : "Searching products…"}
@@ -733,9 +788,7 @@ export default function HomePage() {
                     margin: "0 0 6px",
                   }}
                 >
-                  {catalogError
-                    ? "Products are temporarily unavailable"
-                    : `No products found for “${q}”`}
+                  {emptyFilterHeading}
                 </h2>
                 <p
                   style={{
@@ -745,7 +798,7 @@ export default function HomePage() {
                   }}
                 >
                   {catalogError ||
-                    "Try a different keyword, or browse everything Mithi has to offer."}
+                    "Try a different keyword or category, or browse everything Mithi has to offer."}
                 </p>
                 {!catalogError && (
                   <button
@@ -762,9 +815,9 @@ export default function HomePage() {
                 className="discover-grid"
                 style={{ padding: 0, maxWidth: "none" }}
               >
-                {searchResults.map((item) => (
+                {searchResults.map((item, index) => (
                   <SearchCard
-                    key={item.id}
+                    key={getItemKey(item, `search-${index}`)}
                     item={item}
                     onOpen={openProduct}
                     isWishlisted={wishlistIds.has(String(item.id))}
@@ -796,8 +849,12 @@ export default function HomePage() {
             <section
               className="products-section"
               style={{ "--g1": activeCat.g[0], "--g2": activeCat.g[1] }}
+              onMouseEnter={() => setTopPaused(true)}
+              onMouseLeave={() => setTopPaused(false)}
+              onFocusCapture={() => setTopPaused(true)}
+              onBlurCapture={() => setTopPaused(false)}
             >
-              <h1>{activeCat.title}</h1>
+              <h1 aria-live="polite">{activeCat.title}</h1>
               <div className="product-panel">
                 <div className="panel-top">
                   <a href="#discover" className="see-all">
@@ -812,7 +869,7 @@ export default function HomePage() {
                 >
                   ‹
                 </button>
-                <div className="top-cards" aria-live="polite">
+                <div className="top-cards">
                   {sectionProducts.length === 0 ? (
                     <p className="top-empty">
                       {catalogError ||
@@ -821,14 +878,15 @@ export default function HomePage() {
                           : "Loading products…")}
                     </p>
                   ) : (
-                    sectionProducts.map((item) => (
+                    sectionProducts.map((item, index) => (
                       <TopCard
-                        key={item.id}
+                        key={getItemKey(item, `top-${index}`)}
                         item={item}
                         onOpen={openProduct}
                         isWishlisted={wishlistIds.has(String(item.id))}
                         wishlistBusy={wishlistBusyId === String(item.id)}
                         onWishlist={() => toggleWishlist(item)}
+                        eager
                       />
                     ))
                   )}
@@ -868,12 +926,13 @@ export default function HomePage() {
                   <div ref={flashRef} className="flash-products">
                     {flashItems.map((item, i) => (
                       <FlashCard
-                        key={item.id ?? i}
+                        key={getItemKey(item, `flash-${i}`)}
                         item={item}
                         onOpen={openProduct}
                         isWishlisted={wishlistIds.has(String(item.id))}
                         wishlistBusy={wishlistBusyId === String(item.id)}
                         onWishlist={() => toggleWishlist(item)}
+                        eager
                       />
                     ))}
                   </div>
@@ -967,9 +1026,7 @@ export default function HomePage() {
                     <strong>{dailyPick ? peso(dailyPrice) : "—"}</strong>
                     <small>
                       {dailyPick
-                        ? dailySold > 0
-                          ? `${dailySold.toLocaleString("en-PH")} sold`
-                          : "New arrival"
+                        ? formatSoldLabel(dailySold)
                         : "Live seller listings"}
                     </small>
                   </div>
@@ -1005,7 +1062,7 @@ export default function HomePage() {
             <h2 className="discover-title" id="discover">
               DAILY DISCOVER,<span className="sis"> SIS!</span>
             </h2>
-            <section className="discover-grid" aria-live="polite">
+            <section className="discover-grid">
               {loaded && discoverItems.length === 0 && (
                 <p
                   role={catalogError ? "alert" : undefined}
@@ -1019,9 +1076,9 @@ export default function HomePage() {
                     "No products are available yet. Check back soon for seller listings."}
                 </p>
               )}
-              {discoverItems.map((item) => (
+              {discoverItems.map((item, index) => (
                 <DiscoverCard
-                  key={item.id}
+                  key={getItemKey(item, `discover-${index}`)}
                   item={item}
                   onOpen={openProduct}
                   isWishlisted={wishlistIds.has(String(item.id))}

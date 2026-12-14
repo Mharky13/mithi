@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+@property --g1 {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #e18d17;
+}
+
+@property --g2 {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #d98312;
+}
+
 @layer base {
   :root {
     --orange:   #df8d16;
@@ -34,10 +46,12 @@
       var(--cream);
     color: var(--slate-d);
     font: 14px/1.55 'Montserrat', system-ui, sans-serif;
-    overflow-x: hidden;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+
+  main { overflow-x: clip; }
 
   img    { max-width: 100%; }
   button { cursor: pointer; border: 0; background: none; padding: 0; font: inherit; color: inherit; }
@@ -91,6 +105,16 @@
 @keyframes mithiShimmer {
   0% { background-position: -200% 0; }
   100% { background-position: 200% 0; }
+}
+
+@keyframes dailyEnter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes dailyMascotFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
 }
 
 /* ── Shared component classes ────────────────────────────────────────── */
@@ -465,95 +489,50 @@
 
   /* ---- Home page ---- */
   .promos {
-    max-width: 1600px; margin: 70px auto;
+    max-width: 1600px;
+    margin: 70px auto;
     padding: 0 clamp(14px,3vw,40px);
-    display: grid; grid-template-columns: minmax(0,2.2fr) minmax(0,1fr);
-    gap: 14px; height: clamp(170px,28vw,370px);
+    display: grid;
+    grid-template-columns: minmax(0,2.2fr) minmax(0,1fr);
+    gap: 12px;
+    height: clamp(170px,28vw,370px);
     animation: mithiFadeUp .6s var(--ease) both;
   }
 
   .promo-card {
-    overflow: hidden; border-radius: 20px; box-shadow: var(--shadow-sm); background: #fff;
-    min-height: 0; transition: transform .35s var(--ease-spring), box-shadow .35s var(--ease);
+    overflow: hidden;
+    border-radius: 12px;
+    box-shadow: var(--shadow-sm);
+    background: #fff;
+    min-height: 0;
+    transition: transform .35s var(--ease-spring), box-shadow .35s var(--ease);
   }
   .promo-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
   .promo-card:active { transform: translateY(-1px) scale(.99); }
   .promo-card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .6s var(--ease); }
   .promo-card:hover img { transform: scale(1.05); }
 
-  .side-promos { display: grid; grid-template-rows: 1fr 1fr; gap: 14px; min-height: 0; }
+  .side-promos { display: grid; grid-template-rows: 1fr 1fr; gap: 12px; min-height: 0; }
 
-  /* flash sale */
-  .flash-wrap { max-width: 1600px; margin: 0 auto; padding: 0 clamp(14px,3vw,40px) 40px; }
-  .flash {
-    background:
-      radial-gradient(620px 240px at 92% -20%, rgba(223,141,22,.35) 0%, rgba(223,141,22,0) 70%),
-      linear-gradient(160deg, #435a72 0%, #3a4f66 100%);
-    border: 1px solid rgba(255,255,255,.08);
-    border-radius: 24px; padding: 22px 26px; position: relative; overflow: hidden;
-    box-shadow: var(--shadow-lg);
-    animation: mithiFadeUp .65s .06s var(--ease) both;
+  .see-all {
+    color: var(--orange);
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    transition: opacity .2s var(--ease), transform .2s var(--ease);
+    display: inline-block;
   }
-  .flash-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-  .flash-text { font: 900 22px/1 'Montserrat', sans-serif; color: #fff; display: flex; gap: 6px; }
-  .flash-text em { font-style: normal; color: var(--orange); }
-  .regular-sales { color: #fff; }
-  .see-all { color: var(--orange-l); font-size: 13px; font-weight: 600; text-decoration: none; transition: opacity .2s var(--ease), transform .2s var(--ease); }
-  .see-all:hover { text-decoration: underline; }
+  .see-all:hover { opacity: .65; transform: translateX(2px); }
 
-  .carousel { overflow: hidden; }
-  .flash-products { display: flex; gap: 14px; transition: transform .5s var(--ease); }
-
-  .flash-product {
-    flex: none; width: 160px; background: #fff; border-radius: 16px; padding: 12px;
-    display: flex; flex-direction: column; gap: 8px;
-    box-shadow: var(--shadow-sm);
-    transition: transform .3s var(--ease-spring), box-shadow .3s var(--ease);
-    animation: mithiFadeUp .4s var(--ease) both;
-  }
-  .flash-product:nth-child(2) { animation-delay: .035s; }
-  .flash-product:nth-child(3) { animation-delay: .07s; }
-  .flash-product:nth-child(4) { animation-delay: .105s; }
-  .flash-product:nth-child(5) { animation-delay: .14s; }
-  .flash-product:nth-child(6) { animation-delay: .175s; }
-  .flash-product:hover { transform: translateY(-5px); box-shadow: var(--shadow-lg); }
-  .flash-product:active { transform: translateY(-2px) scale(.98); }
-  .flash-product .thumb { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #f0eade; display: grid; place-items: center; overflow: hidden; }
-  .flash-product .thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform .45s var(--ease); }
-  .flash-product:hover .thumb img { transform: scale(1.06); }
-  .flash-product .name { font: 600 12px/1.3 'Montserrat', sans-serif; color: var(--slate-d); }
-  .flash-product .price { font: 700 14px/1 'Montserrat', sans-serif; color: var(--orange); }
-  .flash-product .badge { font: 600 10px/1 'Montserrat', sans-serif; background: linear-gradient(135deg, #fbe6c4, var(--orange-l)); color: var(--orange-d); padding: 3px 7px; border-radius: 999px; align-self: flex-start; transition: transform .2s var(--ease-spring); }
-  .flash-product:hover .badge { transform: translateY(-1px); }
-
-  /* daily pick */
-  .daily {
-    max-width: 1600px; margin: 0 auto 40px; padding: 0 clamp(14px,3vw,40px);
-  }
-  .daily-title { text-align: center; font: 900 28px/1.2 'Montserrat Alternates', sans-serif; color: var(--slate); letter-spacing: -.015em; margin-bottom: 24px; }
-  .daily-content {
-    display: flex; align-items: flex-end; justify-content: center; gap: 32px; flex-wrap: wrap;
-    background:
-      radial-gradient(420px 220px at 10% 0%, rgba(255,255,255,.85), rgba(255,255,255,0) 70%),
-      linear-gradient(135deg, var(--orange-l), #fff 70%);
-    border: 1px solid rgba(223,141,22,.14);
-    border-radius: 28px; padding: 36px;
-    box-shadow: var(--shadow-sm);
-  }
-  .daily-content .laptop { width: clamp(140px,25vw,280px); transition: transform .45s var(--ease-spring); }
-  .daily-content .laptop:hover { transform: translateY(-5px) scale(1.02); }
-  .daily-content .mascot { width: clamp(80px,14vw,160px); }
-  .daily-content .details { display: flex; flex-direction: column; gap: 10px; }
-  .price-tag { display: flex; align-items: baseline; gap: 10px; transition: transform .25s var(--ease-spring); }
-  .price-tag strong { font: 800 28px/1 'Montserrat', sans-serif; color: var(--orange); }
-  .price-tag small { font-size: 12px; color: var(--muted); }
-  .daily-content h3 { font: 700 20px/1.3 'Montserrat', sans-serif; color: var(--slate); margin: 0; }
-  .daily-content .specs { font-size: 12px; color: var(--muted); margin: 0; }
   .buy {
     position: relative;
     overflow: hidden;
-    background: linear-gradient(135deg, #e89b28, #d9820f); color: #fff;
-    font: 700 14px/1 'Montserrat', sans-serif; padding: 11px 26px; border-radius: 999px;
+    background: linear-gradient(135deg, #e89b28, #d9820f);
+    color: #fff;
+    font: 700 14px/1 'Montserrat', sans-serif;
+    padding: 11px 26px;
+    border-radius: 999px;
     box-shadow: 0 6px 14px rgba(223,141,22,.3);
     transition: transform .22s var(--ease-spring), box-shadow .22s var(--ease), background .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease);
   }
@@ -572,15 +551,299 @@
   }
   .buy:active { transform: scale(.96); }
 
-  /* discover grid */
-  .discover-title { text-align: center; font: 900 32px/1 'Montserrat Alternates', sans-serif; color: var(--slate); padding: 40px 0 24px; letter-spacing: -.015em; }
-  .discover-title span.sis { color: var(--orange); }
-  .discover-grid { max-width: 1600px; margin: 0 auto; padding: 0 clamp(14px,3vw,40px) 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px; }
+  .products-section {
+    --g1: #e18d17;
+    --g2: #d98312;
+    background: linear-gradient(180deg, var(--g1) 0%, var(--g2) 58%, var(--cream) 100%);
+    padding: clamp(18px, 3vw, 30px) clamp(14px, 5vw, 60px) clamp(46px, 7vw, 84px);
+    border-radius: 30px 30px 0 0;
+    transition: --g1 .8s var(--ease), --g2 .8s var(--ease);
+  }
+  .products-section h1 {
+    margin: 0 0 14px;
+    color: #fffaf4;
+    font: 800 clamp(34px, 8vw, 70px)/1.1 'Montserrat', sans-serif;
+    letter-spacing: -.01em;
+    text-align: center;
+    text-shadow: 0 3px 0 rgba(0, 0, 0, .1);
+    animation: mithiFadeUp .6s var(--ease) both;
+  }
+  .product-panel {
+    position: relative;
+    max-width: 1000px;
+    margin: 0 auto;
+    border-radius: 24px;
+    background: #fff;
+    padding: 12px clamp(22px, 4vw, 50px) 28px;
+    box-shadow: 0 10px 26px rgba(120, 70, 10, .22);
+    animation: mithiFadeUp .65s .08s var(--ease) both;
+  }
+  .panel-top { margin-bottom: 6px; text-align: right; }
+  .top-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .top-card-wrap,
+  .discover-card-wrap { position: relative; min-width: 0; }
+  .top-card {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    border: 0;
+    border-radius: 14px;
+    background: #fff;
+    padding: 0;
+    text-align: left;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .1);
+    transition: transform .28s var(--ease-spring), box-shadow .28s var(--ease);
+    animation: mithiFadeUp .42s var(--ease) both;
+  }
+  .top-card-wrap:nth-child(2) .top-card { animation-delay: .045s; }
+  .top-card-wrap:nth-child(3) .top-card { animation-delay: .09s; }
+  .top-card:hover { transform: translateY(-4px); box-shadow: 0 10px 18px rgba(0, 0, 0, .14); }
+  .top-card:active { transform: scale(.98); }
+  .top-card .thumb { position: relative; display: block; overflow: hidden; aspect-ratio: 10 / 7; }
+  .top-card .thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform .5s var(--ease);
+  }
+  .top-card:hover .thumb img { transform: scale(1.05); }
+  .wishlist-card-button {
+    position: absolute;
+    z-index: 2;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .96);
+    color: #d83b48;
+    font-size: 23px;
+    line-height: 1;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+    cursor: pointer;
+    transition: transform .2s var(--ease-spring), box-shadow .2s var(--ease), background-color .2s var(--ease);
+  }
+  .wishlist-card-button:hover { transform: scale(1.1); box-shadow: 0 4px 12px rgba(0, 0, 0, .22); background: #fff; }
+  .wishlist-card-button:active { transform: scale(.86); }
+  .wishlist-card-button[aria-pressed="true"] { animation: mithiBadgePulse .38s var(--ease-spring); }
+  .wishlist-card-button:disabled { cursor: wait; opacity: .65; }
+  .top-card .sales {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 5px 6px;
+    background: rgba(0, 0, 0, .55);
+    color: #fff;
+    font: 500 clamp(10px, 1.3vw, 13px)/1.2 'Montserrat', sans-serif;
+    text-align: center;
+    white-space: nowrap;
+    transition: background-color .25s var(--ease);
+  }
+  .top-card:hover .sales { background: rgba(0, 0, 0, .68); }
+  .top-card .card-name {
+    display: block;
+    overflow: hidden;
+    padding: 8px 8px 2px;
+    color: var(--orange);
+    font: 600 13px 'Montserrat', sans-serif;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .top-price { display: block; padding: 0 8px 10px; color: var(--slate-d); font-size: 12px; font-weight: 700; }
+  .top-empty { grid-column: 1 / -1; margin: 24px 0; color: var(--muted); text-align: center; }
+  .arrow {
+    position: absolute;
+    z-index: 2;
+    top: 50%;
+    display: grid;
+    width: 38px;
+    height: 38px;
+    place-items: center;
+    border-radius: 50%;
+    padding-bottom: 3px;
+    font-size: 26px;
+    line-height: 1;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, .22);
+    transition: transform .25s var(--ease-spring), background-color .25s var(--ease), box-shadow .25s var(--ease);
+  }
+  .arrow:hover { transform: scale(1.12); box-shadow: 0 6px 14px rgba(0, 0, 0, .26); }
+  .arrow:active { transform: scale(.94); }
+  .product-panel .arrow {
+    margin-top: -19px;
+    background: rgba(255, 255, 255, .75);
+    color: var(--slate);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
+  }
+  .product-panel .arrow:hover { background: rgba(255, 255, 255, .95); }
+  .product-panel .category-prev, .flash .left { left: -18px; }
+  .product-panel .category-next, .flash .right { right: -18px; }
+
+  .flash-wrap { margin: -10px auto 0; padding: 0 clamp(14px, 5vw, 60px); position: relative; z-index: 2; }
+  .flash {
+    position: relative;
+    max-width: 1000px;
+    margin: 0 auto;
+    border-radius: 12px;
+    background: #fff;
+    padding: 20px clamp(18px, 4vw, 44px) 18px;
+    color: var(--orange);
+    box-shadow: var(--shadow);
+  }
+  .flash-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    font: 700 clamp(20px, 3.2vw, 28px) 'Montserrat', sans-serif;
+  }
+  .flash-title > span { display: flex; align-items: center; gap: 8px; }
+  .flash-title img { display: block; width: auto; height: 1.7em; transition: transform .3s var(--ease-spring); }
+  .flash-title:hover img { transform: scale(1.06) rotate(-3deg); }
+  .flash-text { display: inline-flex; gap: 0; color: #222; font: 700 1em 'Montserrat', sans-serif; white-space: nowrap; }
+  .flash-text em { margin-right: -.04em; font-style: italic; }
+  .regular-sales { font-weight: 400; }
+  .flash .see-all { color: var(--orange); font-size: 12px; }
+  .carousel { overflow: hidden; padding: 4px 0 10px; touch-action: pan-y; }
+  .flash-products {
+    --visible: 5;
+    --gap: 12px;
+    display: flex;
+    gap: var(--gap);
+    transition: transform .55s var(--ease);
+  }
+  .flash-item-wrap {
+    position: relative;
+    flex: 0 0 calc((100% - var(--gap) * (var(--visible) - 1)) / var(--visible));
+    min-width: 0;
+  }
+  .flash-item-wrap > .flash-product { width: 100%; flex: none; }
+  .flash-product {
+    display: flex;
+    flex: 0 0 calc((100% - var(--gap) * (var(--visible) - 1)) / var(--visible));
+    min-width: 0;
+    flex-direction: column;
+    gap: 5px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+    transition: transform .28s var(--ease-spring);
+  }
+  .flash-product:hover { transform: translateY(-4px); }
+  .flash-product:active { transform: translateY(-1px) scale(.98); }
+  .flash-product .thumb {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    background: #f0eade;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, .18);
+    transition: box-shadow .28s var(--ease);
+  }
+  .flash-product:hover .thumb { box-shadow: 0 10px 20px rgba(0, 0, 0, .22); }
+  .flash-product .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .45s var(--ease); }
+  .flash-product:hover .thumb img { transform: scale(1.06); }
+  .flash-product .name { color: var(--slate-d); font: 600 12px/1.3 'Montserrat', sans-serif; }
+  .flash .price { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--slate); white-space: nowrap; }
+  .flash .price strong { font: 600 clamp(14px, 2.4vw, 22px) 'Montserrat', sans-serif; }
+  .discount { border-radius: 10px; background: var(--orange-l); padding: 2px 6px; color: #c17b1b; font-size: 9px; transition: transform .2s var(--ease-spring); }
+  .flash-product:hover .discount { transform: scale(1.05); }
+  .sold { position: relative; height: 16px; overflow: hidden; border-radius: 10px; background: var(--slate-d); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
+  .sold b { position: relative; font-weight: 500; }
+  .flash .arrow { margin-top: -10px; background: var(--orange); color: #fff; }
+  .flash .arrow:hover { background: var(--orange-d); }
+  .flash-empty { margin: 16px 0; color: var(--muted); font-size: 13px; }
+
+  .daily {
+    --wave-h: clamp(70px, 10vw, 150px);
+    --wave-b: clamp(60px, 8vw, 120px);
+    position: relative;
+    overflow: hidden;
+    max-width: none;
+    margin: 50px 0 0;
+    padding: calc(var(--wave-h) * .6) 4% calc(var(--wave-b) + 24px);
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 150' preserveAspectRatio='none'%3E%3Cpath fill='%23f8f5ed' d='M0 48C60 36 150 30 216 30C320 30 320 85 418 85C520 85 560 30 662 30C800 30 880 85 1037 85C1140 85 1140 30 1224 30C1320 30 1400 40 1440 46V150H0Z'/%3E%3C/svg%3E") bottom / 100% var(--wave-b) no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 150' preserveAspectRatio='none'%3E%3Cpath fill='%23f0d6aa' d='M0 40C40 28 90 18 140 18C280 18 280 78 420 78C560 78 560 18 700 18C840 18 840 78 980 78C1120 78 1120 18 1260 18C1340 18 1400 28 1440 40V150H0Z'/%3E%3Cpath fill='%23df8b17' d='M0 62C40 50 90 40 140 40C280 40 280 100 420 100C560 100 560 40 700 40C840 40 840 100 980 100C1120 100 1120 40 1260 40C1340 40 1400 50 1440 62V150H0Z'/%3E%3C/svg%3E") top / 100% var(--wave-h) no-repeat,
+      linear-gradient(180deg, #df8b17 0, #df8b17 50%, #f6e6c8 85%, #f8f5ed 100%) bottom / 100% calc(100% - var(--wave-h) + 1px) no-repeat;
+    color: #fff;
+  }
+  .daily-title { margin: 0 -4.348% 10px; line-height: 0; animation: dailyEnter .7s var(--ease) both; }
+  .daily-title svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .1)); }
+  .daily-title text { fill: #fff; font: 800 clamp(30px, 4.6vw, 66px) 'Montserrat', sans-serif; }
+  .daily-content {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center;
+    gap: 16px;
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  .daily-content .laptop { width: 100%; max-width: 340px; justify-self: center; filter: drop-shadow(0 10px 8px rgba(117, 68, 11, .35)); transition: transform .45s var(--ease-spring); animation: dailyEnter .8s .08s var(--ease) both; }
+  .daily-content .laptop:hover { transform: translateY(-6px) scale(1.02); }
+  .daily-content .details { color: #fff; text-align: left; animation: dailyEnter .8s .18s var(--ease) both; }
+  .daily-content .price-tag { display: inline-flex; align-items: center; gap: 20px; border-radius: 999px; background: #fffaf1; padding: 6px 28px; color: var(--orange); box-shadow: 0 4px 10px rgba(154, 91, 21, .25); transition: transform .25s var(--ease-spring), box-shadow .25s var(--ease); }
+  .daily-content .price-tag:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(154, 91, 21, .3); }
+  .daily-content .price-tag strong { font: 800 clamp(22px, 4vw, 40px) 'Montserrat', sans-serif; }
+  .daily-content .price-tag small { font: 700 clamp(11px, 1.4vw, 14px) 'Montserrat', sans-serif; text-decoration: underline; }
+  .daily-content .details h3 { margin: 12px 0 6px; color: #fff; font: 600 clamp(18px, 2.8vw, 28px)/1.25 'Montserrat', sans-serif; }
+  .daily-content .specs { margin: 0 0 12px; color: rgba(255, 255, 255, .9); font: 400 clamp(11px, 1.4vw, 14px)/1.3 'Inter', sans-serif; }
+  .daily-content .buy {
+    position: relative;
+    overflow: hidden;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: #fffaf1;
+    padding: 8px 26px;
+    color: var(--orange);
+    font: 700 clamp(14px, 1.6vw, 18px) 'Montserrat', sans-serif;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, .18);
+  }
+  .daily-content .buy:hover { transform: translateY(-3px) scale(1.04); border-color: #fff; background: var(--orange-d); color: #fff; }
+  .daily-content .buy:active { transform: translateY(-1px) scale(.98); }
+  .daily-content .buy:disabled { opacity: .7 !important; cursor: not-allowed !important; }
+  .daily-content .mascot { width: 100%; max-width: 330px; justify-self: end; margin-right: -8%; filter: drop-shadow(0 10px 12px rgba(117, 68, 11, .7)); animation: dailyMascotFloat 4.5s .35s ease-in-out infinite; }
+
+  .discover-title {
+    margin-top: -6px;
+    background: #f4efe3;
+    padding: 14px;
+    color: var(--orange);
+    font: italic 700 clamp(22px, 3.4vw, 34px) 'Montserrat', sans-serif;
+    text-align: center;
+    animation: mithiFadeUp .55s var(--ease) both;
+  }
+  .discover-title .sis { font-style: normal; font-weight: 600; }
+  .discover-grid {
+    display: grid;
+    max-width: 1200px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 32px 18px;
+    margin: 0 auto;
+    padding: 28px clamp(12px, 2.2vw, 28px) 10px;
+  }
   .discover-card {
-    background: #fff; border-radius: 18px; overflow: hidden; cursor: pointer;
-    border: 1px solid rgba(236,226,207,.9);
-    box-shadow: var(--shadow-sm);
-    transition: transform .3s var(--ease-spring), box-shadow .3s var(--ease), border-color .3s var(--ease);
+    display: block;
+    width: 100%;
+    height: 100%;
+    position: relative;
+    overflow: hidden;
+    border: 0;
+    border-radius: 14px;
+    background: #fff;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(74, 86, 101, .12);
+    transition: transform .28s var(--ease-spring), box-shadow .28s var(--ease);
     animation: mithiFadeUp .5s var(--ease) both;
   }
   .discover-card:nth-child(2) { animation-delay: .03s; }
@@ -590,15 +853,56 @@
   .discover-card:nth-child(6) { animation-delay: .15s; }
   .discover-card:nth-child(7) { animation-delay: .18s; }
   .discover-card:nth-child(8) { animation-delay: .21s; }
-  .discover-card:hover { transform: translateY(-6px); box-shadow: var(--shadow-lg); border-color: rgba(223,141,22,.25); }
+  .discover-card:hover { transform: translateY(-5px); box-shadow: 0 12px 20px rgba(0, 0, 0, .12); }
   .discover-card:active { transform: translateY(-2px) scale(.985); }
-  .discover-card .img-wrap { aspect-ratio: 1; background: #f0eade; display: grid; place-items: center; overflow: hidden; }
-  .discover-card .img-wrap img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
+  .discover-card .img-wrap { display: grid; overflow: hidden; aspect-ratio: 1 / .8; place-items: center; background: #f0e9dc; }
+  .discover-card .img-wrap img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
   .discover-card:hover .img-wrap img { transform: scale(1.06); }
   .discover-card .info { padding: 12px 14px 16px; }
-  .discover-card .prod-name { font: 600 13px/1.3 'Montserrat', sans-serif; color: var(--slate-d); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .discover-card .prod-price { font: 700 15px/1 'Montserrat', sans-serif; color: var(--orange); }
-  .discover-card .prod-old { font: 400 11px/1 'Montserrat', sans-serif; color: var(--muted); text-decoration: line-through; margin-left: 4px; }
+  .discover-card .prod-name { overflow: hidden; margin-bottom: 4px; color: var(--slate-d); font: 600 13px/1.3 'Montserrat', sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+  .discover-card .prod-price { color: var(--orange); font: 700 15px/1 'Montserrat', sans-serif; }
+  .discover-card .prod-old { margin-left: 4px; color: var(--muted); font: 400 11px/1 'Montserrat', sans-serif; text-decoration: line-through; }
+
+  @media (min-width: 901px) {
+    .daily-content { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, .65fr); gap: clamp(18px, 2vw, 40px); max-width: none; margin: 0 auto; align-items: start; }
+    .daily-content .laptop { grid-column: 1; width: 100%; max-width: 900px; margin: 0; justify-self: center; }
+    .daily-content .details { position: relative; z-index: 1; grid-column: 2; min-width: 0; padding: 0; }
+    .daily-content .mascot { grid-column: 3; width: 100%; max-width: 480px; margin: 0; justify-self: center; align-self: center; }
+    .daily-content .price-tag { display: inline-flex; justify-content: flex-start; width: 100%; gap: clamp(10px, 1.4vw, 24px); padding: 8px clamp(14px, 1.6vw, 30px); }
+  }
+  @media (max-width: 900px) {
+    .promos { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); height: auto; margin: 40px auto 34px; }
+    .side-promos { grid-template-columns: 1fr 1fr; grid-template-rows: none; }
+    .top-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .flash-products { --visible: 4; }
+    .daily-content { grid-template-columns: 1fr 1fr; }
+    .daily-content .mascot { grid-column: 1 / -1; width: 220px; max-width: 100%; margin: 0; justify-self: center; }
+    .discover-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .category-btn { padding: 0 12px; }
+    .category-btn .lbl { display: none; }
+  }
+  @media (max-width: 600px) {
+    .promos { grid-template-columns: 1fr; height: auto; gap: 10px; margin: 32px auto 28px; }
+    .promos > .promo-card { aspect-ratio: 2.4 / 1; }
+    .side-promos { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .side-promos .promo-card { aspect-ratio: 1.8 / 1; }
+    .top-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .product-panel { padding: 14px 16px 20px; }
+    .product-panel .category-prev, .flash .left { left: -12px; }
+    .product-panel .category-next, .flash .right { right: -12px; }
+    .arrow { width: 32px; height: 32px; font-size: 22px; }
+    .flash-products { --visible: 3; --gap: 8px; }
+    .daily-content { grid-template-columns: 1fr; gap: 12px; text-align: center; }
+    .daily-content .details { text-align: center; }
+    .daily-content .mascot { grid-column: auto; }
+    .discover-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+    .nav-item { padding: 7px 14px; font-size: 12px; }
+    .username { display: none; }
+    .auth-btn { padding: 7px 11px; font-size: 11px; }
+  }
+  @media (max-width: 380px) {
+    .flash-products { --visible: 2; }
+  }
 
   /* ---- Footer ---- */
   footer {
@@ -626,18 +930,9 @@
 
   @media (max-width: 900px) {
     .footer-columns { grid-template-columns: 1fr 1fr; }
-    .promos { grid-template-columns: 1fr; height: auto; }
-    .side-promos { grid-template-columns: 1fr 1fr; grid-template-rows: none; }
-  }
-  @media (max-width: 900px) {
-    .category-btn { padding: 0 12px; }
-    .category-btn .lbl { display: none; }
   }
   @media (max-width: 600px) {
     .footer-columns { grid-template-columns: 1fr; }
-    .nav-item { padding: 7px 14px; font-size: 12px; }
-    .username { display: none; }
-    .auth-btn { padding: 7px 11px; font-size: 11px; }
   }
 
   /* ---- Toast ---- */
@@ -904,375 +1199,6 @@
     .checkout-section h2 { margin-bottom: 12px !important; }
     .co-grid { gap: 10px; }
     .auth-actions { gap: 5px; }
-  }
-
-  /* Match the original home-page presentation while keeping listings API-backed. */
-  .promos { gap: 12px; margin: 70px auto; }
-  .promo-card { border-radius: 12px; }
-  .side-promos { gap: 12px; }
-
-  .products-section {
-    --g1: #e18d17;
-    --g2: #d98312;
-    background: linear-gradient(180deg, var(--g1) 0%, var(--g2) 58%, var(--cream) 100%);
-    padding: clamp(18px, 3vw, 30px) clamp(14px, 5vw, 60px) clamp(46px, 7vw, 84px);
-    border-radius: 30px 30px 0 0;
-    transition: --g1 .8s var(--ease), --g2 .8s var(--ease);
-  }
-  .products-section h1 {
-    margin: 0 0 14px;
-    color: #fffaf4;
-    font: 800 clamp(34px, 8vw, 70px)/1.1 'Montserrat', sans-serif;
-    letter-spacing: -.01em;
-    text-align: center;
-    text-shadow: 0 3px 0 rgba(0, 0, 0, .1);
-    animation: mithiFadeUp .6s var(--ease) both;
-  }
-  .product-panel {
-    position: relative;
-    max-width: 1000px;
-    margin: 0 auto;
-    border-radius: 24px;
-    background: #fff;
-    padding: 12px clamp(22px, 4vw, 50px) 28px;
-    box-shadow: 0 10px 26px rgba(120, 70, 10, .22);
-    animation: mithiFadeUp .65s .08s var(--ease) both;
-  }
-  .panel-top { margin-bottom: 6px; text-align: right; }
-  .see-all {
-    color: var(--orange);
-    font-size: 12px;
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    transition: opacity .2s var(--ease), transform .2s var(--ease);
-    display: inline-block;
-  }
-  .see-all:hover { opacity: .65; transform: translateX(2px); }
-  .top-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .top-card-wrap,
-  .discover-card-wrap { position: relative; min-width: 0; }
-  .top-card {
-    display: block;
-    width: 100%;
-    overflow: hidden;
-    border: 0;
-    border-radius: 14px;
-    background: #fff;
-    padding: 0;
-    text-align: left;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, .1);
-    transition: transform .28s var(--ease-spring), box-shadow .28s var(--ease);
-    animation: mithiFadeUp .42s var(--ease) both;
-  }
-  .top-card-wrap:nth-child(2) .top-card { animation-delay: .045s; }
-  .top-card-wrap:nth-child(3) .top-card { animation-delay: .09s; }
-  .top-card:hover { transform: translateY(-4px); box-shadow: 0 10px 18px rgba(0, 0, 0, .14); }
-  .top-card:active { transform: scale(.98); }
-  .top-card .thumb { position: relative; display: block; overflow: hidden; aspect-ratio: 10 / 7; }
-  .top-card .thumb img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: transform .5s var(--ease);
-  }
-  .top-card:hover .thumb img { transform: scale(1.05); }
-  .wishlist-card-button {
-    position: absolute;
-    z-index: 2;
-    top: 8px;
-    right: 8px;
-    display: grid;
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
-    min-height: 40px;
-    place-items: center;
-    border: 0;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, .96);
-    color: #d83b48;
-    font-size: 23px;
-    line-height: 1;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
-    cursor: pointer;
-    transition: transform .2s var(--ease-spring), box-shadow .2s var(--ease), background-color .2s var(--ease);
-  }
-  .wishlist-card-button:hover { transform: scale(1.1); box-shadow: 0 4px 12px rgba(0, 0, 0, .22); background: #fff; }
-  .wishlist-card-button:active { transform: scale(.86); }
-  .wishlist-card-button[aria-pressed="true"] { animation: mithiBadgePulse .38s var(--ease-spring); }
-  .wishlist-card-button:disabled { cursor: wait; opacity: .65; }
-  .top-card .sales {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    padding: 5px 6px;
-    background: rgba(0, 0, 0, .55);
-    color: #fff;
-    font: 500 clamp(10px, 1.3vw, 13px)/1.2 'Montserrat', sans-serif;
-    text-align: center;
-    white-space: nowrap;
-    transition: background-color .25s var(--ease);
-  }
-  .top-card:hover .sales { background: rgba(0, 0, 0, .68); }
-  .top-card .card-name {
-    display: block;
-    overflow: hidden;
-    padding: 8px 8px 2px;
-    color: var(--orange);
-    font: 600 13px 'Montserrat', sans-serif;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .top-price { display: block; padding: 0 8px 10px; color: var(--slate-d); font-size: 12px; font-weight: 700; }
-  .top-empty { grid-column: 1 / -1; margin: 24px 0; color: var(--muted); text-align: center; }
-  .arrow {
-    position: absolute;
-    z-index: 2;
-    top: 50%;
-    display: grid;
-    width: 38px;
-    height: 38px;
-    place-items: center;
-    border-radius: 50%;
-    padding-bottom: 3px;
-    font-size: 26px;
-    line-height: 1;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, .22);
-    transition: transform .25s var(--ease-spring), background-color .25s var(--ease), box-shadow .25s var(--ease);
-  }
-  .arrow:hover { transform: scale(1.12); box-shadow: 0 6px 14px rgba(0, 0, 0, .26); }
-  .arrow:active { transform: scale(.94); }
-  .product-panel .arrow {
-    margin-top: -19px;
-    background: rgba(255, 255, 255, .75);
-    color: var(--slate);
-    -webkit-backdrop-filter: blur(4px);
-    backdrop-filter: blur(4px);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
-  }
-  .product-panel .arrow:hover { background: rgba(255, 255, 255, .95); }
-  .product-panel .category-prev, .flash .left { left: -18px; }
-  .product-panel .category-next, .flash .right { right: -18px; }
-
-  .flash-wrap { margin: -10px auto 0; padding: 0 clamp(14px, 5vw, 60px); position: relative; z-index: 2; }
-  .flash {
-    position: relative;
-    max-width: 1000px;
-    margin: 0 auto;
-    border-radius: 12px;
-    background: #fff;
-    padding: 20px clamp(18px, 4vw, 44px) 18px;
-    color: var(--orange);
-    box-shadow: var(--shadow);
-  }
-  .flash-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 12px;
-    font: 700 clamp(20px, 3.2vw, 28px) 'Montserrat', sans-serif;
-  }
-  .flash-title > span { display: flex; align-items: center; gap: 8px; }
-  .flash-title img { display: block; width: auto; height: 1.7em; transition: transform .3s var(--ease-spring); }
-  .flash-title:hover img { transform: scale(1.06) rotate(-3deg); }
-  .flash-text { display: inline-flex; gap: 0; color: #222; font: 700 1em 'Montserrat', sans-serif; white-space: nowrap; }
-  .flash-text em { margin-right: -.04em; font-style: italic; }
-  .regular-sales { font-weight: 400; }
-  .flash .see-all { color: var(--orange); font-size: 12px; }
-  .carousel { overflow: hidden; padding: 4px 0 10px; touch-action: pan-y; }
-  .flash-products {
-    --visible: 5;
-    --gap: 12px;
-    display: flex;
-    gap: var(--gap);
-    transition: transform .55s var(--ease);
-  }
-  .flash-item-wrap {
-    position: relative;
-    flex: 0 0 calc((100% - var(--gap) * (var(--visible) - 1)) / var(--visible));
-    min-width: 0;
-  }
-  .flash-item-wrap > .flash-product { width: 100%; flex: none; }
-  .flash-product {
-    display: flex;
-    flex: 0 0 calc((100% - var(--gap) * (var(--visible) - 1)) / var(--visible));
-    min-width: 0;
-    flex-direction: column;
-    gap: 5px;
-    border: 0;
-    background: transparent;
-    padding: 0;
-    text-align: left;
-    transition: transform .28s var(--ease-spring);
-  }
-  .flash-product:hover { transform: translateY(-4px); }
-  .flash-product:active { transform: translateY(-1px) scale(.98); }
-  .flash-product .thumb {
-    display: block;
-    width: 100%;
-    overflow: hidden;
-    aspect-ratio: 1;
-    border-radius: 10px;
-    background: #f0eade;
-    box-shadow: 0 6px 14px rgba(0, 0, 0, .18);
-    transition: box-shadow .28s var(--ease);
-  }
-  .flash-product:hover .thumb { box-shadow: 0 10px 20px rgba(0, 0, 0, .22); }
-  .flash-product .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .45s var(--ease); }
-  .flash-product:hover .thumb img { transform: scale(1.06); }
-  .flash-product .name { color: var(--slate-d); font: 600 12px/1.3 'Montserrat', sans-serif; }
-  .flash .price { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--slate); white-space: nowrap; }
-  .flash .price strong { font: 600 clamp(14px, 2.4vw, 22px) 'Montserrat', sans-serif; }
-  .discount { border-radius: 10px; background: var(--orange-l); padding: 2px 6px; color: #c17b1b; font-size: 9px; transition: transform .2s var(--ease-spring); }
-  .flash-product:hover .discount { transform: scale(1.05); }
-  .sold { position: relative; height: 16px; overflow: hidden; border-radius: 10px; background: var(--slate-d); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
-  .sold b { position: relative; font-weight: 500; }
-  .flash .arrow { margin-top: -10px; background: var(--orange); color: #fff; }
-  .flash .arrow:hover { background: var(--orange-d); }
-  .flash-empty { margin: 16px 0; color: var(--muted); font-size: 13px; }
-
-  .daily {
-    --wave-h: clamp(70px, 10vw, 150px);
-    --wave-b: clamp(60px, 8vw, 120px);
-    position: relative;
-    overflow: hidden;
-    max-width: none;
-    margin: 50px 0 0;
-    padding: calc(var(--wave-h) * .6) 4% calc(var(--wave-b) + 24px);
-    background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 150' preserveAspectRatio='none'%3E%3Cpath fill='%23f8f5ed' d='M0 48C60 36 150 30 216 30C320 30 320 85 418 85C520 85 560 30 662 30C800 30 880 85 1037 85C1140 85 1140 30 1224 30C1320 30 1400 40 1440 46V150H0Z'/%3E%3C/svg%3E") bottom / 100% var(--wave-b) no-repeat,
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 150' preserveAspectRatio='none'%3E%3Cpath fill='%23f0d6aa' d='M0 40C40 28 90 18 140 18C280 18 280 78 420 78C560 78 560 18 700 18C840 18 840 78 980 78C1120 78 1120 18 1260 18C1340 18 1400 28 1440 40V150H0Z'/%3E%3Cpath fill='%23df8b17' d='M0 62C40 50 90 40 140 40C280 40 280 100 420 100C560 100 560 40 700 40C840 40 840 100 980 100C1120 100 1120 40 1260 40C1340 40 1400 50 1440 62V150H0Z'/%3E%3C/svg%3E") top / 100% var(--wave-h) no-repeat,
-      linear-gradient(180deg, #df8b17 0, #df8b17 50%, #f6e6c8 85%, #f8f5ed 100%) bottom / 100% calc(100% - var(--wave-h) + 1px) no-repeat;
-    color: #fff;
-  }
-  .daily-title { margin: 0 -4.348% 10px; line-height: 0; animation: dailyEnter .7s var(--ease) both; }
-  .daily-title svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .1)); }
-  .daily-title text { fill: #fff; font: 800 clamp(30px, 4.6vw, 66px) 'Montserrat', sans-serif; }
-  .daily-content {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-items: center;
-    gap: 16px;
-    max-width: 1100px;
-    margin: 0 auto;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    padding: 0;
-    box-shadow: none;
-  }
-  .daily-content .laptop { width: 100%; max-width: 340px; justify-self: center; filter: drop-shadow(0 10px 8px rgba(117, 68, 11, .35)); transition: transform .45s var(--ease-spring); animation: dailyEnter .8s .08s var(--ease) both; }
-  .daily-content .laptop:hover { transform: translateY(-6px) scale(1.02); }
-  .daily-content .details { color: #fff; text-align: left; animation: dailyEnter .8s .18s var(--ease) both; }
-  .daily-content .price-tag { display: inline-flex; align-items: center; gap: 20px; border-radius: 999px; background: #fffaf1; padding: 6px 28px; color: var(--orange); box-shadow: 0 4px 10px rgba(154, 91, 21, .25); transition: transform .25s var(--ease-spring), box-shadow .25s var(--ease); }
-  .daily-content .price-tag:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(154, 91, 21, .3); }
-  .daily-content .price-tag strong { font: 800 clamp(22px, 4vw, 40px) 'Montserrat', sans-serif; }
-  .daily-content .price-tag small { font: 700 clamp(11px, 1.4vw, 14px) 'Montserrat', sans-serif; text-decoration: underline; }
-  .daily-content .details h3 { margin: 12px 0 6px; color: #fff; font: 600 clamp(18px, 2.8vw, 28px)/1.25 'Montserrat', sans-serif; }
-  .daily-content .specs { margin: 0 0 12px; color: rgba(255, 255, 255, .9); font: 400 clamp(11px, 1.4vw, 14px)/1.3 'Inter', sans-serif; }
-  .daily-content .buy {
-    position: relative;
-    overflow: hidden;
-    border: 2px solid transparent;
-    border-radius: 999px;
-    background: #fffaf1;
-    padding: 8px 26px;
-    color: var(--orange);
-    font: 700 clamp(14px, 1.6vw, 18px) 'Montserrat', sans-serif;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, .18);
-  }
-  .daily-content .buy:hover { transform: translateY(-3px) scale(1.04); border-color: #fff; background: var(--orange-d); color: #fff; }
-  .daily-content .buy:active { transform: translateY(-1px) scale(.98); }
-  .daily-content .buy:disabled { opacity: .7 !important; cursor: not-allowed !important; }
-  .daily-content .mascot { width: 100%; max-width: 330px; justify-self: end; margin-right: -8%; filter: drop-shadow(0 10px 12px rgba(117, 68, 11, .7)); animation: dailyMascotFloat 4.5s .35s ease-in-out infinite; }
-
-  @keyframes dailyEnter {
-    from { opacity: 0; transform: translateY(14px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-  @keyframes dailyMascotFloat {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-8px); }
-  }
-
-  .discover-title {
-    margin-top: -6px;
-    background: #f4efe3;
-    padding: 14px;
-    color: var(--orange);
-    font: italic 700 clamp(22px, 3.4vw, 34px) 'Montserrat', sans-serif;
-    text-align: center;
-    animation: mithiFadeUp .55s var(--ease) both;
-  }
-  .discover-title .sis { font-style: normal; font-weight: 600; }
-  .discover-grid {
-    display: grid;
-    max-width: 1200px;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 32px 18px;
-    margin: 0 auto;
-    padding: 28px clamp(12px, 2.2vw, 28px) 10px;
-  }
-  .discover-card {
-    display: block;
-    width: 100%;
-    height: 100%;
-    position: relative;
-    overflow: hidden;
-    border: 0;
-    border-radius: 14px;
-    background: #fff;
-    cursor: pointer;
-    box-shadow: 0 3px 10px rgba(74, 86, 101, .12);
-    transition: transform .28s var(--ease-spring), box-shadow .28s var(--ease);
-  }
-  .discover-card:hover { transform: translateY(-5px); box-shadow: 0 12px 20px rgba(0, 0, 0, .12); }
-  .discover-card:active { transform: translateY(-2px) scale(.985); }
-  .discover-card .img-wrap { display: grid; overflow: hidden; aspect-ratio: 1 / .8; place-items: center; background: #f0e9dc; }
-  .discover-card .img-wrap img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
-  .discover-card:hover .img-wrap img { transform: scale(1.06); }
-  .discover-card .info { padding: 12px 14px 16px; }
-  .discover-card .prod-name { overflow: hidden; margin-bottom: 4px; color: var(--slate-d); font: 600 13px/1.3 'Montserrat', sans-serif; text-overflow: ellipsis; white-space: nowrap; }
-  .discover-card .prod-price { color: var(--orange); font: 700 15px/1 'Montserrat', sans-serif; }
-  .discover-card .prod-old { margin-left: 4px; color: var(--muted); font: 400 11px/1 'Montserrat', sans-serif; text-decoration: line-through; }
-
-  @media (min-width: 901px) {
-    .daily-content { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, .65fr); gap: clamp(18px, 2vw, 40px); max-width: none; margin: 0 auto; align-items: start; }
-    .daily-content .laptop { grid-column: 1; width: 100%; max-width: 900px; margin: 0; justify-self: center; }
-    .daily-content .details { position: relative; z-index: 1; grid-column: 2; min-width: 0; padding: 0; }
-    .daily-content .mascot { grid-column: 3; width: 100%; max-width: 480px; margin: 0; justify-self: center; align-self: center; }
-    .daily-content .price-tag { display: inline-flex; justify-content: flex-start; width: 100%; gap: clamp(10px, 1.4vw, 24px); padding: 8px clamp(14px, 1.6vw, 30px); }
-  }
-  @media (max-width: 900px) {
-    .promos { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); margin: 40px auto 34px; }
-    .side-promos { grid-template-columns: 1fr 1fr; grid-template-rows: none; }
-    .top-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .flash-products { --visible: 4; }
-    .daily-content { grid-template-columns: 1fr 1fr; }
-    .daily-content .mascot { grid-column: 1 / -1; width: 220px; max-width: 100%; margin: 0; justify-self: center; }
-    .discover-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  }
-  @media (max-width: 600px) {
-    .promos { grid-template-columns: 1fr; height: auto; gap: 10px; margin: 32px auto 28px; }
-    .promos > .promo-card { aspect-ratio: 2.4 / 1; }
-    .side-promos { grid-template-columns: 1fr 1fr; gap: 10px; }
-    .side-promos .promo-card { aspect-ratio: 1.8 / 1; }
-    .top-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .product-panel { padding: 14px 16px 20px; }
-    .product-panel .category-prev, .flash .left { left: -12px; }
-    .product-panel .category-next, .flash .right { right: -12px; }
-    .arrow { width: 32px; height: 32px; font-size: 22px; }
-    .flash-products { --visible: 3; --gap: 8px; }
-    .daily-content { grid-template-columns: 1fr; gap: 12px; text-align: center; }
-    .daily-content .details { text-align: center; }
-    .daily-content .mascot { grid-column: auto; }
-    .discover-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
-  }
-  @media (max-width: 380px) {
-    .flash-products { --visible: 2; }
   }
 
   /* Terms and policy center */
@@ -1787,12 +1713,11 @@
 }
 
 @media (max-width: 768px) {
-  html,
   body,
   #root {
     width: 100%;
     max-width: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   img,
@@ -1886,8 +1811,14 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  button { min-width: 44px; min-height: 44px; }
-  .wishlist-card-button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .wishlist-card-button,
+  .arrow,
+  .icon-btn,
+  .mobile-menu-toggle,
+  .mobile-menu-toggle ~ button {
+    min-width: 44px;
+    min-height: 44px;
+  }
   a.auth-btn,
   a.brand,
   a.buy,
@@ -2023,6 +1954,7 @@
     position: relative;
     z-index: 1;
     min-width: 0;
+    padding-right: 48px;
     text-align: left;
   }
   .daily-content .price-tag {
