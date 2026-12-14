@@ -45,21 +45,35 @@ function hasDiscount(item) {
   return sale > 0 && sale < base;
 }
 
+function getDiscountPercent(item) {
+  if (Number(item?.off) > 0) return Number(item.off);
+  const base = Number(item?.base_price) || 0;
+  const sale = Number(item?.sale_price) || 0;
+  if (sale > 0 && sale < base) {
+    return Math.round((1 - sale / base) * 100);
+  }
+  return 0;
+}
+
+function getCategoryLabel(item) {
+  return (
+    item?.category_name ||
+    item?.category?.name ||
+    (typeof item?.category === "string" ? item.category : "") ||
+    item?.region ||
+    "FEATURED"
+  );
+}
+
+function getStockLimit(item) {
+  const raw = item?.stock ?? item?.stock_qty ?? item?.quantity;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : 99;
+}
+
 function formatSoldLabel(soldCount) {
   const sold = Number(soldCount) || 0;
   return sold > 0 ? `${sold.toLocaleString("en-PH")} sold` : "New arrival";
-}
-
-function getStockStatus(item) {
-  const rawStock = item?.stock ?? item?.stock_qty ?? item?.quantity;
-  if (rawStock === undefined || rawStock === null || rawStock === "") {
-    return { label: "In Stock", outOfStock: false };
-  }
-  const qty = Number(rawStock);
-  if (Number.isFinite(qty) && qty <= 0) {
-    return { label: "Out of Stock", outOfStock: true };
-  }
-  return { label: "In Stock", outOfStock: false };
 }
 
 function getItemKey(item, fallback = "") {
@@ -94,183 +108,6 @@ function rememberViewed(item) {
   }
 }
 
-/* ── Floating Hover Popover (matches reference card popover) ───────── */
-function ProductHoverPopover({ hoverState, onOpen, onClose }) {
-  if (!hoverState?.item) return null;
-
-  const { item, rect } = hoverState;
-  const price = item.price ?? getEffectivePrice(item);
-  const rating = Number(item.rating) || 0;
-  const reviewCount = Number(item.review_count) || 0;
-  const stockStatus = getStockStatus(item);
-  const description = String(
-    item.description || item.short_description || item.region || "",
-  ).trim();
-
-  const popoverWidth = 280;
-  const margin = 12;
-  const viewportWidth =
-    typeof window !== "undefined" ? window.innerWidth : 1200;
-  const centerX = rect.left + rect.width / 2;
-  const left = Math.min(
-    Math.max(centerX - popoverWidth / 2, margin),
-    Math.max(margin, viewportWidth - popoverWidth - margin),
-  );
-  const pointerOffset = Math.min(
-    Math.max(centerX - left, 22),
-    popoverWidth - 22,
-  );
-  const placeBelow = rect.top < 250;
-
-  const style = {
-    position: "fixed",
-    left: `${left}px`,
-    width: `${popoverWidth}px`,
-    zIndex: 2500,
-    "--arrow-left": `${pointerOffset}px`,
-    ...(placeBelow
-      ? { top: `${rect.bottom + 12}px` }
-      : { bottom: `${window.innerHeight - rect.top + 12}px` }),
-  };
-
-  return (
-    <div
-      className={`prod-popover${placeBelow ? " prod-popover--below" : ""}`}
-      style={style}
-      onMouseLeave={onClose}
-    >
-      <div className="prod-popover-head">
-        <h4 className="prod-popover-title">{item.name}</h4>
-        <span
-          className={`prod-popover-stock${stockStatus.outOfStock ? " is-out" : ""}`}
-        >
-          {stockStatus.label}
-        </span>
-      </div>
-
-      <div className="prod-popover-rating">
-        {reviewCount > 0 ? (
-          <>
-            <span className="prod-popover-star">★ {rating.toFixed(1)}</span>
-            <span>
-              ({reviewCount} review{reviewCount === 1 ? "" : "s"})
-            </span>
-          </>
-        ) : (
-          <span>{formatSoldLabel(item.sold_count)}</span>
-        )}
-      </div>
-
-      <div className="prod-popover-price">{peso(price)}</div>
-
-      {description && (
-        <p className="prod-popover-desc">{description}</p>
-      )}
-
-      <button
-        type="button"
-        className="prod-popover-btn"
-        onClick={() => onOpen(item)}
-      >
-        <span>View Details</span>
-        <span aria-hidden="true">→</span>
-      </button>
-    </div>
-  );
-}
-
-/* ── Compact review line shared by product cards ────────────────────── */
-function CardReviews({ item }) {
-  const count = Number(item.review_count) || 0;
-  if (count <= 0) {
-    return (
-      <div style={{ marginTop: 4, fontSize: 11, color: "var(--muted)" }}>
-        No reviews yet
-      </div>
-    );
-  }
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 5,
-        marginTop: 4,
-        fontSize: 11,
-        color: "var(--muted)",
-        whiteSpace: "nowrap",
-        overflow: "hidden",
-      }}
-    >
-      <span style={{ color: "var(--orange)", fontWeight: 700 }}>
-        ★ {Number(item.rating || 0).toFixed(1)}
-      </span>
-      <span>
-        · {count} review{count === 1 ? "" : "s"}
-      </span>
-    </div>
-  );
-}
-
-function WishlistButton({ item, isWishlisted, busy, onClick }) {
-  return (
-    <button
-      type="button"
-      className="wishlist-card-button"
-      aria-label={
-        isWishlisted
-          ? `Remove ${item.name} from wishlist`
-          : `Add ${item.name} to wishlist`
-      }
-      aria-pressed={isWishlisted}
-      disabled={busy}
-      onClick={onClick}
-    >
-      <span aria-hidden="true">{isWishlisted ? "♥" : "♡"}</span>
-    </button>
-  );
-}
-
-function TopCard({
-  item,
-  onOpen,
-  onHoverEnter,
-  onHoverLeave,
-  isWishlisted,
-  wishlistBusy,
-  onWishlist,
-  eager = false,
-}) {
-  const price = getEffectivePrice(item);
-  return (
-    <div
-      className="top-card-wrap"
-      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
-      onMouseLeave={onHoverLeave}
-    >
-      <button
-        type="button"
-        className="top-card"
-        onClick={() => onOpen(item)}
-        style={{ textAlign: "left" }}
-      >
-        <span className="thumb">
-          <Thumb item={item} eager={eager} />
-          <span className="sales">{formatSoldLabel(item.sold_count)}</span>
-        </span>
-        <span className="card-name">{item.name}</span>
-        <span className="top-price">{peso(price)}</span>
-      </button>
-      <WishlistButton
-        item={item}
-        isWishlisted={isWishlisted}
-        busy={wishlistBusy}
-        onClick={onWishlist}
-      />
-    </div>
-  );
-}
-
 /* ── Product thumb (falls back to the item name when no image) ──────── */
 function Thumb({ item, className = "", eager = false }) {
   const [failed, setFailed] = useState(false);
@@ -284,9 +121,10 @@ function Thumb({ item, className = "", eager = false }) {
       <span
         style={{
           fontSize: 11,
-          color: "#8b969f",
+          color: "#64748b",
           textAlign: "center",
-          padding: "0 4px",
+          padding: "0 8px",
+          fontWeight: 600,
         }}
       >
         {item.name}
@@ -299,160 +137,151 @@ function Thumb({ item, className = "", eager = false }) {
       alt={item.name}
       loading={eager ? "eager" : "lazy"}
       className={className}
-      style={{
-        width: "100%",
-        height: "100%",
-        objectFit: "cover",
-        display: "block",
-      }}
       onError={() => setFailed(true)}
     />
   );
 }
 
-/* ── FlashCard ─────────────────────────────────────────────────────── */
-function FlashCard({
+function WishlistButton({ item, isWishlisted, busy, onClick }) {
+  return (
+    <button
+      type="button"
+      className="showcase-wish-btn"
+      aria-label={
+        isWishlisted
+          ? `Remove ${item.name} from wishlist`
+          : `Add ${item.name} to wishlist`
+      }
+      aria-pressed={isWishlisted}
+      disabled={busy}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      <span aria-hidden="true">{isWishlisted ? "♥" : "♡"}</span>
+    </button>
+  );
+}
+
+/* ── Animated Showcase Card (inspired by reference card with View Details) ── */
+function ShowcaseProductCard({
   item,
   onOpen,
-  onHoverEnter,
-  onHoverLeave,
   isWishlisted,
   wishlistBusy,
   onWishlist,
   eager = false,
+  compact = false,
 }) {
-  return (
-    <div
-      className="flash-item-wrap"
-      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
-      onMouseLeave={onHoverLeave}
-    >
-      <button
-        type="button"
-        className="flash-product"
-        onClick={() => onOpen(item)}
-        style={{ textAlign: "left" }}
-      >
-        <div className="thumb">
-          <Thumb item={item} eager={eager} />
-        </div>
-        {item.off > 0 && <span className="discount">{item.off}% OFF</span>}
-        <span className="name">{item.name}</span>
-        <span className="price">
-          <strong>{peso(item.price)}</strong>
-        </span>
-        <span className="sold">
-          <b>{formatSoldLabel(item.sold_count)}</b>
-        </span>
-      </button>
-      <WishlistButton
-        item={item}
-        isWishlisted={isWishlisted}
-        busy={wishlistBusy}
-        onClick={onWishlist}
-      />
-    </div>
-  );
-}
+  const [qty, setQty] = useState(1);
+  const maxQty = getStockLimit(item);
+  const price = item.price ?? getEffectivePrice(item);
+  const oldPrice =
+    item.old > 0 ? item.old : hasDiscount(item) ? Number(item.base_price) : 0;
+  const offPct = getDiscountPercent(item);
+  const categoryLabel = getCategoryLabel(item);
+  const rating = Number(item.rating) || 0;
+  const reviewCount = Number(item.review_count) || 0;
+  const description = String(
+    item.short_description || item.description || "",
+  ).trim();
 
-/* ── DiscoverCard ──────────────────────────────────────────────────── */
-function DiscoverCard({
-  item,
-  onOpen,
-  onHoverEnter,
-  onHoverLeave,
-  isWishlisted,
-  wishlistBusy,
-  onWishlist,
-}) {
-  return (
-    <div
-      className="discover-card-wrap"
-      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
-      onMouseLeave={onHoverLeave}
-    >
-      <button
-        type="button"
-        className="discover-card"
-        onClick={() => onOpen(item)}
-        style={{ textAlign: "left" }}
-      >
-        <div className="img-wrap">
-          <Thumb item={item} />
-        </div>
-        <div className="info">
-          <div className="prod-name">{item.name}</div>
-          <div>
-            <span className="prod-price">{peso(item.price)}</span>
-            {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
-          </div>
-          <CardReviews item={item} />
-        </div>
-      </button>
-      <WishlistButton
-        item={item}
-        isWishlisted={isWishlisted}
-        busy={wishlistBusy}
-        onClick={onWishlist}
-      />
-    </div>
-  );
-}
+  function stepQty(delta, e) {
+    e.stopPropagation();
+    setQty((prev) => Math.max(1, Math.min(maxQty, prev + delta)));
+  }
 
-/* ── SearchCard (Shopee-style result tile) ─────────────────────────── */
-function SearchCard({
-  item,
-  onOpen,
-  onHoverEnter,
-  onHoverLeave,
-  isWishlisted,
-  wishlistBusy,
-  onWishlist,
-}) {
+  function handleViewDetails(e) {
+    e.stopPropagation();
+    onOpen({ ...item, selectedQty: qty });
+  }
+
   return (
-    <div
-      className="discover-card-wrap"
-      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
-      onMouseLeave={onHoverLeave}
+    <article
+      className={`showcase-card${compact ? " showcase-card--compact" : ""}`}
+      onClick={() => onOpen({ ...item, selectedQty: qty })}
     >
-      <button
-        type="button"
-        className="discover-card"
-        onClick={() => onOpen(item)}
-        style={{ textAlign: "left" }}
-      >
-        <div className="img-wrap">
-          <Thumb item={item} />
+      <div className="showcase-media">
+        {offPct > 0 && (
+          <span className="showcase-badge">-{offPct}%</span>
+        )}
+        <WishlistButton
+          item={item}
+          isWishlisted={isWishlisted}
+          busy={wishlistBusy}
+          onClick={onWishlist}
+        />
+        <Thumb item={item} className="showcase-img" eager={eager} />
+      </div>
+
+      <div className="showcase-body">
+        <div className="showcase-cat">{categoryLabel}</div>
+        <h3 className="showcase-title" title={item.name}>
+          {item.name}
+        </h3>
+        <p className="showcase-desc">
+          {description || `${item.name} — ${formatSoldLabel(item.sold_count)}.`}
+        </p>
+
+        <div className="showcase-rating">
+          <span className="showcase-stars" aria-hidden="true">
+            {reviewCount > 0 ? "★★★★★" : "☆☆☆☆☆"}
+          </span>
+          {reviewCount > 0 ? (
+            <span className="showcase-rating-text">
+              {rating.toFixed(1)} ({reviewCount} reviews)
+            </span>
+          ) : (
+            <span className="showcase-rating-text">
+              {formatSoldLabel(item.sold_count)}
+            </span>
+          )}
         </div>
-        <div className="info">
-          <div className="prod-name">{item.name}</div>
-          <div>
-            <span className="prod-price">{peso(item.price)}</span>
-            {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
+
+        <div className="showcase-price-row">
+          <strong className="showcase-price">{peso(price)}</strong>
+          {oldPrice > price && (
+            <span className="showcase-old-price">{peso(oldPrice)}</span>
+          )}
+        </div>
+
+        <div className="showcase-actions">
+          <div className="showcase-qty" role="group" aria-label="Quantity">
+            <button
+              type="button"
+              className="showcase-qty-btn"
+              aria-label="Decrease quantity"
+              disabled={qty <= 1}
+              onClick={(e) => stepQty(-1, e)}
+            >
+              −
+            </button>
+            <span className="showcase-qty-val">{qty}</span>
+            <button
+              type="button"
+              className="showcase-qty-btn"
+              aria-label="Increase quantity"
+              disabled={qty >= maxQty}
+              onClick={(e) => stepQty(1, e)}
+            >
+              +
+            </button>
           </div>
-          <CardReviews item={item} />
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 6,
-              marginTop: 6,
-              fontSize: 11,
-              color: "var(--muted)",
-            }}
+
+          <button
+            type="button"
+            className="showcase-details-btn"
+            onClick={handleViewDetails}
           >
-            <span>{formatSoldLabel(item.sold_count)}</span>
-            {item.region && <span>{item.region}</span>}
-          </div>
+            <span>View Details</span>
+            <span className="showcase-btn-arrow" aria-hidden="true">
+              →
+            </span>
+          </button>
         </div>
-      </button>
-      <WishlistButton
-        item={item}
-        isWishlisted={isWishlisted}
-        busy={wishlistBusy}
-        onClick={onWishlist}
-      />
-    </div>
+      </div>
+    </article>
   );
 }
 
@@ -475,8 +304,6 @@ export default function HomePage() {
   const [loaded, setLoaded] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [searchSort, setSearchSort] = useState("relevant");
-  const [hoverState, setHoverState] = useState(null);
-  const hoverCloseTimer = useRef(null);
   const flashRef = useRef(null);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -485,34 +312,6 @@ export default function HomePage() {
   const categoryName =
     categories.find((category) => category.slug === categorySlug)?.name ||
     categorySlug;
-
-  function handleHoverEnter(item, el) {
-    if (hoverCloseTimer.current) {
-      clearTimeout(hoverCloseTimer.current);
-      hoverCloseTimer.current = null;
-    }
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    setHoverState({ item, rect });
-  }
-
-  function handleHoverLeave() {
-    if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current);
-    hoverCloseTimer.current = setTimeout(() => {
-      setHoverState(null);
-    }, 90);
-  }
-
-  useEffect(() => {
-    const dismiss = () => setHoverState(null);
-    window.addEventListener("scroll", dismiss, { passive: true });
-    window.addEventListener("resize", dismiss);
-    return () => {
-      window.removeEventListener("scroll", dismiss);
-      window.removeEventListener("resize", dismiss);
-      if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current);
-    };
-  }, []);
 
   const availableTopIndices = useMemo(() => {
     if (products.length === 0) return [0];
@@ -869,11 +668,12 @@ export default function HomePage() {
   }, [flashIdx, flashItems.length]);
 
   function openProduct(item) {
-    setHoverState(null);
     rememberViewed(item);
     setRecentItems(readRecentlyViewed().slice(0, 6));
     if (String(item.id).match(/^\d+$/)) {
-      navigate(`/product/${item.id}`);
+      const query =
+        item.selectedQty && item.selectedQty > 1 ? `?qty=${item.selectedQty}` : "";
+      navigate(`/product/${item.id}${query}`);
     } else {
       setToast({
         message: `${item.name} is a preview item and has no listing yet.`,
@@ -904,11 +704,6 @@ export default function HomePage() {
         message={toast.message}
         type={toast.type}
         onClose={() => setToast({ message: "", type: "info" })}
-      />
-      <ProductHoverPopover
-        hoverState={hoverState}
-        onOpen={openProduct}
-        onClose={handleHoverLeave}
       />
 
       <main>
@@ -1077,12 +872,10 @@ export default function HomePage() {
                 style={{ padding: 0, maxWidth: "none" }}
               >
                 {searchResults.map((item, index) => (
-                  <SearchCard
+                  <ShowcaseProductCard
                     key={getItemKey(item, `search-${index}`)}
                     item={item}
                     onOpen={openProduct}
-                    onHoverEnter={handleHoverEnter}
-                    onHoverLeave={handleHoverLeave}
                     isWishlisted={wishlistIds.has(String(item.id))}
                     wishlistBusy={wishlistBusyId === String(item.id)}
                     onWishlist={() => toggleWishlist(item)}
@@ -1186,7 +979,7 @@ export default function HomePage() {
                 >
                   ‹
                 </button>
-                <div className="top-cards">
+                <div className="showcase-top-grid">
                   {sectionProducts.length === 0 ? (
                     <p className="top-empty">
                       {catalogError ||
@@ -1196,16 +989,15 @@ export default function HomePage() {
                     </p>
                   ) : (
                     sectionProducts.map((item, index) => (
-                      <TopCard
+                      <ShowcaseProductCard
                         key={getItemKey(item, `top-${index}`)}
                         item={item}
                         onOpen={openProduct}
-                        onHoverEnter={handleHoverEnter}
-                        onHoverLeave={handleHoverLeave}
                         isWishlisted={wishlistIds.has(String(item.id))}
                         wishlistBusy={wishlistBusyId === String(item.id)}
                         onWishlist={() => toggleWishlist(item)}
                         eager
+                        compact
                       />
                     ))
                   )}
@@ -1244,17 +1036,20 @@ export default function HomePage() {
                 <div className="carousel">
                   <div ref={flashRef} className="flash-products">
                     {flashItems.map((item, i) => (
-                      <FlashCard
+                      <div
                         key={getItemKey(item, `flash-${i}`)}
-                        item={item}
-                        onOpen={openProduct}
-                        onHoverEnter={handleHoverEnter}
-                        onHoverLeave={handleHoverLeave}
-                        isWishlisted={wishlistIds.has(String(item.id))}
-                        wishlistBusy={wishlistBusyId === String(item.id)}
-                        onWishlist={() => toggleWishlist(item)}
-                        eager
-                      />
+                        className="flash-slide"
+                      >
+                        <ShowcaseProductCard
+                          item={item}
+                          onOpen={openProduct}
+                          isWishlisted={wishlistIds.has(String(item.id))}
+                          wishlistBusy={wishlistBusyId === String(item.id)}
+                          onWishlist={() => toggleWishlist(item)}
+                          eager
+                          compact
+                        />
+                      </div>
                     ))}
                   </div>
                   {loaded && flashItems.length === 0 && (
@@ -1442,12 +1237,10 @@ export default function HomePage() {
                 </p>
               )}
               {discoverItems.map((item, index) => (
-                <DiscoverCard
+                <ShowcaseProductCard
                   key={getItemKey(item, `discover-${index}`)}
                   item={item}
                   onOpen={openProduct}
-                  onHoverEnter={handleHoverEnter}
-                  onHoverLeave={handleHoverLeave}
                   isWishlisted={wishlistIds.has(String(item.id))}
                   wishlistBusy={wishlistBusyId === String(item.id)}
                   onWishlist={() => toggleWishlist(item)}
