@@ -54,6 +54,15 @@ function getItemKey(item, fallback = "") {
   return String(item?.id ?? item?.slug ?? item?.name ?? fallback);
 }
 
+function readRecentlyViewed() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LAST_VIEWED_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function rememberViewed(item) {
   try {
     const entry = {
@@ -63,9 +72,9 @@ function rememberViewed(item) {
       image: item.image || null,
       at: Date.now(),
     };
-    const list = JSON.parse(
-      localStorage.getItem(LAST_VIEWED_KEY) || "[]",
-    ).filter((x) => String(x.id) !== String(item.id));
+    const list = readRecentlyViewed().filter(
+      (x) => String(x.id) !== String(item.id),
+    );
     list.unshift(entry);
     localStorage.setItem(LAST_VIEWED_KEY, JSON.stringify(list.slice(0, 30)));
   } catch {
@@ -326,6 +335,10 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
 export default function HomePage() {
   const [topIdx, setTopIdx] = useState(0);
   const [topPaused, setTopPaused] = useState(false);
+  const [selectedRegion, setSelectedRegion] = useState("all");
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false);
+  const [searchRegion, setSearchRegion] = useState("all");
+  const [recentItems, setRecentItems] = useState(() => readRecentlyViewed());
   const [flashIdx, setFlashIdx] = useState(0);
   const [toast, setToast] = useState({ message: "", type: "info" });
   const [products, setProducts] = useState([]);
@@ -360,11 +373,40 @@ export default function HomePage() {
     : availableTopIndices[0];
   const activeCat = TOP_CATS[activeTopIdx];
 
+  useEffect(() => {
+    if (activeCat.key !== "regional" && selectedRegion !== "all") {
+      setSelectedRegion("all");
+    }
+  }, [activeCat.key, selectedRegion]);
+
+  const availableRegions = useMemo(() => {
+    const regions = new Set(
+      products
+        .map((product) => String(product.region || "").trim())
+        .filter(Boolean),
+    );
+    return Array.from(regions).sort((a, b) => a.localeCompare(b));
+  }, [products]);
+
+  useEffect(() => {
+    if (
+      selectedRegion !== "all" &&
+      !availableRegions.includes(selectedRegion)
+    ) {
+      setSelectedRegion("all");
+    }
+    if (searchRegion !== "all" && !availableRegions.includes(searchRegion)) {
+      setSearchRegion("all");
+    }
+  }, [availableRegions, selectedRegion, searchRegion]);
+
   /* Load catalogue from the backend (filtered when searching or filtering by category) */
   useEffect(() => {
     let cancelled = false;
     setLoaded(false);
     setSearchSort("relevant");
+    setOnlyDiscounted(false);
+    setSearchRegion("all");
     setFlashIdx(0);
     if (q || categorySlug) setProducts([]);
     catalogApi
@@ -507,8 +549,17 @@ export default function HomePage() {
         return list
           .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
           .slice(0, 6);
-      case "regional":
-        return list.filter((p) => p.region).slice(0, 6);
+      case "regional": {
+        const regionalList =
+          selectedRegion === "all"
+            ? list.filter((p) => p.region)
+            : list.filter(
+                (p) =>
+                  String(p.region || "").trim().toLowerCase() ===
+                  selectedRegion.toLowerCase(),
+              );
+        return regionalList.slice(0, 6);
+      }
       case "sale":
         return list
           .filter((p) => hasDiscount(p))
@@ -520,12 +571,15 @@ export default function HomePage() {
           .slice(0, 6);
       default:
         return list
-          .sort((a, b) => (Number(b.sold_count) || 0) - (Number(a.sold_count) || 0))
+          .sort(
+            (a, b) => (Number(b.sold_count) || 0) - (Number(a.sold_count) || 0),
+          )
           .slice(0, 6);
     }
-  }, [products, activeCat.key]);
+  }, [products, activeCat.key, selectedRegion]);
 
   function moveTopCategory(direction) {
+    setSelectedRegion("all");
     setTopIdx((current) => {
       const currentIndex = availableTopIndices.indexOf(current);
       const startIndex = currentIndex < 0 ? 0 : currentIndex;
@@ -549,7 +603,9 @@ export default function HomePage() {
         .map((p) => ({
           ...p,
           price: Number(p.sale_price),
-          off: Math.round((1 - Number(p.sale_price) / Number(p.base_price)) * 100),
+          off: Math.round(
+            (1 - Number(p.sale_price) / Number(p.base_price)) * 100,
+          ),
         })),
     [products],
   );
@@ -569,11 +625,24 @@ export default function HomePage() {
   const dailyPrice = getEffectivePrice(dailyPick);
 
   const searchResults = useMemo(() => {
-    const list = products.map((p) => ({
+    const filtered = products.filter((p) => {
+      if (onlyDiscounted && !hasDiscount(p)) return false;
+      if (
+        searchRegion !== "all" &&
+        String(p.region || "").trim().toLowerCase() !==
+          searchRegion.toLowerCase()
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const list = filtered.map((p) => ({
       ...p,
       price: getEffectivePrice(p),
       old: hasDiscount(p) ? Number(p.base_price) : 0,
     }));
+
     switch (searchSort) {
       case "price_asc":
         return list.sort((a, b) => a.price - b.price);
@@ -586,7 +655,14 @@ export default function HomePage() {
       default:
         return list;
     }
-  }, [products, searchSort]);
+  }, [products, onlyDiscounted, searchRegion, searchSort]);
+
+  function resetSearchFilters() {
+    setOnlyDiscounted(false);
+    setSearchRegion("all");
+    setSearchSort("relevant");
+    setSearchParams({});
+  }
 
   function getVisibleFlashCount() {
     if (!flashRef.current) return 5;
@@ -637,6 +713,7 @@ export default function HomePage() {
 
   function openProduct(item) {
     rememberViewed(item);
+    setRecentItems(readRecentlyViewed().slice(0, 6));
     if (String(item.id).match(/^\d+$/)) {
       navigate(`/product/${item.id}`);
     } else {
@@ -651,11 +728,16 @@ export default function HomePage() {
     if (dailyPick) openProduct(dailyPick);
   }
 
+  const hasSubFilters = onlyDiscounted || searchRegion !== "all";
   const emptyFilterHeading = catalogError
     ? "Products are temporarily unavailable"
-    : q
-      ? `No products found for “${q}”`
-      : `No products found in “${categoryName}”`;
+    : hasSubFilters
+      ? "No products match your active filters"
+      : q
+        ? `No products found for “${q}”`
+        : `No products found in “${categoryName}”`;
+
+  const visibleRecent = recentItems.slice(0, 6);
 
   return (
     <>
@@ -720,16 +802,7 @@ export default function HomePage() {
               )}
             </h1>
 
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 12,
-                margin: "10px 0 20px",
-              }}
-            >
+            <div className="filter-toolbar">
               <span
                 aria-live="polite"
                 style={{ fontSize: 13, color: "var(--muted)" }}
@@ -738,34 +811,59 @@ export default function HomePage() {
                   ? `${searchResults.length} product${searchResults.length === 1 ? "" : "s"} found`
                   : "Searching products…"}
               </span>
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13,
-                  color: "var(--muted)",
-                }}
-              >
-                Sort
-                <select
-                  value={searchSort}
-                  onChange={(e) => setSearchSort(e.target.value)}
-                  style={{
-                    border: "1px solid #e5dccb",
-                    background: "#fff",
-                    borderRadius: 999,
-                    padding: "7px 12px",
-                    font: "600 13px/1 'Montserrat', sans-serif",
-                    color: "var(--slate)",
-                  }}
+
+              <div className="filter-controls">
+                <button
+                  type="button"
+                  className={`filter-toggle-chip${onlyDiscounted ? " is-active" : ""}`}
+                  aria-pressed={onlyDiscounted}
+                  onClick={() => setOnlyDiscounted((v) => !v)}
                 >
-                  <option value="relevant">Relevance</option>
-                  <option value="newest">Newest</option>
-                  <option value="price_asc">Price: low to high</option>
-                  <option value="price_desc">Price: high to low</option>
-                </select>
-              </label>
+                  On Sale
+                </button>
+
+                {availableRegions.length > 0 && (
+                  <label className="filter-select-label">
+                    Region
+                    <select
+                      value={searchRegion}
+                      onChange={(e) => setSearchRegion(e.target.value)}
+                      className="filter-select"
+                    >
+                      <option value="all">All regions</option>
+                      {availableRegions.map((region) => (
+                        <option key={region} value={region}>
+                          {region}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="filter-select-label">
+                  Sort
+                  <select
+                    value={searchSort}
+                    onChange={(e) => setSearchSort(e.target.value)}
+                    className="filter-select"
+                  >
+                    <option value="relevant">Relevance</option>
+                    <option value="newest">Newest</option>
+                    <option value="price_asc">Price: low to high</option>
+                    <option value="price_desc">Price: high to low</option>
+                  </select>
+                </label>
+
+                {(q || categorySlug || hasSubFilters || searchSort !== "relevant") && (
+                  <button
+                    type="button"
+                    className="filter-reset-btn"
+                    onClick={resetSearchFilters}
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
             </div>
 
             {loaded && searchResults.length === 0 ? (
@@ -798,13 +896,13 @@ export default function HomePage() {
                   }}
                 >
                   {catalogError ||
-                    "Try a different keyword or category, or browse everything Mithi has to offer."}
+                    "Try a different keyword or filter, or browse everything Mithi has to offer."}
                 </p>
                 {!catalogError && (
                   <button
                     type="button"
                     className="buy"
-                    onClick={() => setSearchParams({})}
+                    onClick={resetSearchFilters}
                   >
                     Browse all products
                   </button>
@@ -855,12 +953,66 @@ export default function HomePage() {
               onBlurCapture={() => setTopPaused(false)}
             >
               <h1 aria-live="polite">{activeCat.title}</h1>
+
+              <div
+                className="top-section-tabs"
+                role="tablist"
+                aria-label="Featured sections"
+              >
+                {availableTopIndices.map((idx) => {
+                  const tab = TOP_CATS[idx];
+                  const isActive = idx === activeTopIdx;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`top-section-tab${isActive ? " is-active" : ""}`}
+                      onClick={() => {
+                        setSelectedRegion("all");
+                        setTopIdx(idx);
+                      }}
+                    >
+                      {tab.title}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="product-panel">
                 <div className="panel-top">
                   <a href="#discover" className="see-all">
                     See All ›
                   </a>
                 </div>
+
+                {activeCat.key === "regional" && availableRegions.length > 0 && (
+                  <div
+                    className="regional-chips"
+                    role="group"
+                    aria-label="Filter by region"
+                  >
+                    <button
+                      type="button"
+                      className={`regional-chip${selectedRegion === "all" ? " is-active" : ""}`}
+                      onClick={() => setSelectedRegion("all")}
+                    >
+                      All Regions
+                    </button>
+                    {availableRegions.map((region) => (
+                      <button
+                        key={region}
+                        type="button"
+                        className={`regional-chip${selectedRegion === region ? " is-active" : ""}`}
+                        onClick={() => setSelectedRegion(region)}
+                      >
+                        {region}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   className="arrow category-prev"
@@ -1057,6 +1209,50 @@ export default function HomePage() {
                 <img className="mascot" src={tarsisPng} alt="Tarsis mascot" />
               </div>
             </div>
+
+            {/* ── Recently Viewed ── */}
+            {visibleRecent.length > 0 && (
+              <section
+                className="recent-strip"
+                aria-label="Recently viewed products"
+              >
+                <div className="recent-strip-header">
+                  <h2>Recently Viewed</h2>
+                  <button
+                    type="button"
+                    className="recent-clear-btn"
+                    onClick={() => {
+                      try {
+                        localStorage.removeItem(LAST_VIEWED_KEY);
+                      } catch {
+                        /* ignore */
+                      }
+                      setRecentItems([]);
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="recent-strip-row">
+                  {visibleRecent.map((item, idx) => (
+                    <button
+                      key={getItemKey(item, `recent-${idx}`)}
+                      type="button"
+                      className="recent-pill-card"
+                      onClick={() => openProduct(item)}
+                    >
+                      <span className="recent-thumb">
+                        <Thumb item={item} />
+                      </span>
+                      <span className="recent-meta">
+                        <span className="recent-name">{item.name}</span>
+                        <span className="recent-price">{peso(item.price)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* ── Daily Discover ── */}
             <h2 className="discover-title" id="discover">

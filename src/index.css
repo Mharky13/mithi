@@ -568,6 +568,33 @@
     text-shadow: 0 3px 0 rgba(0, 0, 0, .1);
     animation: mithiFadeUp .6s var(--ease) both;
   }
+
+  .top-section-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin: 0 auto 16px;
+    max-width: 1000px;
+  }
+  .top-section-tab {
+    padding: 7px 15px;
+    border-radius: 999px;
+    background: rgba(255, 250, 244, .22);
+    color: #fffaf4;
+    font: 700 12px/1 'Montserrat', sans-serif;
+    transition: background-color .2s var(--ease), color .2s var(--ease), transform .2s var(--ease-spring), box-shadow .2s var(--ease);
+  }
+  .top-section-tab:hover {
+    background: rgba(255, 250, 244, .34);
+    transform: translateY(-1px);
+  }
+  .top-section-tab.is-active {
+    background: #fffaf4;
+    color: var(--slate-d);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, .14);
+  }
+
   .product-panel {
     position: relative;
     max-width: 1000px;
@@ -579,6 +606,88 @@
     animation: mithiFadeUp .65s .08s var(--ease) both;
   }
   .panel-top { margin-bottom: 6px; text-align: right; }
+
+  .regional-chips {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    margin: 0 0 14px;
+    padding-bottom: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .regional-chips::-webkit-scrollbar { display: none; }
+  .regional-chip {
+    flex: none;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid #e5dccb;
+    background: #faf6ee;
+    color: var(--slate-d);
+    font: 600 11px/1 'Montserrat', sans-serif;
+    transition: background-color .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease), transform .2s var(--ease-spring);
+  }
+  .regional-chip:hover { transform: translateY(-1px); background: #fff; }
+  .regional-chip.is-active {
+    border-color: var(--slate);
+    background: var(--slate);
+    color: #fff;
+  }
+
+  .filter-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 12px 0 20px;
+  }
+  .filter-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .filter-toggle-chip {
+    padding: 7px 13px;
+    border-radius: 999px;
+    border: 1px solid #e5dccb;
+    background: #fff;
+    color: var(--slate);
+    font: 600 12px/1 'Montserrat', sans-serif;
+    transition: background-color .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease);
+  }
+  .filter-toggle-chip:hover { border-color: var(--orange); color: var(--orange-d); }
+  .filter-toggle-chip.is-active {
+    border-color: var(--orange);
+    background: var(--orange);
+    color: #fff;
+  }
+  .filter-select-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .filter-select {
+    border: 1px solid #e5dccb;
+    background: #fff;
+    border-radius: 999px;
+    padding: 7px 12px;
+    font: 600 12px/1 'Montserrat', sans-serif;
+    color: var(--slate);
+  }
+  .filter-reset-btn {
+    padding: 7px 12px;
+    border-radius: 999px;
+    color: var(--orange-d);
+    font: 700 12px/1 'Montserrat', sans-serif;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .filter-reset-btn:hover { color: var(--orange); }
+
   .top-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .top-card-wrap,
   .discover-card-wrap { position: relative; min-width: 0; }
@@ -763,6 +872,80 @@
   .flash .arrow { margin-top: -10px; background: var(--orange); color: #fff; }
   .flash .arrow:hover { background: var(--orange-d); }
   .flash-empty { margin: 16px 0; color: var(--muted); font-size: 13px; }
+
+  .recent-strip {
+    max-width: 1200px;
+    margin: 28px auto 0;
+    padding: 0 clamp(14px, 3vw, 40px);
+  }
+  .recent-strip-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .recent-strip-header h2 {
+    margin: 0;
+    color: var(--slate);
+    font: 800 18px/1.2 'Montserrat Alternates', sans-serif;
+  }
+  .recent-clear-btn {
+    color: var(--muted);
+    font: 600 12px/1 'Montserrat', sans-serif;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    transition: color .2s var(--ease);
+  }
+  .recent-clear-btn:hover { color: var(--orange-d); }
+  .recent-strip-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 12px;
+  }
+  .recent-pill-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid rgba(236, 226, 207, .95);
+    border-radius: 14px;
+    background: #fff;
+    text-align: left;
+    box-shadow: var(--shadow-sm);
+    transition: transform .24s var(--ease-spring), box-shadow .24s var(--ease);
+  }
+  .recent-pill-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow);
+  }
+  .recent-thumb {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    overflow: hidden;
+    border-radius: 10px;
+    background: #f0eade;
+    display: grid;
+    place-items: center;
+  }
+  .recent-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .recent-name {
+    color: var(--slate-d);
+    font: 600 12px/1.25 'Montserrat', sans-serif;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .recent-price {
+    color: var(--orange);
+    font: 700 12px/1 'Montserrat', sans-serif;
+  }
 
   .daily {
     --wave-h: clamp(70px, 10vw, 150px);
