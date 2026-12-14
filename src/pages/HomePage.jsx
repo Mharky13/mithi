@@ -82,7 +82,7 @@ function rememberViewed(item) {
   }
 }
 
-/* ── Hover-only product details shown on mouse hover ────────────────── */
+/* ── Smooth floating hover details shown on mouse hover ────────────── */
 function CardHoverDetails({ item }) {
   const region = item.region ? String(item.region).trim() : "";
   const categoryName =
@@ -97,26 +97,28 @@ function CardHoverDetails({ item }) {
 
   return (
     <div className="card-hover-details">
-      {(region || categoryName) && (
-        <div className="card-hover-badges">
-          {region && (
-            <span className="card-hover-badge card-hover-badge--region">
-              {region}
-            </span>
-          )}
-          {categoryName && (
-            <span className="card-hover-badge card-hover-badge--category">
-              {categoryName}
-            </span>
-          )}
+      <div className="card-hover-inner">
+        {(region || categoryName) && (
+          <div className="card-hover-badges">
+            {region && (
+              <span className="card-hover-badge card-hover-badge--region">
+                {region}
+              </span>
+            )}
+            {categoryName && (
+              <span className="card-hover-badge card-hover-badge--category">
+                {categoryName}
+              </span>
+            )}
+          </div>
+        )}
+
+        {description && <p className="card-hover-desc">{description}</p>}
+
+        <div className="card-hover-meta">
+          <span>{formatSoldLabel(item.sold_count)}</span>
+          {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
         </div>
-      )}
-
-      {description && <p className="card-hover-desc">{description}</p>}
-
-      <div className="card-hover-meta">
-        <span>{formatSoldLabel(item.sold_count)}</span>
-        {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
       </div>
     </div>
   );
