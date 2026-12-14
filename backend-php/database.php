@@ -89,9 +89,9 @@ final class Database
             if ($connection->query("SHOW COLUMNS FROM addresses LIKE 'house_no'")->fetch() === false) {
                 $connection->exec(
                     'ALTER TABLE addresses
-                     ADD COLUMN house_no VARCHAR(50) NULL AFTER street,
-                     ADD COLUMN subdivision VARCHAR(100) NULL AFTER house_no,
-                     ADD COLUMN landmark VARCHAR(100) NULL AFTER subdivision'
+                    ADD COLUMN house_no VARCHAR(50) NULL AFTER street,
+                    ADD COLUMN subdivision VARCHAR(100) NULL AFTER house_no,
+                    ADD COLUMN landmark VARCHAR(100) NULL AFTER subdivision'
                 );
             }
             $available = true;

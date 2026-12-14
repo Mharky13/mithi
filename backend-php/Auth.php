@@ -707,6 +707,21 @@ final class ReviewsHandler
         return [(int) $rating, $comment];
     }
 
+    private function envValue(string $key): string
+    {
+        $val = getenv($key);
+        if (is_string($val) && trim($val) !== '') {
+            return trim($val);
+        }
+        if (isset($_ENV[$key]) && is_string($_ENV[$key]) && trim($_ENV[$key]) !== '') {
+            return trim($_ENV[$key]);
+        }
+        if (isset($_SERVER[$key]) && is_string($_SERVER[$key]) && trim($_SERVER[$key]) !== '') {
+            return trim($_SERVER[$key]);
+        }
+        return '';
+    }
+
     private function saveOptionalPhoto(?array $file): ?string
     {
         if ($file === null || ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
@@ -736,18 +751,79 @@ final class ReviewsHandler
             throw new ApiException(422, 'Use a valid JPEG, PNG, or WebP photo.');
         }
 
-        $dir = __DIR__ . '/images/reviews';
-        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
-            throw new ApiException(500, 'Could not prepare the review photo folder.');
+        $cloudName = $this->envValue('CLOUDINARY_CLOUD_NAME');
+        $apiKey = $this->envValue('CLOUDINARY_API_KEY');
+        $apiSecret = $this->envValue('CLOUDINARY_API_SECRET');
+        $uploadPreset = $this->envValue('CLOUDINARY_UPLOAD_PRESET');
+
+        if ($cloudName === '' && ($apiKey === '' || $apiSecret === '')) {
+            $cloudinaryUrl = $this->envValue('CLOUDINARY_URL');
+            if ($cloudinaryUrl !== '' && preg_match('#^cloudinary://([^:]+):([^@]+)@([^/?]+)#i', $cloudinaryUrl, $m)) {
+                $apiKey = urldecode($m[1]);
+                $apiSecret = urldecode($m[2]);
+                $cloudName = $m[3];
+            }
         }
 
-        $filename = bin2hex(random_bytes(16)) . '.' . $allowed[$mime];
-        $path = $dir . DIRECTORY_SEPARATOR . $filename;
-        if (!move_uploaded_file($tmp, $path)) {
-            throw new ApiException(500, 'Could not save the review photo.');
+        if ($cloudName === '') {
+            throw new ApiException(500, 'Cloudinary cloud name is not configured on the server.');
+        }
+        if (!function_exists('curl_init') || !class_exists('CURLFile')) {
+            throw new ApiException(500, 'PHP cURL extension is required for Cloudinary uploads.');
         }
 
-        return '/api/images/reviews/' . $filename;
+        $folder = 'mithi/reviews';
+        $originalName = (string) ($file['name'] ?? ('review.' . $allowed[$mime]));
+        $postFields = [
+            'file' => new CURLFile($tmp, $mime, $originalName),
+            'folder' => $folder,
+        ];
+
+        if ($apiKey !== '' && $apiSecret !== '') {
+            $timestamp = time();
+            $postFields['api_key'] = $apiKey;
+            $postFields['timestamp'] = (string) $timestamp;
+            $postFields['signature'] = sha1("folder={$folder}&timestamp={$timestamp}" . $apiSecret);
+        } elseif ($uploadPreset !== '') {
+            $postFields['upload_preset'] = $uploadPreset;
+        } else {
+            throw new ApiException(500, 'Cloudinary credentials or upload preset are not configured.');
+        }
+
+        $ch = curl_init("https://api.cloudinary.com/v1_1/{$cloudName}/image/upload");
+        if ($ch === false) {
+            throw new ApiException(502, 'Could not initialize Cloudinary upload.');
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $postFields,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 30,
+        ]);
+
+        $raw = curl_exec($ch);
+        $curlErr = curl_error($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($raw === false || $curlErr !== '') {
+            error_log('Cloudinary review upload cURL error: ' . $curlErr);
+            throw new ApiException(502, 'Could not reach Cloudinary image service.');
+        }
+
+        $decoded = json_decode((string) $raw, true);
+        $secureUrl = is_array($decoded) ? trim((string) ($decoded['secure_url'] ?? '')) : '';
+
+        if ($httpCode < 200 || $httpCode >= 300 || $secureUrl === '') {
+            $cloudMsg = is_array($decoded) && !empty($decoded['error']['message'])
+                ? (string) $decoded['error']['message']
+                : 'Cloudinary rejected the review photo.';
+            error_log("Cloudinary review upload failed ({$httpCode}): {$cloudMsg}");
+            throw new ApiException(502, $cloudMsg);
+        }
+
+        return $secureUrl;
     }
 
     private function hasColumn(string $table, string $column): bool
