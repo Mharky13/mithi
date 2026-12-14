@@ -82,8 +82,8 @@ function rememberViewed(item) {
   }
 }
 
-/* ── Always-visible details block for product cards ─────────────────── */
-function CardDetails({ item }) {
+/* ── Details revealed only when hovering mouse over a product ──────── */
+function HoverDetails({ item }) {
   const region = item.region ? String(item.region).trim() : "";
   const categoryLabel =
     item.category_name || item.category?.name || item.category || "";
@@ -91,19 +91,26 @@ function CardDetails({ item }) {
   const summary = String(item.short_description || item.description || "").trim();
 
   return (
-    <div className="prod-details-panel">
+    <div className="prod-hover-panel">
       {(region || categoryLabel) && (
-        <div className="prod-tags-row">
-          {region && <span className="prod-tag prod-tag--region">{region}</span>}
+        <div className="prod-hover-tags">
+          {region && (
+            <span className="prod-hover-tag prod-hover-tag--region">
+              {region}
+            </span>
+          )}
           {categoryLabel && (
-            <span className="prod-tag prod-tag--cat">{categoryLabel}</span>
+            <span className="prod-hover-tag prod-hover-tag--cat">
+              {categoryLabel}
+            </span>
           )}
         </div>
       )}
-      {summary && <p className="prod-summary">{summary}</p>}
-      {Number.isFinite(stock) && stock > 0 && (
-        <div className="prod-stock">{stock} in stock</div>
-      )}
+      {summary && <p className="prod-hover-desc">{summary}</p>}
+      <div className="prod-hover-footer">
+        <span>{formatSoldLabel(item.sold_count)}</span>
+        {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
+      </div>
     </div>
   );
 }
@@ -183,7 +190,7 @@ function TopCard({
         </span>
         <span className="card-name">{item.name}</span>
         <span className="top-price">{peso(price)}</span>
-        <CardDetails item={item} />
+        <HoverDetails item={item} />
       </button>
       <WishlistButton
         item={item}
@@ -259,7 +266,7 @@ function FlashCard({
         <span className="price">
           <strong>{peso(item.price)}</strong>
         </span>
-        <CardDetails item={item} />
+        <HoverDetails item={item} />
         <span className="sold">
           <b>{formatSoldLabel(item.sold_count)}</b>
         </span>
@@ -300,7 +307,7 @@ function DiscoverCard({
             {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
           <CardReviews item={item} />
-          <CardDetails item={item} />
+          <HoverDetails item={item} />
         </div>
       </button>
       <WishlistButton
@@ -333,7 +340,7 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
             {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
           <CardReviews item={item} />
-          <CardDetails item={item} />
+          <HoverDetails item={item} />
           <div
             style={{
               display: "flex",
