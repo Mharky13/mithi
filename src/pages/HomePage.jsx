@@ -50,6 +50,18 @@ function formatSoldLabel(soldCount) {
   return sold > 0 ? `${sold.toLocaleString("en-PH")} sold` : "New arrival";
 }
 
+function getStockStatus(item) {
+  const rawStock = item?.stock ?? item?.stock_qty ?? item?.quantity;
+  if (rawStock === undefined || rawStock === null || rawStock === "") {
+    return { label: "In Stock", outOfStock: false };
+  }
+  const qty = Number(rawStock);
+  if (Number.isFinite(qty) && qty <= 0) {
+    return { label: "Out of Stock", outOfStock: true };
+  }
+  return { label: "In Stock", outOfStock: false };
+}
+
 function getItemKey(item, fallback = "") {
   return String(item?.id ?? item?.slug ?? item?.name ?? fallback);
 }
@@ -82,35 +94,87 @@ function rememberViewed(item) {
   }
 }
 
-/* ── Hover details shown on screen when hovering a product ────────── */
-function HoverDetails({ item }) {
-  const region = item.region ? String(item.region).trim() : "";
-  const categoryLabel =
-    item.category_name || item.category?.name || item.category || "";
-  const stock = Number(item.stock ?? item.stock_qty ?? item.quantity);
-  const summary = String(item.short_description || item.description || "").trim();
+/* ── Floating Hover Popover (matches reference card popover) ───────── */
+function ProductHoverPopover({ hoverState, onOpen, onClose }) {
+  if (!hoverState?.item) return null;
+
+  const { item, rect } = hoverState;
+  const price = item.price ?? getEffectivePrice(item);
+  const rating = Number(item.rating) || 0;
+  const reviewCount = Number(item.review_count) || 0;
+  const stockStatus = getStockStatus(item);
+  const description = String(
+    item.description || item.short_description || item.region || "",
+  ).trim();
+
+  const popoverWidth = 280;
+  const margin = 12;
+  const viewportWidth =
+    typeof window !== "undefined" ? window.innerWidth : 1200;
+  const centerX = rect.left + rect.width / 2;
+  const left = Math.min(
+    Math.max(centerX - popoverWidth / 2, margin),
+    Math.max(margin, viewportWidth - popoverWidth - margin),
+  );
+  const pointerOffset = Math.min(
+    Math.max(centerX - left, 22),
+    popoverWidth - 22,
+  );
+  const placeBelow = rect.top < 250;
+
+  const style = {
+    position: "fixed",
+    left: `${left}px`,
+    width: `${popoverWidth}px`,
+    zIndex: 2500,
+    "--arrow-left": `${pointerOffset}px`,
+    ...(placeBelow
+      ? { top: `${rect.bottom + 12}px` }
+      : { bottom: `${window.innerHeight - rect.top + 12}px` }),
+  };
 
   return (
-    <div className="prod-hover-box">
-      {(region || categoryLabel) && (
-        <div className="prod-hover-tags">
-          {region && (
-            <span className="prod-hover-tag prod-hover-tag--region">
-              {region}
-            </span>
-          )}
-          {categoryLabel && (
-            <span className="prod-hover-tag prod-hover-tag--cat">
-              {categoryLabel}
-            </span>
-          )}
-        </div>
-      )}
-      {summary && <p className="prod-hover-desc">{summary}</p>}
-      <div className="prod-hover-meta">
-        <span>{formatSoldLabel(item.sold_count)}</span>
-        {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
+    <div
+      className={`prod-popover${placeBelow ? " prod-popover--below" : ""}`}
+      style={style}
+      onMouseLeave={onClose}
+    >
+      <div className="prod-popover-head">
+        <h4 className="prod-popover-title">{item.name}</h4>
+        <span
+          className={`prod-popover-stock${stockStatus.outOfStock ? " is-out" : ""}`}
+        >
+          {stockStatus.label}
+        </span>
       </div>
+
+      <div className="prod-popover-rating">
+        {reviewCount > 0 ? (
+          <>
+            <span className="prod-popover-star">★ {rating.toFixed(1)}</span>
+            <span>
+              ({reviewCount} review{reviewCount === 1 ? "" : "s"})
+            </span>
+          </>
+        ) : (
+          <span>{formatSoldLabel(item.sold_count)}</span>
+        )}
+      </div>
+
+      <div className="prod-popover-price">{peso(price)}</div>
+
+      {description && (
+        <p className="prod-popover-desc">{description}</p>
+      )}
+
+      <button
+        type="button"
+        className="prod-popover-btn"
+        onClick={() => onOpen(item)}
+      >
+        <span>View Details</span>
+        <span aria-hidden="true">→</span>
+      </button>
     </div>
   );
 }
@@ -170,6 +234,8 @@ function WishlistButton({ item, isWishlisted, busy, onClick }) {
 function TopCard({
   item,
   onOpen,
+  onHoverEnter,
+  onHoverLeave,
   isWishlisted,
   wishlistBusy,
   onWishlist,
@@ -177,7 +243,11 @@ function TopCard({
 }) {
   const price = getEffectivePrice(item);
   return (
-    <div className="top-card-wrap">
+    <div
+      className="top-card-wrap"
+      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
+      onMouseLeave={onHoverLeave}
+    >
       <button
         type="button"
         className="top-card"
@@ -190,7 +260,6 @@ function TopCard({
         </span>
         <span className="card-name">{item.name}</span>
         <span className="top-price">{peso(price)}</span>
-        <HoverDetails item={item} />
       </button>
       <WishlistButton
         item={item}
@@ -245,13 +314,19 @@ function Thumb({ item, className = "", eager = false }) {
 function FlashCard({
   item,
   onOpen,
+  onHoverEnter,
+  onHoverLeave,
   isWishlisted,
   wishlistBusy,
   onWishlist,
   eager = false,
 }) {
   return (
-    <div className="flash-item-wrap">
+    <div
+      className="flash-item-wrap"
+      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
+      onMouseLeave={onHoverLeave}
+    >
       <button
         type="button"
         className="flash-product"
@@ -266,7 +341,6 @@ function FlashCard({
         <span className="price">
           <strong>{peso(item.price)}</strong>
         </span>
-        <HoverDetails item={item} />
         <span className="sold">
           <b>{formatSoldLabel(item.sold_count)}</b>
         </span>
@@ -285,12 +359,18 @@ function FlashCard({
 function DiscoverCard({
   item,
   onOpen,
+  onHoverEnter,
+  onHoverLeave,
   isWishlisted,
   wishlistBusy,
   onWishlist,
 }) {
   return (
-    <div className="discover-card-wrap">
+    <div
+      className="discover-card-wrap"
+      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
+      onMouseLeave={onHoverLeave}
+    >
       <button
         type="button"
         className="discover-card"
@@ -307,7 +387,6 @@ function DiscoverCard({
             {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
           <CardReviews item={item} />
-          <HoverDetails item={item} />
         </div>
       </button>
       <WishlistButton
@@ -321,9 +400,21 @@ function DiscoverCard({
 }
 
 /* ── SearchCard (Shopee-style result tile) ─────────────────────────── */
-function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
+function SearchCard({
+  item,
+  onOpen,
+  onHoverEnter,
+  onHoverLeave,
+  isWishlisted,
+  wishlistBusy,
+  onWishlist,
+}) {
   return (
-    <div className="discover-card-wrap">
+    <div
+      className="discover-card-wrap"
+      onMouseEnter={(e) => onHoverEnter(item, e.currentTarget)}
+      onMouseLeave={onHoverLeave}
+    >
       <button
         type="button"
         className="discover-card"
@@ -340,7 +431,6 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
             {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
           <CardReviews item={item} />
-          <HoverDetails item={item} />
           <div
             style={{
               display: "flex",
@@ -385,6 +475,8 @@ export default function HomePage() {
   const [loaded, setLoaded] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [searchSort, setSearchSort] = useState("relevant");
+  const [hoverState, setHoverState] = useState(null);
+  const hoverCloseTimer = useRef(null);
   const flashRef = useRef(null);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -393,6 +485,34 @@ export default function HomePage() {
   const categoryName =
     categories.find((category) => category.slug === categorySlug)?.name ||
     categorySlug;
+
+  function handleHoverEnter(item, el) {
+    if (hoverCloseTimer.current) {
+      clearTimeout(hoverCloseTimer.current);
+      hoverCloseTimer.current = null;
+    }
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setHoverState({ item, rect });
+  }
+
+  function handleHoverLeave() {
+    if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current);
+    hoverCloseTimer.current = setTimeout(() => {
+      setHoverState(null);
+    }, 90);
+  }
+
+  useEffect(() => {
+    const dismiss = () => setHoverState(null);
+    window.addEventListener("scroll", dismiss, { passive: true });
+    window.addEventListener("resize", dismiss);
+    return () => {
+      window.removeEventListener("scroll", dismiss);
+      window.removeEventListener("resize", dismiss);
+      if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current);
+    };
+  }, []);
 
   const availableTopIndices = useMemo(() => {
     if (products.length === 0) return [0];
@@ -749,6 +869,7 @@ export default function HomePage() {
   }, [flashIdx, flashItems.length]);
 
   function openProduct(item) {
+    setHoverState(null);
     rememberViewed(item);
     setRecentItems(readRecentlyViewed().slice(0, 6));
     if (String(item.id).match(/^\d+$/)) {
@@ -783,6 +904,11 @@ export default function HomePage() {
         message={toast.message}
         type={toast.type}
         onClose={() => setToast({ message: "", type: "info" })}
+      />
+      <ProductHoverPopover
+        hoverState={hoverState}
+        onOpen={openProduct}
+        onClose={handleHoverLeave}
       />
 
       <main>
@@ -955,6 +1081,8 @@ export default function HomePage() {
                     key={getItemKey(item, `search-${index}`)}
                     item={item}
                     onOpen={openProduct}
+                    onHoverEnter={handleHoverEnter}
+                    onHoverLeave={handleHoverLeave}
                     isWishlisted={wishlistIds.has(String(item.id))}
                     wishlistBusy={wishlistBusyId === String(item.id)}
                     onWishlist={() => toggleWishlist(item)}
@@ -1072,6 +1200,8 @@ export default function HomePage() {
                         key={getItemKey(item, `top-${index}`)}
                         item={item}
                         onOpen={openProduct}
+                        onHoverEnter={handleHoverEnter}
+                        onHoverLeave={handleHoverLeave}
                         isWishlisted={wishlistIds.has(String(item.id))}
                         wishlistBusy={wishlistBusyId === String(item.id)}
                         onWishlist={() => toggleWishlist(item)}
@@ -1118,6 +1248,8 @@ export default function HomePage() {
                         key={getItemKey(item, `flash-${i}`)}
                         item={item}
                         onOpen={openProduct}
+                        onHoverEnter={handleHoverEnter}
+                        onHoverLeave={handleHoverLeave}
                         isWishlisted={wishlistIds.has(String(item.id))}
                         wishlistBusy={wishlistBusyId === String(item.id)}
                         onWishlist={() => toggleWishlist(item)}
@@ -1314,6 +1446,8 @@ export default function HomePage() {
                   key={getItemKey(item, `discover-${index}`)}
                   item={item}
                   onOpen={openProduct}
+                  onHoverEnter={handleHoverEnter}
+                  onHoverLeave={handleHoverLeave}
                   isWishlisted={wishlistIds.has(String(item.id))}
                   wishlistBusy={wishlistBusyId === String(item.id)}
                   onWishlist={() => toggleWishlist(item)}

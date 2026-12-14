@@ -2443,69 +2443,111 @@
   }
   .login-page .login-link-btn:hover { transform: translateY(-1px); }
 }
-/* ---- Product hover details (works immediately on mouse hover) ---- */
-.top-card-wrap .prod-hover-box,
-.flash-item-wrap .prod-hover-box,
-.discover-card-wrap .prod-hover-box {
-  display: none;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 6px;
-}
-
-.top-card-wrap .prod-hover-box {
-  padding: 0 8px 10px;
-}
-
-.top-card-wrap:hover .prod-hover-box,
-.top-card-wrap:focus-within .prod-hover-box,
-.flash-item-wrap:hover .prod-hover-box,
-.flash-item-wrap:focus-within .prod-hover-box,
-.discover-card-wrap:hover .prod-hover-box,
-.discover-card-wrap:focus-within .prod-hover-box {
-  display: flex;
-}
-
-.prod-hover-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.prod-hover-tag {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font: 700 9.5px/1.2 'Montserrat', sans-serif;
-}
-
-.prod-hover-tag--region {
-  background: var(--orange-l);
-  color: var(--orange-d);
-}
-
-.prod-hover-tag--cat {
-  background: #eef2f6;
-  color: var(--slate);
-}
-
-.prod-hover-desc {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.prod-hover-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--slate-l);
-}
+/* ---- Floating product hover popover ---- */
+  .prod-popover {
+    position: fixed;
+    width: 280px;
+    padding: 16px 18px;
+    border-radius: 16px;
+    background: #fff;
+    border: 1px solid #ece2cf;
+    box-shadow: 0 18px 42px rgba(31, 41, 55, .2), 0 4px 12px rgba(61, 83, 107, .08);
+    color: var(--slate-d);
+    animation: mithiPopIn .18s var(--ease-spring) both;
+  }
+  .prod-popover::after {
+    content: "";
+    position: absolute;
+    left: var(--arrow-left, 50%);
+    bottom: -7px;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    background: #fff;
+    border-right: 1px solid #ece2cf;
+    border-bottom: 1px solid #ece2cf;
+    transform: rotate(45deg);
+  }
+  .prod-popover--below::after {
+    top: -7px;
+    bottom: auto;
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 1px solid #ece2cf;
+    border-top: 1px solid #ece2cf;
+  }
+  .prod-popover-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .prod-popover-title {
+    margin: 0;
+    color: #1e293b;
+    font: 700 15px/1.3 'Montserrat', sans-serif;
+  }
+  .prod-popover-stock {
+    flex: none;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #dcfce7;
+    color: #15803d;
+    font: 700 10px/1 'Montserrat', sans-serif;
+    white-space: nowrap;
+  }
+  .prod-popover-stock.is-out {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+  .prod-popover-rating {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 5px;
+    color: #64748b;
+    font-size: 11.5px;
+  }
+  .prod-popover-star {
+    color: var(--orange);
+    font-weight: 700;
+  }
+  .prod-popover-price {
+    margin-top: 8px;
+    color: #0f172a;
+    font: 800 16px/1.2 'Montserrat', sans-serif;
+  }
+  .prod-popover-desc {
+    margin: 8px 0 0;
+    color: #475569;
+    font-size: 12px;
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .prod-popover-btn {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: #1e293b;
+    color: #fff;
+    font: 700 12px/1 'Montserrat', sans-serif;
+    transition: background-color .2s var(--ease), transform .2s var(--ease-spring);
+  }
+  .prod-popover-btn:hover {
+    background: var(--orange);
+    transform: translateY(-1px);
+  }
+  .prod-popover-btn:active {
+    transform: scale(.98);
+  }
+  @media (hover: none) {
+    .prod-popover { display: none; }
+  }
