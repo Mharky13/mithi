@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, Link, useLocation, useParams, useNavigate } fr
 import Navbar from './components/shared/Navbar';
 import Footer from './components/shared/Footer';
 import Toast from './components/shared/Toast';
-import { catalogApi, cartApi, authApi, stagePendingCart } from './api/auth';
+import { catalogApi, cartApi, authApi, stagePendingCart, getAuthToken } from './api/auth';
 import mithiLogo from './assets/shared/mithi-circlelogo.png';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
@@ -28,7 +28,6 @@ import AddProductPage from './seller-pages/pages/AddProductPage';
 import OrdersPage from './seller-pages/pages/OrdersPage';
 import SellerNotificationsPage from './seller-pages/pages/NotificationsPage';
 import ReportsPage from './seller-pages/pages/ReportsPage';
-import { catalogApi, cartApi, authApi, stagePendingCart, getAuthToken } from './api/auth';
 
 const POLICIES = [
   {
@@ -234,21 +233,8 @@ function resolveMediaUrl(url) {
   return `${API_BASE}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
 }
 
-function getAuthToken() {
-  try {
-    return (
-      localStorage.getItem('mithi_token') ||
-      localStorage.getItem('token') ||
-      sessionStorage.getItem('mithi_token') ||
-      ''
-    ).trim();
-  } catch {
-    return '';
-  }
-}
-
 async function postAuthReview(payload, file = null) {
-  const token = getAuthToken();
+  const token = (getAuthToken() || '').trim();
   const headers = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;
