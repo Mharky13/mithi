@@ -91,10 +91,12 @@ export default function LeafletPinPicker({
   const onAddressRef = useRef(onAddressResolved);
   const abortRef = useRef(null);
   const searchAbortRef = useRef(null);
+  const lastSearchTimeRef = useRef(0);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [searchStatus, setSearchStatus] = useState("");
 
   onChangeRef.current = onChangeCoords;
   onAddressRef.current = onAddressResolved;
@@ -145,10 +147,19 @@ export default function LeafletPinPicker({
     }
   };
 
-  const handleSearchSubmit = async (e) => {
-    e.preventDefault();
+  const runSearch = async () => {
     const q = searchQuery.trim();
-    if (!q) return;
+    if (!q) {
+      setSearchStatus("Type a place name first.");
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastSearchTimeRef.current;
+    if (elapsed < 1000) {
+      await new Promise((r) => setTimeout(r, 1000 - elapsed));
+    }
+    lastSearchTimeRef.current = Date.now();
 
     if (searchAbortRef.current) {
       searchAbortRef.current.abort();
@@ -157,21 +168,37 @@ export default function LeafletPinPicker({
     searchAbortRef.current = controller;
 
     setSearching(true);
+    setSearchStatus("");
+
     try {
       const url = `${NOMINATIM_SEARCH_URL}?format=jsonv2&addressdetails=1&countrycodes=ph&limit=6&q=${encodeURIComponent(q)}`;
       const res = await fetch(url, {
         signal: controller.signal,
         headers: { Accept: "application/json" },
       });
+
       if (!res.ok) {
         setSearchResults([]);
+        setSearchStatus(
+          res.status === 429 || res.status === 403
+            ? `Search blocked or rate-limited by Nominatim (HTTP ${res.status}). Wait a moment and try again.`
+            : `Search failed (HTTP ${res.status}).`,
+        );
         return;
       }
+
       const list = await res.json();
-      setSearchResults(Array.isArray(list) ? list : []);
+      const results = Array.isArray(list) ? list : [];
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchStatus("No matching places found in the Philippines.");
+      }
     } catch (err) {
       if (err?.name === "AbortError") return;
       setSearchResults([]);
+      setSearchStatus(
+        "Search request failed (network, CORS, or ad blocker). Check DevTools Console for details.",
+      );
     } finally {
       setSearching(false);
     }
@@ -193,6 +220,7 @@ export default function LeafletPinPicker({
     }
     onAddressRef.current?.(parsed);
     setSearchResults([]);
+    setSearchStatus("");
   };
 
   useEffect(() => {
@@ -299,7 +327,7 @@ export default function LeafletPinPicker({
         </span>
       </div>
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+      <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
         <input
           className="control"
           type="text"
@@ -308,7 +336,8 @@ export default function LeafletPinPicker({
           onChange={(e) => setSearchQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
-              handleSearchSubmit(e);
+              e.preventDefault();
+              runSearch();
             }
           }}
         />
@@ -316,12 +345,21 @@ export default function LeafletPinPicker({
           type="button"
           className="btn-outline"
           style={{ whiteSpace: "nowrap", padding: "0 14px" }}
-          onClick={handleSearchSubmit}
+          onClick={runSearch}
           disabled={searching}
         >
           {searching ? "Searching…" : "Search"}
         </button>
       </div>
+
+      {searchStatus && (
+        <p
+          role="status"
+          style={{ fontSize: 12, color: "#b45309", marginBottom: 8 }}
+        >
+          {searchStatus}
+        </p>
+      )}
 
       {searchResults.length > 0 && (
         <ul
