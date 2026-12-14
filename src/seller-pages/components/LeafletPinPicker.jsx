@@ -17,38 +17,59 @@ function ensureLeafletCss() {
 
 function formatReverseAddress(data, fallbackLabel = "") {
   if (!data || typeof data !== "object") {
-    return { streetAddress: fallbackLabel, city: "", province: "", postcode: "" };
+    return {
+      streetAddress: fallbackLabel,
+      region: "",
+      province: "",
+      municipality: "",
+      barangay: "",
+      postcode: "",
+    };
   }
   const addr = data.address || {};
   const streetParts = [
     addr.house_number,
     addr.road || addr.street || addr.pedestrian || addr.footway,
-    addr.neighbourhood || addr.suburb || addr.quarter,
   ].filter(Boolean);
 
-  const city =
+  const barangay =
+    addr.suburb ||
+    addr.neighbourhood ||
+    addr.quarter ||
+    addr.village ||
+    "";
+
+  const municipality =
     addr.city ||
     addr.municipality ||
     addr.town ||
-    addr.village ||
     "";
+
   const province =
     addr.province ||
-    addr.state ||
-    addr.region ||
+    addr.state_district ||
+    addr.county ||
     "";
+
+  const region =
+    addr.region ||
+    addr.state ||
+    "";
+
   const postcode = addr.postcode || "";
 
   const streetAddress =
     streetParts.join(", ") ||
     (typeof data.display_name === "string"
-      ? data.display_name.split(",").slice(0, 3).join(",").trim()
+      ? data.display_name.split(",").slice(0, 2).join(",").trim()
       : fallbackLabel);
 
   return {
     streetAddress,
-    city,
+    region,
     province,
+    municipality,
+    barangay,
     postcode,
   };
 }
@@ -88,8 +109,10 @@ export default function LeafletPinPicker({
         if (fallbackLabel) {
           onAddressRef.current?.({
             streetAddress: fallbackLabel,
-            city: "",
+            region: "",
             province: "",
+            municipality: "",
+            barangay: "",
             postcode: "",
           });
         }
@@ -103,8 +126,10 @@ export default function LeafletPinPicker({
       if (fallbackLabel) {
         onAddressRef.current?.({
           streetAddress: fallbackLabel,
-          city: "",
+          region: "",
           province: "",
+          municipality: "",
+          barangay: "",
           postcode: "",
         });
       }
@@ -242,7 +267,7 @@ export default function LeafletPinPicker({
         }}
       />
       <p className="field-note" style={{ marginTop: 6 }}>
-        Click anywhere on the map or pick a location to auto-fill the address.
+        Click anywhere on the map or pick a location to auto-fill address, region, province, city, and barangay.
       </p>
     </div>
   );
