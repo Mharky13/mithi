@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
-import Footer from "../components/shared/Footer";
-import Toast from "../components/shared/Toast";
 import { cartApi, authApi } from "../api/auth";
 
 function CartItem({

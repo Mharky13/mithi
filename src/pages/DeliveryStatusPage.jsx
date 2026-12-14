@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Navbar from '../components/shared/Navbar';
-import Footer from '../components/shared/Footer';
-import Toast from '../components/shared/Toast';
 import { deliveryApi } from '../api/auth';
 
 const STEPS = [

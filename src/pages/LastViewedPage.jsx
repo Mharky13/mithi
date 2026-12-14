@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/shared/Navbar';
-import Footer from '../components/shared/Footer';
-import Toast from '../components/shared/Toast';
 import { cartApi, stagePendingCart } from '../api/auth';
 
 const LAST_VIEWED_KEY = 'mithi_last_viewed';

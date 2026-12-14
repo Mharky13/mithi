@@ -1,8 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/shared/Navbar';
-import Footer from '../components/shared/Footer';
-import Toast from '../components/shared/Toast';
 import { authApi } from '../api/auth';
 
 function formatSince(value) {
