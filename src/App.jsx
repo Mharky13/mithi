@@ -215,14 +215,64 @@ const FIELD_LABEL = {
   marginBottom: 8,
 };
 
-const MAX_REVIEW_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_REVIEW_IMAGE_BYTES = 5 * 1024 * 1024;
+const API_BASE = (import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com').replace(/\/+$/, '');
 
-async function postAuthReview(payload) {
-  const response = await fetch(`${import.meta.env.VITE_API_URL || 'https://onrender.com'}/login.php`, {
+function resolveMediaUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  return `${API_BASE}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
+
+function getAuthToken() {
+  try {
+    return (
+      localStorage.getItem('mithi_token') ||
+      localStorage.getItem('token') ||
+      sessionStorage.getItem('mithi_token') ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+
+async function postAuthReview(payload, file = null) {
+  const token = getAuthToken();
+  const headers = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let body;
+  if (file instanceof File) {
+    const formData = new FormData();
+    Object.entries(payload).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) {
+        formData.append(key, String(value));
+      }
+    });
+    formData.append('photo', file);
+    body = formData;
+  } else {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(payload);
+  }
+
+  const response = await fetch(`${API_BASE}/login.php`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    headers,
+    body,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.success === false) {
@@ -252,7 +302,8 @@ function ProductDetailPage() {
   const [related, setRelated] = useState([]);
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewText, setReviewText] = useState('');
-  const [reviewImage, setReviewImage] = useState('');
+  const [reviewImagePreview, setReviewImagePreview] = useState('');
+  const [reviewImageFile, setReviewImageFile] = useState(null);
   const [editingReviewId, setEditingReviewId] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [userCarts, setUserCarts] = useState([]);
@@ -265,28 +316,49 @@ function ProductDetailPage() {
     const found = res.data?.[0];
     if (!found) return null;
 
-    let mergedReviews = found.reviews || [];
+    let mergedReviews = (found.reviews || []).map(r => {
+      const rawName = r.reviewer || r.author_name || [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Customer';
+      const rawImg = r.image_url || r.image || r.photo_url || null;
+      return {
+        ...r,
+        reviewer: rawName,
+        image_url: resolveMediaUrl(rawImg) || null,
+      };
+    });
+
     let summary = found.review_summary || {
-      count: found.review_count ?? 0,
+      count: found.review_count ?? mergedReviews.length,
       average: found.rating ?? 0,
     };
 
     try {
       const listRes = await postAuthReview({ action: 'review_list', product_id: Number(found.id) });
-      if (Array.isArray(listRes.reviews)) {
-        const ownerById = new Map(listRes.reviews.map(r => [Number(r.id), Boolean(r.is_owner)]));
-        const imageById = new Map(listRes.reviews.map(r => [Number(r.id), r.image_url || '']));
-        mergedReviews = (found.reviews || listRes.reviews).map(r => ({
-          ...r,
-          reviewer: r.reviewer || r.author_name || 'Customer',
-          image_url: r.image_url || imageById.get(Number(r.id)) || null,
-          is_owner: ownerById.get(Number(r.id)) ?? Boolean(r.is_owner),
-        }));
+      const payload = listRes.summary && Array.isArray(listRes.summary.reviews) ? listRes.summary : listRes;
+      if (Array.isArray(payload.reviews)) {
+        const listById = new Map(payload.reviews.map(r => [Number(r.id), r]));
+        const baseList = payload.reviews.length > 0 ? payload.reviews : mergedReviews;
+        mergedReviews = baseList.map(r => {
+          const fromList = listById.get(Number(r.id)) || r;
+          const rawName =
+            fromList.reviewer ||
+            fromList.author_name ||
+            [fromList.first_name, fromList.last_name].filter(Boolean).join(' ') ||
+            r.reviewer ||
+            'Customer';
+          const rawImg = fromList.image_url || fromList.image || fromList.photo_url || r.image_url || null;
+          return {
+            ...r,
+            ...fromList,
+            reviewer: rawName,
+            image_url: resolveMediaUrl(rawImg) || null,
+            is_owner: Boolean(fromList.is_owner ?? r.is_owner),
+          };
+        });
       }
-      if (typeof listRes.total_reviews === 'number') {
+      if (typeof payload.total_reviews === 'number') {
         summary = {
-          count: listRes.total_reviews,
-          average: Number(listRes.average_rating ?? summary.average ?? 0),
+          count: payload.total_reviews,
+          average: Number(payload.average_rating ?? summary.average ?? 0),
         };
       }
     } catch {
@@ -316,7 +388,8 @@ function ProductDetailPage() {
     setLogoBroken(false);
     setReviewRating(0);
     setReviewText('');
-    setReviewImage('');
+    setReviewImagePreview('');
+    setReviewImageFile(null);
     if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
     setEditingReviewId(null);
 
@@ -495,27 +568,30 @@ function ProductDetailPage() {
   function handleReviewImageChange(e) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setToast({ message: 'Please select an image file (JPG, PNG, or WEBP).', type: 'info' });
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setToast({ message: 'Please select a JPG, PNG, or WebP photo.', type: 'info' });
       e.target.value = '';
       return;
     }
     if (file.size > MAX_REVIEW_IMAGE_BYTES) {
-      setToast({ message: 'Review photo must be 2 MB or smaller.', type: 'info' });
+      setToast({ message: 'Review photo must be 5 MB or smaller.', type: 'info' });
       e.target.value = '';
       return;
     }
+    setReviewImageFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setReviewImage(reader.result);
+        setReviewImagePreview(reader.result);
       }
     };
     reader.readAsDataURL(file);
   }
 
   function clearReviewImage() {
-    setReviewImage('');
+    setReviewImagePreview('');
+    setReviewImageFile(null);
     if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
   }
 
@@ -523,7 +599,8 @@ function ProductDetailPage() {
     setEditingReviewId(Number(rv.id));
     setReviewRating(Number(rv.rating) || 5);
     setReviewText(rv.comment || '');
-    setReviewImage(rv.image_url || '');
+    setReviewImagePreview(rv.image_url || '');
+    setReviewImageFile(null);
     if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
   }
 
@@ -531,7 +608,8 @@ function ProductDetailPage() {
     setEditingReviewId(null);
     setReviewRating(0);
     setReviewText('');
-    setReviewImage('');
+    setReviewImagePreview('');
+    setReviewImageFile(null);
     if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
   }
 
@@ -549,24 +627,28 @@ function ProductDetailPage() {
     setReviewBusy(true);
     try {
       if (editingReviewId) {
-        await postAuthReview({
-          action: 'review_update',
-          review_id: editingReviewId,
-          rating: reviewRating,
-          comment,
-          image_url: reviewImage || null,
-        });
+        await postAuthReview(
+          {
+            action: 'review_update',
+            review_id: editingReviewId,
+            rating: reviewRating,
+            comment,
+          },
+          reviewImageFile
+        );
         await refreshProductAndReviews(id);
         cancelEditReview();
         setToast({ message: 'Review updated.', type: 'success' });
       } else {
-        await postAuthReview({
-          action: 'review',
-          product_id: Number(product.id),
-          rating: reviewRating,
-          comment,
-          image_url: reviewImage || null,
-        });
+        await postAuthReview(
+          {
+            action: 'review',
+            product_id: Number(product.id),
+            rating: reviewRating,
+            comment,
+          },
+          reviewImageFile
+        );
         await refreshProductAndReviews(id);
         cancelEditReview();
         setToast({ message: 'Thanks! Your review is now live.', type: 'success' });
@@ -641,7 +723,7 @@ function ProductDetailPage() {
             <div style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 14, overflow: 'hidden', background: '#f0eade', display: 'grid', placeItems: 'center' }}>
               {currentImage && !brokenImages[currentImage.url] ? (
                 <img
-                  src={currentImage.url}
+                  src={resolveMediaUrl(currentImage.url)}
                   alt={currentImage.alt || product.name}
                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   onError={() => setBrokenImages(prev => ({ ...prev, [currentImage.url]: true }))}
@@ -675,7 +757,7 @@ function ProductDetailPage() {
                     {brokenImages[img.url] ? (
                       <span style={{ fontSize: 9, color: '#8b969f' }}>{index + 1}</span>
                     ) : (
-                      <img src={img.url} alt={img.alt || product.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} onError={() => setBrokenImages(prev => ({ ...prev, [img.url]: true }))} />
+                      <img src={resolveMediaUrl(img.url)} alt={img.alt || product.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} onError={() => setBrokenImages(prev => ({ ...prev, [img.url]: true }))} />
                     )}
                   </button>
                 ))}
@@ -825,7 +907,7 @@ function ProductDetailPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               {store.logo_url && !logoBroken ? (
                 <img
-                  src={store.logo_url}
+                  src={resolveMediaUrl(store.logo_url)}
                   alt={store.name}
                   onError={() => setLogoBroken(true)}
                   style={{ width: 52, height: 52, borderRadius: 14, objectFit: 'cover', background: 'var(--orange-l)', flex: 'none' }}
@@ -876,7 +958,7 @@ function ProductDetailPage() {
             </h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <strong style={{ font: "800 24px/1 'Montserrat', sans-serif", color: 'var(--orange)' }}>
-                {(product.review_summary?.average ?? 0).toFixed(1)}
+                {Number(product.review_summary?.average ?? 0).toFixed(1)}
               </strong>
               <span style={{ color: 'var(--orange)', fontSize: 15, letterSpacing: 1 }}>
                 {[1, 2, 3, 4, 5].map(star => (
@@ -933,7 +1015,7 @@ function ProductDetailPage() {
                   <input
                     ref={reviewFileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     disabled={reviewBusy}
                     onChange={handleReviewImageChange}
                     style={{ display: 'none' }}
@@ -944,15 +1026,15 @@ function ProductDetailPage() {
                 </span>
               </div>
 
-              {reviewImage && (
+              {reviewImagePreview && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, padding: 8, background: '#fff', borderRadius: 12, border: '1px solid #eadfc9' }}>
                   <img
-                    src={reviewImage}
+                    src={reviewImagePreview}
                     alt="Selected review preview"
                     style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', flex: 'none' }}
                   />
                   <div style={{ flex: 1, minWidth: 0, fontSize: 11, color: 'var(--muted)' }}>
-                    Photo attached (max 2 MB)
+                    {reviewImageFile ? `${reviewImageFile.name} (max 5 MB)` : 'Current review photo'}
                   </div>
                   <button
                     type="button"
@@ -1052,7 +1134,7 @@ function ProductDetailPage() {
                 <button key={item.id} type="button" className="discover-card" onClick={() => navigate(`/product/${item.id}`)} style={{ textAlign: 'left', padding: 0 }}>
                   <div className="img-wrap">
                     {item.image ? (
-                      <img src={item.image} alt={item.name} loading="lazy" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                      <img src={resolveMediaUrl(item.image)} alt={item.name} loading="lazy" onError={e => { e.currentTarget.style.display = 'none'; }} />
                     ) : (
                       <span style={{ fontSize: 11, color: '#8b969f', padding: '0 8px', textAlign: 'center' }}>{item.name}</span>
                     )}
@@ -1286,7 +1368,7 @@ function ShopPage() {
         <section style={{ background: '#fff', border: '1px solid #f0eade', borderRadius: 20, padding: 'clamp(18px,3vw,30px)', boxShadow: 'var(--shadow-sm)' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 18 }}>
             {store.logo_url ? (
-              <img src={store.logo_url} alt="" style={{ width: 76, height: 76, borderRadius: 20, objectFit: 'cover', background: 'var(--orange-l)', flex: 'none' }} />
+              <img src={resolveMediaUrl(store.logo_url)} alt="" style={{ width: 76, height: 76, borderRadius: 20, objectFit: 'cover', background: 'var(--orange-l)', flex: 'none' }} />
             ) : (
               <span style={{ width: 76, height: 76, borderRadius: 20, background: 'var(--orange-l)', color: 'var(--orange-d)', display: 'grid', placeItems: 'center', font: "800 30px/1 'Montserrat Alternates', sans-serif", flex: 'none' }}>
                 {store.name?.charAt(0) || '?'}
@@ -1334,7 +1416,7 @@ function ShopPage() {
                 <button key={item.id} type="button" className="discover-card" onClick={() => navigate(`/product/${item.id}`)} style={{ textAlign: 'left', padding: 0 }}>
                   <div className="img-wrap">
                     {item.image ? (
-                      <img src={item.image} alt={item.name} loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />
+                      <img src={resolveMediaUrl(item.image)} alt={item.name} loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />
                     ) : (
                       <span style={{ fontSize: 11, color: '#8b969f', padding: '0 8px', textAlign: 'center' }}>{item.name}</span>
                     )}
