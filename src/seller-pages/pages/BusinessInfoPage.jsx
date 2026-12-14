@@ -80,6 +80,7 @@ function normalizePlaceName(val) {
       /\b(city of|municipality of|province of|barangay|brgy\.?|region\s+[ivx0-9]+\s*[-–—()]?\s*|ncr\s*[-–—()]?\s*)\b/gi,
       "",
     )
+    .replace(/\([^)]*\)/g, " ")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -100,20 +101,20 @@ function findBestOption(options, rawValue) {
 
   const aliasMap = {
     "metro manila": ["ncr", "national capital region"],
-    "central luzon": ["region iii"],
+    "central luzon": ["region iii", "region 3"],
     calabarzon: ["region iv a", "region 4a"],
     mimaropa: ["region iv b", "region 4b"],
-    "ilocos region": ["region i"],
-    "cagayan valley": ["region ii"],
-    "bicol region": ["region v"],
-    "western visayas": ["region vi"],
-    "central visayas": ["region vii"],
-    "eastern visayas": ["region viii"],
-    "zamboanga peninsula": ["region ix"],
-    "northern mindanao": ["region x"],
-    "davao region": ["region xi"],
-    soccsksargen: ["region xii"],
-    caraga: ["region xiii"],
+    "ilocos region": ["region i", "region 1"],
+    "cagayan valley": ["region ii", "region 2"],
+    "bicol region": ["region v", "region 5"],
+    "western visayas": ["region vi", "region 6"],
+    "central visayas": ["region vii", "region 7"],
+    "eastern visayas": ["region viii", "region 8"],
+    "zamboanga peninsula": ["region ix", "region 9"],
+    "northern mindanao": ["region x", "region 10"],
+    "davao region": ["region xi", "region 11"],
+    soccsksargen: ["region xii", "region 12"],
+    caraga: ["region xiii", "region 13"],
     "cordillera administrative region": ["car"],
     "bangsamoro autonomous region in muslim mindanao": ["barmm", "armm"],
   };
@@ -121,33 +122,22 @@ function findBestOption(options, rawValue) {
   for (const opt of list) {
     const normOpt = normalizePlaceName(opt);
     if (!normOpt) continue;
-    if (
-      normOpt === normTarget ||
-      normOpt.includes(normTarget) ||
-      normTarget.includes(normOpt)
-    ) {
-      return opt;
-    }
+    if (normOpt === normTarget) return opt;
+
     const aliases = aliasMap[normOpt] || aliasMap[normTarget] || [];
     if (aliases.some((a) => normOpt.includes(a) || normTarget.includes(a))) {
       return opt;
     }
   }
 
-  const targetTokens = normTarget.split(" ").filter((t) => t.length > 2);
-  if (targetTokens.length > 0) {
-    let bestOpt = "";
-    let bestScore = 0;
+  if (normTarget.length >= 4) {
     for (const opt of list) {
       const normOpt = normalizePlaceName(opt);
-      if (!normOpt) continue;
-      const score = targetTokens.filter((t) => normOpt.includes(t)).length;
-      if (score > bestScore) {
-        bestScore = score;
-        bestOpt = opt;
+      if (!normOpt || normOpt.length < 4) continue;
+      if (normOpt.includes(normTarget) || normTarget.includes(normOpt)) {
+        return opt;
       }
     }
-    if (bestScore > 0) return bestOpt;
   }
 
   return "";
@@ -620,7 +610,7 @@ export default function BusinessInfoPage() {
         findBestOption(regionNames, province) ||
         "";
 
-      if (!matchedRegion && municipality) {
+      if ((!matchedRegion || !province) && municipality) {
         for (const r of REGIONS) {
           for (const p of getFallbackProvinces(r.name)) {
             const foundCity = findBestOption(
@@ -628,12 +618,16 @@ export default function BusinessInfoPage() {
               municipality,
             );
             if (foundCity) {
-              matchedRegion = findBestOption(regionNames, r.name) || r.name;
-              if (!province) province = p.name;
+              if (!matchedRegion) {
+                matchedRegion = findBestOption(regionNames, r.name) || r.name;
+              }
+              if (!province) {
+                province = p.name;
+              }
               break;
             }
           }
-          if (matchedRegion) break;
+          if (matchedRegion && province) break;
         }
       }
 
