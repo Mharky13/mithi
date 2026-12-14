@@ -14,12 +14,13 @@ import {
 } from "../hooks/useForms";
 import {
   REGIONS,
-  getProvinces,
-  getCities,
-  getCity,
+  getProvinces as getBaseProvinces,
+  getCities as getBaseCities,
+  getCity as getBaseCity,
   formatTin,
   escapeHtml,
 } from "../hooks/sellerData";
+import { HARDCODED_REGIONS, mergeHardcodedRegions } from "../hooks/phLocations";
 
 const DOCUMENT_TYPES = [
   "DTI Certificate of Business Name Registration",
@@ -59,6 +60,60 @@ const GROUPS = [
   { label: "Agreement", keys: ["agree"] },
 ];
 const UPLOAD_IDS = ["primaryDoc", "idFront", "birCert", "birSeal"];
+
+const ALL_REGIONS = mergeHardcodedRegions(
+  Array.isArray(REGIONS) && REGIONS.length > 0 ? REGIONS : HARDCODED_REGIONS,
+);
+
+function getProvinces(regionName) {
+  if (!regionName) return [];
+  const fromBase = getBaseProvinces(regionName) || [];
+  const foundRegion = ALL_REGIONS.find(
+    (r) => String(r.name).toLowerCase() === String(regionName).toLowerCase(),
+  );
+  const fromHardcoded = foundRegion?.provinces || [];
+  const map = new Map();
+  for (const p of [...fromBase, ...fromHardcoded]) {
+    if (p?.name && !map.has(p.name.toLowerCase())) {
+      map.set(p.name.toLowerCase(), p);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function getCities(regionName, provinceName) {
+  if (!regionName || !provinceName) return [];
+  const fromBase = getBaseCities(regionName, provinceName) || [];
+  const prov = getProvinces(regionName).find(
+    (p) => String(p.name).toLowerCase() === String(provinceName).toLowerCase(),
+  );
+  const fromHardcoded = prov?.cities || [];
+  const map = new Map();
+  for (const c of [...fromBase, ...fromHardcoded]) {
+    if (!c?.name) continue;
+    const key = c.name.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, { ...c, barangays: [...(c.barangays || [])] });
+    } else {
+      const existing = map.get(key);
+      existing.barangays = Array.from(
+        new Set([...(existing.barangays || []), ...(c.barangays || [])]),
+      );
+      if (!existing.postal && c.postal) existing.postal = c.postal;
+    }
+  }
+  return Array.from(map.values());
+}
+
+function getCity(regionName, provinceName, cityName) {
+  if (!cityName) return null;
+  const cities = getCities(regionName, provinceName);
+  const matched = cities.find(
+    (c) => String(c.name).toLowerCase() === String(cityName).toLowerCase(),
+  );
+  if (matched) return matched;
+  return getBaseCity(regionName, provinceName, cityName);
+}
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
 const DEFAULT_BACKEND_URL = "https://mithi-kgae.onrender.com";
@@ -358,7 +413,7 @@ export default function BusinessInfoPage() {
 
       fillSelect(
         regionEl,
-        REGIONS.map((r) => r.name),
+        ALL_REGIONS.map((r) => r.name),
         "Select region",
       );
       if (regionEl && currentRegion) regionEl.value = currentRegion;
@@ -384,14 +439,14 @@ export default function BusinessInfoPage() {
       const barangayEl = $("barangay");
       if (!regionEl || !provinceEl || !cityEl || !barangayEl) return;
 
-      const allRegions = REGIONS.map((r) => r.name);
+      const allRegions = ALL_REGIONS.map((r) => r.name);
       let matchedRegion =
         findBestOption(allRegions, region) ||
         findBestOption(allRegions, province) ||
         "";
 
       if (!matchedRegion && municipality) {
-        for (const r of REGIONS) {
+        for (const r of ALL_REGIONS) {
           for (const p of getProvinces(r.name)) {
             const foundCity = findBestOption(
               getCities(r.name, p.name).map((c) => c.name),
