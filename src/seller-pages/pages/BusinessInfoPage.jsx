@@ -73,6 +73,26 @@ const API_BASE = (
 ).replace(/\/+$/, "");
 const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/Seller/seller_application.php?action=submit`;
 
+const REGION_ALIASES = {
+  "metro manila": ["ncr", "national capital region"],
+  "central luzon": ["region iii", "region 3"],
+  calabarzon: ["region iv a", "region 4a"],
+  mimaropa: ["region iv b", "region 4b"],
+  "ilocos region": ["region i", "region 1"],
+  "cagayan valley": ["region ii", "region 2"],
+  "bicol region": ["region v", "region 5"],
+  "western visayas": ["region vi", "region 6"],
+  "central visayas": ["region vii", "region 7"],
+  "eastern visayas": ["region viii", "region 8"],
+  "zamboanga peninsula": ["region ix", "region 9"],
+  "northern mindanao": ["region x", "region 10"],
+  "davao region": ["region xi", "region 11"],
+  soccsksargen: ["region xii", "region 12"],
+  caraga: ["region xiii", "region 13"],
+  "cordillera administrative region": ["car"],
+  "bangsamoro autonomous region in muslim mindanao": ["barmm", "armm"],
+};
+
 function normalizePlaceName(val) {
   return String(val || "")
     .toLowerCase()
@@ -84,6 +104,15 @@ function normalizePlaceName(val) {
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function looksLikeRegionOnly(val) {
+  const norm = normalizePlaceName(val);
+  if (!norm) return false;
+  if (REGION_ALIASES[norm]) return true;
+  return Object.entries(REGION_ALIASES).some(([k, aliases]) =>
+    [k, ...aliases].some((term) => norm === term || norm.includes(term)),
+  );
 }
 
 function findBestOption(options, rawValue) {
@@ -99,32 +128,12 @@ function findBestOption(options, rawValue) {
   const normTarget = normalizePlaceName(raw);
   if (!normTarget) return "";
 
-  const aliasMap = {
-    "metro manila": ["ncr", "national capital region"],
-    "central luzon": ["region iii", "region 3"],
-    calabarzon: ["region iv a", "region 4a"],
-    mimaropa: ["region iv b", "region 4b"],
-    "ilocos region": ["region i", "region 1"],
-    "cagayan valley": ["region ii", "region 2"],
-    "bicol region": ["region v", "region 5"],
-    "western visayas": ["region vi", "region 6"],
-    "central visayas": ["region vii", "region 7"],
-    "eastern visayas": ["region viii", "region 8"],
-    "zamboanga peninsula": ["region ix", "region 9"],
-    "northern mindanao": ["region x", "region 10"],
-    "davao region": ["region xi", "region 11"],
-    soccsksargen: ["region xii", "region 12"],
-    caraga: ["region xiii", "region 13"],
-    "cordillera administrative region": ["car"],
-    "bangsamoro autonomous region in muslim mindanao": ["barmm", "armm"],
-  };
-
   for (const opt of list) {
     const normOpt = normalizePlaceName(opt);
     if (!normOpt) continue;
     if (normOpt === normTarget) return opt;
 
-    const aliases = aliasMap[normOpt] || aliasMap[normTarget] || [];
+    const aliases = REGION_ALIASES[normOpt] || REGION_ALIASES[normTarget] || [];
     if (aliases.some((a) => normOpt.includes(a) || normTarget.includes(a))) {
       return opt;
     }
@@ -143,31 +152,52 @@ function findBestOption(options, rawValue) {
   return "";
 }
 
-function applySelectValue(selectEl, options, placeholder, desiredValue) {
+function setSelectOptionMatching(selectEl, desiredValue) {
   if (!selectEl) return "";
-  const list = Array.isArray(options) ? [...options] : [];
   const cleanDesired = String(desiredValue || "").trim();
-
-  if (
-    cleanDesired &&
-    !list.some((opt) => String(opt).toLowerCase() === cleanDesired.toLowerCase())
-  ) {
-    list.unshift(cleanDesired);
-  }
-
-  fillSelect(selectEl, list, placeholder);
-
   if (!cleanDesired) {
     selectEl.value = "";
     return "";
   }
 
-  const matched =
-    list.find((opt) => String(opt).toLowerCase() === cleanDesired.toLowerCase()) ||
-    cleanDesired;
+  const options = Array.from(selectEl.options || []);
+  const byExact = options.find(
+    (o) =>
+      String(o.value).toLowerCase() === cleanDesired.toLowerCase() ||
+      String(o.textContent || "").trim().toLowerCase() ===
+        cleanDesired.toLowerCase(),
+  );
+  if (byExact) {
+    selectEl.value = byExact.value;
+    return selectEl.value;
+  }
 
-  selectEl.value = matched;
+  const normDesired = normalizePlaceName(cleanDesired);
+  const byNorm = options.find((o) => {
+    const vNorm = normalizePlaceName(o.value);
+    const tNorm = normalizePlaceName(o.textContent);
+    return (
+      (vNorm && vNorm === normDesired) || (tNorm && tNorm === normDesired)
+    );
+  });
+  if (byNorm) {
+    selectEl.value = byNorm.value;
+    return selectEl.value;
+  }
+
+  const extraOpt = document.createElement("option");
+  extraOpt.value = cleanDesired;
+  extraOpt.textContent = cleanDesired;
+  selectEl.insertBefore(extraOpt, options[1] || null);
+  selectEl.value = cleanDesired;
   return selectEl.value;
+}
+
+function applySelectValue(selectEl, options, placeholder, desiredValue) {
+  if (!selectEl) return "";
+  const list = Array.isArray(options) ? [...options] : [];
+  fillSelect(selectEl, list, placeholder);
+  return setSelectOptionMatching(selectEl, desiredValue);
 }
 
 function readAuthToken() {
@@ -266,9 +296,12 @@ export default function BusinessInfoPage() {
   const handleAddressResolved = (resolved) => {
     if (!resolved) return;
 
+    const rawProvince = resolved.province || resolved.county || "";
+    const safeProvince = looksLikeRegionOnly(rawProvince) ? "" : rawProvince;
+
     applyLocationRef.current?.({
-      region: resolved.region || resolved.state,
-      province: resolved.province || resolved.county,
+      region: resolved.region || resolved.state || rawProvince,
+      province: safeProvince,
       municipality: resolved.municipality,
       barangay: resolved.barangay,
     });
@@ -315,10 +348,21 @@ export default function BusinessInfoPage() {
         raw: p,
       }));
       if (fromPsgc.length > 0) return fromPsgc;
-      return (getFallbackProvinces(regionName) || []).map((p) => ({
-        name: p.name,
-        raw: p,
-      }));
+
+      const exactFallback = getFallbackProvinces(regionName) || [];
+      if (exactFallback.length > 0) {
+        return exactFallback.map((p) => ({ name: p.name, raw: p }));
+      }
+
+      const matchedFallbackRegion = REGIONS.find(
+        (r) => findBestOption([r.name], regionName) !== "",
+      );
+      if (matchedFallbackRegion) {
+        return (getFallbackProvinces(matchedFallbackRegion.name) || []).map(
+          (p) => ({ name: p.name, raw: p }),
+        );
+      }
+      return [];
     };
 
     const getCityEntries = (regionName, provinceName) => {
@@ -329,12 +373,30 @@ export default function BusinessInfoPage() {
         raw: c,
       }));
       if (fromPsgc.length > 0) return fromPsgc;
-      return (getFallbackCities(regionName, provinceName) || []).map((c) => ({
-        name: c.name,
-        postal: c.postal || "",
-        barangays: c.barangays || [],
-        raw: c,
-      }));
+
+      const exactCities = getFallbackCities(regionName, provinceName) || [];
+      if (exactCities.length > 0) {
+        return exactCities.map((c) => ({
+          name: c.name,
+          postal: c.postal || "",
+          barangays: c.barangays || [],
+          raw: c,
+        }));
+      }
+
+      for (const r of REGIONS) {
+        for (const p of getFallbackProvinces(r.name) || []) {
+          if (findBestOption([p.name], provinceName) !== "") {
+            return (getFallbackCities(r.name, p.name) || []).map((c) => ({
+              name: c.name,
+              postal: c.postal || "",
+              barangays: c.barangays || [],
+              raw: c,
+            }));
+          }
+        }
+      }
+      return [];
     };
 
     const getBarangayList = (regionName, provinceName, cityName) => {
@@ -421,7 +483,7 @@ export default function BusinessInfoPage() {
       );
 
       const provinceNames = getProvinceEntries(activeRegion).map((p) => p.name);
-      if (provinceEl) provinceEl.disabled = !activeRegion;
+      if (provinceEl) provinceEl.disabled = !activeRegion && !currentProvince;
       const activeProvince = applySelectValue(
         provinceEl,
         provinceNames,
@@ -432,7 +494,7 @@ export default function BusinessInfoPage() {
       const cityNames = getCityEntries(activeRegion, activeProvince).map(
         (c) => c.name,
       );
-      if (cityEl) cityEl.disabled = !activeProvince;
+      if (cityEl) cityEl.disabled = !activeProvince && !currentCity;
       const activeCity = applySelectValue(
         cityEl,
         cityNames,
@@ -473,7 +535,9 @@ export default function BusinessInfoPage() {
       psgcBarangaysList = [];
 
       const regObj = psgcRegionsList.find(
-        (r) => String(r.name).toLowerCase() === String(regionName).toLowerCase(),
+        (r) =>
+          String(r.name).toLowerCase() === String(regionName).toLowerCase() ||
+          findBestOption([r.name], regionName) !== "",
       );
 
       if (regObj?.code) {
@@ -487,7 +551,7 @@ export default function BusinessInfoPage() {
       const matchedProv =
         findBestOption(provNames, preferredProvince) || preferredProvince || "";
 
-      if (provinceEl) provinceEl.disabled = !regionName;
+      if (provinceEl) provinceEl.disabled = !regionName && !matchedProv;
       const activeProv = applySelectValue(
         provinceEl,
         provNames,
@@ -513,10 +577,14 @@ export default function BusinessInfoPage() {
       psgcBarangaysList = [];
 
       const regObj = psgcRegionsList.find(
-        (r) => String(r.name).toLowerCase() === String(regionName).toLowerCase(),
+        (r) =>
+          String(r.name).toLowerCase() === String(regionName).toLowerCase() ||
+          findBestOption([r.name], regionName) !== "",
       );
       const provEntry = getProvinceEntries(regionName).find(
-        (p) => String(p.name).toLowerCase() === String(provinceName).toLowerCase(),
+        (p) =>
+          String(p.name).toLowerCase() === String(provinceName).toLowerCase() ||
+          findBestOption([p.name], provinceName) !== "",
       );
 
       if (provEntry?.raw?.code) {
@@ -535,7 +603,7 @@ export default function BusinessInfoPage() {
       const matchedCity =
         findBestOption(cityNames, preferredCity) || preferredCity || "";
 
-      if (cityEl) cityEl.disabled = !provinceName;
+      if (cityEl) cityEl.disabled = !provinceName && !matchedCity;
       const activeCity = applySelectValue(
         cityEl,
         cityNames,
@@ -559,7 +627,9 @@ export default function BusinessInfoPage() {
       psgcBarangaysList = [];
 
       const cityEntry = getCityEntries(regionName, provinceName).find(
-        (c) => String(c.name).toLowerCase() === String(cityName).toLowerCase(),
+        (c) =>
+          String(c.name).toLowerCase() === String(cityName).toLowerCase() ||
+          findBestOption([c.name], cityName) !== "",
       );
 
       if (cityEntry?.raw?.code) {
@@ -605,29 +675,29 @@ export default function BusinessInfoPage() {
       }
 
       const regionNames = getRegionNames();
-      let matchedRegion =
-        findBestOption(regionNames, region) ||
-        findBestOption(regionNames, province) ||
-        "";
+      let matchedRegion = findBestOption(regionNames, region) || "";
 
+      let inferredRegion = "";
       let inferredProvince = "";
       if (municipality) {
         for (const r of REGIONS) {
-          for (const p of getFallbackProvinces(r.name)) {
+          for (const p of getFallbackProvinces(r.name) || []) {
             const foundCity = findBestOption(
               (getFallbackCities(r.name, p.name) || []).map((c) => c.name),
               municipality,
             );
             if (foundCity) {
-              if (!matchedRegion) {
-                matchedRegion = findBestOption(regionNames, r.name) || r.name;
-              }
+              inferredRegion = findBestOption(regionNames, r.name) || r.name;
               inferredProvince = p.name;
               break;
             }
           }
           if (inferredProvince) break;
         }
+      }
+
+      if (!matchedRegion && inferredRegion) {
+        matchedRegion = inferredRegion;
       }
 
       const activeRegion = applySelectValue(
@@ -637,7 +707,9 @@ export default function BusinessInfoPage() {
         matchedRegion,
       );
 
-      const candidateProvince = province || inferredProvince || "";
+      const cleanInputProvince = looksLikeRegionOnly(province) ? "" : province;
+      const candidateProvince = cleanInputProvince || inferredProvince || "";
+
       let activeProvince = await loadProvincesForRegion(
         activeRegion,
         candidateProvince,
@@ -647,6 +719,7 @@ export default function BusinessInfoPage() {
         const provNames = getProvinceEntries(activeRegion).map((p) => p.name);
         const bestFallbackProv = findBestOption(provNames, inferredProvince);
         if (bestFallbackProv) {
+          if ($("province")) $("province").disabled = false;
           activeProvince = applySelectValue(
             $("province"),
             provNames,
