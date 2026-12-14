@@ -581,7 +581,6 @@ export default function CustomerProfilePage() {
   return (
     <>
       <Navbar username={user.name} />
-      <Toast message={toast.message} type={toast.type} onClose={() => setToast({ message: '', type: 'info' })} />
 
       <main className="profile-page">
         {/* Breadcrumbs */}
@@ -1001,8 +1000,6 @@ export default function CustomerProfilePage() {
           </aside>
         </div>
       </main>
-
-      <Footer />
     </>
   );
 }
@@ -1055,7 +1052,6 @@ export function WishlistPage() {
   return (
     <>
       <Navbar />
-      <Toast message={toast.message} type={toast.type} onClose={() => setToast({ message: '', type: 'info' })} />
       <main style={{ maxWidth: 1200, margin: '40px auto', padding: '0 clamp(14px,3vw,40px) 48px' }}>
         <nav aria-label="Breadcrumb" style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 18 }}>
           <button type="button" onClick={() => navigate('/home')} style={{ border: 0, padding: 0, background: 'none', color: 'var(--slate)', cursor: 'pointer' }}>
@@ -1145,7 +1141,6 @@ export function WishlistPage() {
           </div>
         )}
       </main>
-      <Footer />
     </>
   );
 }

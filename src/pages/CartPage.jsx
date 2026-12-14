@@ -1301,7 +1301,6 @@ export default function CartPage() {
         >
           Loading your cart…
         </main>
-        <Footer />
       </>
     );
   }
@@ -1311,7 +1310,6 @@ export default function CartPage() {
       <>
         <Navbar />
         <LoginRequired message="Please log in to view your cart" />
-        <Footer />
       </>
     );
   }
@@ -1320,11 +1318,6 @@ export default function CartPage() {
     return (
       <>
         <Navbar cartCount={0} />
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast({ message: "", type: "info" })}
-        />
         <NewCartModal
           open={showNewCartModal}
           onClose={() => setShowNewCartModal(false)}
@@ -1387,7 +1380,6 @@ export default function CartPage() {
             </button>
           </div>
         </main>
-        <Footer />
       </>
     );
   }
@@ -1395,11 +1387,6 @@ export default function CartPage() {
   return (
     <>
       <Navbar cartCount={totalCartBadge} />
-      <Toast
-        message={toast.message}
-        type={toast.type}
-        onClose={() => setToast({ message: "", type: "info" })}
-      />
       <NewCartModal
         open={showNewCartModal}
         onClose={() => setShowNewCartModal(false)}
@@ -2040,8 +2027,6 @@ export default function CartPage() {
           </>
         )}
       </main>
-
-      <Footer />
     </>
   );
 }

@@ -77,7 +77,7 @@ async function geocodePlace(placeQuery) {
     try {
       cache[key] = coords;
       localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache));
-    } catch { /* ignore storage quota */ }
+    } catch { }
     return coords;
   } catch {
     return null;
@@ -286,7 +286,6 @@ export default function DeliveryStatusPage() {
   const [loading, setLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState({ message: '', type: 'info' });
   const [cancelOpenId, setCancelOpenId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
@@ -322,24 +321,6 @@ export default function DeliveryStatusPage() {
       .then(res => {
         const list = res.data || [];
 
-        if (isBackground) {
-          for (const ord of list) {
-            const curNorm = normalizeCustomerStatus(ord.status);
-            const prevNorm = prevStatusRef.current[ord.order_no];
-            if (prevNorm && prevNorm !== curNorm) {
-              if (curNorm === 'out_for_delivery') {
-                setToast({ message: `Rider is arriving soon with order ${ord.order_no}!`, type: 'info' });
-              } else if (curNorm === 'delivered') {
-                setToast({ message: `Order ${ord.order_no} has been delivered!`, type: 'success' });
-              } else if (curNorm === 'cancelled') {
-                setToast({ message: `Order ${ord.order_no} status updated to cancelled / not approved.`, type: 'info' });
-              } else {
-                setToast({ message: `Order ${ord.order_no} updated to ${curNorm.replace(/_/g, ' ')}.`, type: 'info' });
-              }
-            }
-          }
-        }
-
         const nextStatuses = {};
         for (const ord of list) nextStatuses[ord.order_no] = normalizeCustomerStatus(ord.status);
         prevStatusRef.current = nextStatuses;
@@ -370,10 +351,8 @@ export default function DeliveryStatusPage() {
       await deliveryApi.cancel(order.order_no);
       await loadOrders();
       setCancelOpenId(null);
-      setToast({ message: 'Order cancelled. Any amount paid will be refunded.', type: 'success' });
     } catch (err) {
       if (err.status === 401) setAuthRequired(true);
-      else setToast({ message: err.message, type: 'error' });
     } finally {
       setCancellingId(null);
     }
@@ -401,9 +380,8 @@ export default function DeliveryStatusPage() {
         throw new Error(json.message || 'Could not confirm order receipt.');
       }
       await loadOrders();
-      setToast({ message: json.message || 'Order marked as delivered!', type: 'success' });
-    } catch (err) {
-      setToast({ message: err.message, type: 'error' });
+    } catch {
+      // handled silently
     } finally {
       setConfirmingId(null);
     }
@@ -412,7 +390,6 @@ export default function DeliveryStatusPage() {
   async function handleRequestRefund(order) {
     const cleanReason = refundReason.trim();
     if (!cleanReason) {
-      setToast({ message: 'Please enter a reason for your refund request.', type: 'error' });
       return;
     }
 
@@ -445,22 +422,16 @@ export default function DeliveryStatusPage() {
       }
       await loadOrders();
       resetRefundForm();
-      setToast({
-        message: json.message || 'Refund request sent to the seller for approval.',
-        type: 'success',
-      });
-    } catch (err) {
-      setToast({ message: err.message, type: 'error' });
+    } catch {
+      // handled silently
     } finally {
       setRequestingRefundId(null);
     }
   }
 
-  function handleCopy(text, label) {
+  function handleCopy(text) {
     if (!text) return;
-    navigator.clipboard?.writeText(text)
-      .then(() => setToast({ message: `${label} (${text}) copied!`, type: 'success' }))
-      .catch(() => { });
+    navigator.clipboard?.writeText(text).catch(() => {});
   }
 
   const currentIndex = normStatus => {
@@ -491,7 +462,6 @@ export default function DeliveryStatusPage() {
   return (
     <>
       <Navbar />
-      <Toast message={toast.message} type={toast.type} onClose={() => setToast({ message: '', type: 'info' })} />
       <main className="delivery-page">
         <nav aria-label="Breadcrumb" style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>
           <Link to="/" style={{ color: 'var(--slate)', textDecoration: 'none' }}>Home</Link>
@@ -607,7 +577,7 @@ export default function DeliveryStatusPage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleCopy(order.order_no, 'Order number')}
+                        onClick={() => handleCopy(order.order_no)}
                         style={{
                           fontSize: 11,
                           fontWeight: 700,
@@ -696,7 +666,7 @@ export default function DeliveryStatusPage() {
                       {order.delivery?.tracking_no && (
                         <button
                           type="button"
-                          onClick={() => handleCopy(order.delivery.tracking_no, 'Tracking number')}
+                          onClick={() => handleCopy(order.delivery.tracking_no)}
                           style={{
                             fontSize: 10.5,
                             fontWeight: 700,
@@ -987,7 +957,6 @@ export default function DeliveryStatusPage() {
           })}
         </div>
       </main>
-      <Footer />
     </>
   );
 }

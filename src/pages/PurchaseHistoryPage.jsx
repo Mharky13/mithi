@@ -123,11 +123,6 @@ export default function PurchaseHistoryPage() {
   return (
     <>
       <Navbar />
-      <Toast
-        message={toast.message}
-        type={toast.type}
-        onClose={() => setToast({ message: "", type: "info" })}
-      />
       <main
         style={{
           maxWidth: 1100,
@@ -490,7 +485,6 @@ export default function PurchaseHistoryPage() {
           })}
         </div>
       </main>
-      <Footer />
     </>
   );
 }

@@ -683,7 +683,6 @@ export default function CheckoutPage() {
             Checkout
           </h1>
         </main>
-        <Footer />
       </>
     );
   }
@@ -722,7 +721,6 @@ export default function CheckoutPage() {
             Go to Login
           </Link>
         </main>
-        <Footer />
       </>
     );
   }
@@ -807,7 +805,6 @@ export default function CheckoutPage() {
             </button>
           </div>
         </main>
-        <Footer />
       </>
     );
   }
@@ -846,18 +843,12 @@ export default function CheckoutPage() {
             {selectionError ? "Return to cart" : "Continue shopping"}
           </Link>
         </main>
-        <Footer />
       </>
     );
   }
   return (
     <>
       <Navbar cartCount={items.length} />
-      <Toast
-        message={toast.message}
-        type={toast.type}
-        onClose={() => setToast({ message: "", type: "info" })}
-      />
       <main className="checkout-page">
         <Link to="/cart" className="checkout-back-link">
           <span aria-hidden="true">←</span> Back to cart
@@ -1667,8 +1658,6 @@ export default function CheckoutPage() {
           </section>
         </div>
       )}
-
-      <Footer />
     </>
   );
 }
