@@ -27,7 +27,7 @@ final class SellerApplicationStatus
 final class SellerApplicationRepository
 {
     private const TRIAL_DAYS = 3;
-    private const TABLE = 'SELLER_APPLICATION';
+    private const TABLE = 'SELLER_APPLICATIONS';
 
     public function __construct(private PDO $database)
     {
@@ -80,7 +80,7 @@ final class SellerApplicationRepository
 
     public function resolveUserColumn(string $table = self::TABLE): string
     {
-        return $this->resolveColumn($table, ['user_id', 'userid'], 'user_ID');
+        return $this->resolveColumn($table, ['user_id', 'userid'], 'user_id');
     }
 
     public function extractUserId(array $row): int
@@ -702,12 +702,13 @@ final class SellerApplicationService
 
     public function submit(array $user, array $info, array $files): array
     {
+        $userId = (int) $user['user_ID'];
         $role = strtolower(trim((string) ($user['user_Role'] ?? '')));
         if (!in_array($role, ['customer', 'seller'], true)) {
             throw new SellerApplicationApiException(403, 'Only customer or seller accounts may submit a seller application.');
         }
 
-        $existing = $this->applications->findLatestForUser((int) $user['user_ID']);
+        $existing = $this->applications->findLatestForUser($userId);
         $existingId = null;
         if ($existing !== null) {
             if ($this->applications->extractStatus($existing) === SellerApplicationStatus::APPROVED && $role !== 'seller') {
@@ -721,7 +722,7 @@ final class SellerApplicationService
 
         $mode = strtolower(trim((string) ($info['submission_mode'] ?? 'submit_now')));
         $isDeferred = in_array($mode, ['submit_later', 'later', 'deferred'], true);
-        $validated = $this->validateInfo($info, $isDeferred);
+        $validated = $this->validateInfo($info, $isDeferred, $userId);
 
         $storedPaths = [];
         if (!$isDeferred) {
@@ -742,7 +743,7 @@ final class SellerApplicationService
 
             $status = $isDeferred ? SellerApplicationStatus::DEFERRED : SellerApplicationStatus::PENDING;
             $applicationId = $this->applications->upsertForUser(
-                (int) $user['user_ID'],
+                $userId,
                 $validated,
                 $status,
                 $isDeferred ? 'submit_later' : 'submit_now',
@@ -759,13 +760,13 @@ final class SellerApplicationService
 
             if ($isDeferred) {
                 $this->notify(
-                    (int) $user['user_ID'],
+                    $userId,
                     '3-day seller trial started (Submit Later)',
                     'You chose Submit Later and have a 3-day seller trial while awaiting admin approval. Complete your business info anytime; if unapproved after 3 days, your account reverts to customer and your products are hidden.'
                 );
             } else {
                 $this->notify(
-                    (int) $user['user_ID'],
+                    $userId,
                     '3-day seller trial started',
                     'Your seller application is under admin review and your 3-day seller trial is active. If unapproved after 3 days, your account reverts to customer and your products are hidden.'
                 );
@@ -972,7 +973,7 @@ final class SellerApplicationService
         return ['status' => 200, 'message' => 'Application decision recorded.'];
     }
 
-    private function validateInfo(array $info, bool $isDeferred): array
+    private function validateInfo(array $info, bool $isDeferred, int $userId): array
     {
         $validated = [];
         foreach ([
@@ -985,7 +986,7 @@ final class SellerApplicationService
             if ($trimmed === '') {
                 if ($isDeferred) {
                     if ($key === 'store_name') {
-                        $validated[$key] = 'Pending Store Name';
+                        $validated[$key] = "Pending Store #{$userId}";
                     } elseif ($key === 'address') {
                         $validated[$key] = 'Pending Business Address';
                     } else {
