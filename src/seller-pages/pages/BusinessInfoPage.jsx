@@ -267,8 +267,8 @@ export default function BusinessInfoPage() {
     if (!resolved) return;
 
     applyLocationRef.current?.({
-      region: resolved.region,
-      province: resolved.province,
+      region: resolved.region || resolved.state,
+      province: resolved.province || resolved.county,
       municipality: resolved.municipality,
       barangay: resolved.barangay,
     });
@@ -610,7 +610,8 @@ export default function BusinessInfoPage() {
         findBestOption(regionNames, province) ||
         "";
 
-      if ((!matchedRegion || !province) && municipality) {
+      let inferredProvince = "";
+      if (municipality) {
         for (const r of REGIONS) {
           for (const p of getFallbackProvinces(r.name)) {
             const foundCity = findBestOption(
@@ -621,13 +622,11 @@ export default function BusinessInfoPage() {
               if (!matchedRegion) {
                 matchedRegion = findBestOption(regionNames, r.name) || r.name;
               }
-              if (!province) {
-                province = p.name;
-              }
+              inferredProvince = p.name;
               break;
             }
           }
-          if (matchedRegion && province) break;
+          if (inferredProvince) break;
         }
       }
 
@@ -638,10 +637,26 @@ export default function BusinessInfoPage() {
         matchedRegion,
       );
 
-      const activeProvince = await loadProvincesForRegion(
+      const candidateProvince = province || inferredProvince || "";
+      let activeProvince = await loadProvincesForRegion(
         activeRegion,
-        province,
+        candidateProvince,
       );
+
+      if (!activeProvince && inferredProvince) {
+        const provNames = getProvinceEntries(activeRegion).map((p) => p.name);
+        const bestFallbackProv = findBestOption(provNames, inferredProvince);
+        if (bestFallbackProv) {
+          activeProvince = applySelectValue(
+            $("province"),
+            provNames,
+            "Select province",
+            bestFallbackProv,
+          );
+          if ($("city")) $("city").disabled = !activeProvince;
+        }
+      }
+
       const activeCity = await loadCitiesForProvince(
         activeRegion,
         activeProvince,
