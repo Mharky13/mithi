@@ -92,6 +92,7 @@ export default function LeafletPinPicker({
   const abortRef = useRef(null);
   const searchAbortRef = useRef(null);
   const lastSearchTimeRef = useRef(0);
+  const focusZoomRef = useRef(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
@@ -100,6 +101,20 @@ export default function LeafletPinPicker({
 
   onChangeRef.current = onChangeCoords;
   onAddressRef.current = onAddressResolved;
+
+  const moveMapTo = (lat, lng, targetZoom = null) => {
+    const map = mapRef.current;
+    const marker = markerRef.current;
+    if (!map || !marker) return;
+
+    marker.setLatLng([lat, lng]);
+    const nextZoom = typeof targetZoom === "number" ? targetZoom : map.getZoom();
+    map.invalidateSize();
+    map.setView([lat, lng], nextZoom, { animate: false });
+    requestAnimationFrame(() => {
+      map.invalidateSize();
+    });
+  };
 
   const reverseGeocode = async (lat, lng, fallbackLabel = "") => {
     if (abortRef.current) {
@@ -209,7 +224,10 @@ export default function LeafletPinPicker({
     const lng = Number(Number(item.lon).toFixed(6));
     if (Number.isNaN(lat) || Number.isNaN(lng)) return;
 
+    focusZoomRef.current = 17;
+    moveMapTo(lat, lng, 17);
     onChangeRef.current?.({ lat, lng });
+
     const parsed = formatReverseAddress(item, item.display_name || searchQuery);
     if (!parsed.streetAddress && item.display_name) {
       parsed.streetAddress = item.display_name
@@ -233,7 +251,7 @@ export default function LeafletPinPicker({
 
     const map = L.map(el, {
       center: [initialLat, initialLng],
-      zoom: 13,
+      zoom: 14,
       scrollWheelZoom: false,
     });
 
@@ -282,21 +300,20 @@ export default function LeafletPinPicker({
   }, []);
 
   useEffect(() => {
-    const map = mapRef.current;
-    const marker = markerRef.current;
-    if (!map || !marker || !coords) return;
-
+    if (!coords) return;
     const lat = Number(coords.lat);
     const lng = Number(coords.lng);
     if (Number.isNaN(lat) || Number.isNaN(lng)) return;
 
-    marker.setLatLng([lat, lng]);
-    map.setView([lat, lng], map.getZoom(), { animate: true });
-    map.invalidateSize();
+    const customZoom = focusZoomRef.current;
+    focusZoomRef.current = null;
+    moveMapTo(lat, lng, customZoom);
   }, [coords?.lat, coords?.lng]);
 
   const handlePresetClick = (preset) => {
     const nextCoords = { lat: preset.lat, lng: preset.lng };
+    focusZoomRef.current = 14;
+    moveMapTo(preset.lat, preset.lng, 14);
     onChangeRef.current?.(nextCoords);
     reverseGeocode(preset.lat, preset.lng, preset.label);
   };
