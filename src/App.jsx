@@ -28,6 +28,7 @@ import AddProductPage from './seller-pages/pages/AddProductPage';
 import OrdersPage from './seller-pages/pages/OrdersPage';
 import SellerNotificationsPage from './seller-pages/pages/NotificationsPage';
 import ReportsPage from './seller-pages/pages/ReportsPage';
+import { catalogApi, cartApi, authApi, stagePendingCart, getAuthToken } from './api/auth';
 
 const POLICIES = [
   {
