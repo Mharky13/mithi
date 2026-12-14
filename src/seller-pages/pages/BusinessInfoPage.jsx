@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import OnboardingShell from "../components/OnboardingShell";
 import Icon from "../components/Icon";
+import LeafletPinPicker from "../components/LeafletPinPicker";
 import {
   applyErrors as formsApplyErrors,
   fillSelect,
@@ -156,17 +157,6 @@ export default function BusinessInfoPage() {
 
   const handleRemoveBranch = (idx) => {
     setBranches((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleMapClick = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const xRatio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    const yRatio = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
-    // Philippines bounding box approximation for quick visual pin picking
-    const lng = Number((119.5 + xRatio * 6.5).toFixed(6));
-    const lat = Number((18.5 - yRatio * 13.0).toFixed(6));
-    setCoords({ lat, lng });
   };
 
   useEffect(() => {
@@ -800,72 +790,25 @@ export default function BusinessInfoPage() {
                   </div>
                 </div>
 
-                {/* Map Option for Easier Location Pinning */}
-                <div className="mt-6" style={{ padding: 14, borderRadius: 12, border: "1px solid var(--border, #e5e7eb)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                    <strong>Map pin selector</strong>
-                    <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
-                      Lat: {coords.lat} · Lng: {coords.lng}
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                    {MAP_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        className="btn-outline"
-                        style={{ padding: "6px 10px", fontSize: 12 }}
-                        onClick={() => setCoords({ lat: preset.lat, lng: preset.lng })}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-label="Click map area to set store coordinates"
-                    onClick={handleMapClick}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") handleMapClick(e);
-                    }}
-                    style={{
-                      position: "relative",
-                      height: 150,
-                      borderRadius: 10,
-                      background: "linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%)",
-                      border: "1px dashed #64748b",
-                      cursor: "crosshair",
-                      overflow: "hidden",
-                    }}
-                  >
-                    <span style={{ position: "absolute", top: 8, left: 10, fontSize: 11, color: "#475569" }}>
-                      Click anywhere on map grid to drop pin
-                    </span>
-                    <span
-                      style={{
-                        position: "absolute",
-                        left: `${Math.min(94, Math.max(6, ((coords.lng - 119.5) / 6.5) * 100))}%`,
-                        top: `${Math.min(88, Math.max(12, ((18.5 - coords.lat) / 13.0) * 100))}%`,
-                        transform: "translate(-50%, -50%)",
-                        padding: "3px 8px",
-                        borderRadius: 999,
-                        background: "#0f766e",
-                        color: "#fff",
-                        fontSize: 11,
-                        fontWeight: 700,
-                      }}
-                    >
-                      Pin ({coords.lat.toFixed(2)}, {coords.lng.toFixed(2)})
-                    </span>
-                  </div>
-                </div>
+                <LeafletPinPicker
+                  coords={coords}
+                  onChangeCoords={setCoords}
+                  presets={MAP_PRESETS}
+                />
 
                 {/* Extra Branches Under Store */}
-                <div className="mt-6" style={{ padding: 14, borderRadius: 12, border: "1px solid var(--border, #e5e7eb)" }}>
+                <div
+                  className="mt-6"
+                  style={{
+                    padding: 14,
+                    borderRadius: 12,
+                    border: "1px solid var(--border, #e5e7eb)",
+                  }}
+                >
                   <strong>Extra store branches (optional)</strong>
                   <p className="field-note" style={{ marginTop: 4 }}>
-                    Add additional branches under your store with their own location pin.
+                    Add additional branches under your store with their own
+                    location pin.
                   </p>
                   <div className="form-grid g-md-2 mt-3">
                     <input
@@ -873,7 +816,12 @@ export default function BusinessInfoPage() {
                       type="text"
                       placeholder="Branch name (e.g. SM Clark Branch)"
                       value={newBranch.branch_name}
-                      onChange={(e) => setNewBranch((p) => ({ ...p, branch_name: e.target.value }))}
+                      onChange={(e) =>
+                        setNewBranch((p) => ({
+                          ...p,
+                          branch_name: e.target.value,
+                        }))
+                      }
                     />
                     <div style={{ display: "flex", gap: 8 }}>
                       <input
@@ -881,7 +829,12 @@ export default function BusinessInfoPage() {
                         type="text"
                         placeholder="Branch street / address"
                         value={newBranch.street_address}
-                        onChange={(e) => setNewBranch((p) => ({ ...p, street_address: e.target.value }))}
+                        onChange={(e) =>
+                          setNewBranch((p) => ({
+                            ...p,
+                            street_address: e.target.value,
+                          }))
+                        }
                       />
                       <button
                         type="button"
@@ -896,12 +849,23 @@ export default function BusinessInfoPage() {
                   {branches.length > 0 && (
                     <ul style={{ marginTop: 10, paddingLeft: 18, fontSize: 13 }}>
                       {branches.map((br, index) => (
-                        <li key={`${br.branch_name}-${index}`} style={{ marginBottom: 6 }}>
-                          <strong>{escapeHtml(br.branch_name)}</strong> — {escapeHtml(br.street_address)}{" "}
+                        <li
+                          key={`${br.branch_name}-${index}`}
+                          style={{ marginBottom: 6 }}
+                        >
+                          <strong>{escapeHtml(br.branch_name)}</strong> —{" "}
+                          {escapeHtml(br.street_address)}{" "}
                           <button
                             type="button"
                             onClick={() => handleRemoveBranch(index)}
-                            style={{ marginLeft: 8, fontSize: 12, color: "#dc2626", background: "none", border: "none", cursor: "pointer" }}
+                            style={{
+                              marginLeft: 8,
+                              fontSize: 12,
+                              color: "#dc2626",
+                              background: "none",
+                              border: "none",
+                              cursor: "pointer",
+                            }}
                           >
                             Remove
                           </button>

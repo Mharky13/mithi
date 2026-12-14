@@ -57,6 +57,16 @@ function dashTableColumns(PDO $db, string $table): array
     return $db->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN);
 }
 
+function dashResolveProductPriceColumn(array $prodCols): string
+{
+    foreach (['base_price', 'price', 'unit_price'] as $candidate) {
+        if (in_array($candidate, $prodCols, true)) {
+            return $candidate;
+        }
+    }
+    return 'base_price';
+}
+
 function dashAssertSellerNotBanned(PDO $db, int $userId): void
 {
     $cols = dashTableColumns($db, 'users');
@@ -338,7 +348,7 @@ if ($method === 'POST') {
             }
 
             $prodCols = dashTableColumns($db, 'products');
-            $priceCol = in_array('price', $prodCols, true) ? 'price' : (in_array('unit_price', $prodCols, true) ? 'unit_price' : 'price');
+            $priceCol = dashResolveProductPriceColumn($prodCols);
 
             $db->beginTransaction();
             if ($productId > 0) {
@@ -374,6 +384,13 @@ if ($method === 'POST') {
                     'name'     => $name,
                     'price'    => round($price, 2),
                 ];
+                if (in_array('slug', $prodCols, true)) {
+                    $slugBase = strtolower(trim((string) preg_replace('/[^a-z0-9]+/i', '-', $name), '-'));
+                    $slug = ($slugBase !== '' ? $slugBase : 'product') . '-' . $nextProdId;
+                    $cols[] = 'slug';
+                    $vals[] = ':slug';
+                    $params['slug'] = $slug;
+                }
                 if (in_array('status', $prodCols, true)) {
                     $cols[] = 'status';
                     $vals[] = ':status';
@@ -642,7 +659,7 @@ try {
     $productCount = (int) $productStmt->fetchColumn();
 
     $prodCols = dashTableColumns($db, 'products');
-    $priceCol = in_array('price', $prodCols, true) ? 'price' : (in_array('unit_price', $prodCols, true) ? 'unit_price' : 'price');
+    $priceCol = dashResolveProductPriceColumn($prodCols);
     $hasInv = dashTableExists($db, 'inventory');
 
     $prodSql = $hasInv
