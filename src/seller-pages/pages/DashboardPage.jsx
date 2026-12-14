@@ -6,6 +6,7 @@ import { pill } from "../hooks/useSeller";
 import { sellerApi } from "../../api/auth";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
+const DASHBOARD_ENDPOINT = "/backend-php/Seller/seller_dashboard.php";
 
 function readVerificationState() {
   try {
@@ -21,6 +22,19 @@ function readVerificationState() {
   }
 }
 
+function readAuthHeader() {
+  try {
+    const token =
+      localStorage.getItem("mithi_auth_token") ||
+      localStorage.getItem("mithi_token") ||
+      localStorage.getItem("token") ||
+      "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function DashboardPage() {
   const location = useLocation();
   const statsRef = useRef(null);
@@ -33,6 +47,19 @@ export default function DashboardPage() {
     readVerificationState(),
   );
 
+  // Product management & price history state
+  const [productsList, setProductsList] = useState([]);
+  const [priceHistory, setPriceHistory] = useState([]);
+  const [editingProductId, setEditingProductId] = useState(null);
+  const [prodForm, setProdForm] = useState({
+    name: "",
+    price: "",
+    quantity: "10",
+    status: "active",
+    reason: "",
+  });
+  const [savingProduct, setSavingProduct] = useState(false);
+
   useEffect(() => {
     setVerification(readVerificationState());
   }, [location.key, refreshKey]);
@@ -40,10 +67,14 @@ export default function DashboardPage() {
   const effectiveStatus = String(
     location.state?.verificationStatus || verification.status || "approved",
   ).toLowerCase();
+  const isBanned =
+    effectiveStatus === "banned" || effectiveStatus === "blocked";
   const isLimitedAccess =
-    effectiveStatus === "deferred" || effectiveStatus === "rejected";
+    !isBanned &&
+    (effectiveStatus === "deferred" || effectiveStatus === "rejected");
   const isWaitingApproval =
-    effectiveStatus === "pending" || Boolean(location.state?.justSubmittedNow);
+    !isBanned &&
+    (effectiveStatus === "pending" || Boolean(location.state?.justSubmittedNow));
 
   useEffect(() => {
     let cancelled = false;
@@ -54,8 +85,14 @@ export default function DashboardPage() {
         sellerApi.reports(),
         sellerApi.orders(),
         sellerApi.products({ page_size: 50 }),
+        fetch(DASHBOARD_ENDPOINT, {
+          credentials: "include",
+          headers: readAuthHeader(),
+        })
+          .then((r) => r.json().catch(() => null))
+          .catch(() => null),
       ])
-        .then(([reports, orderResponse, productResponse]) => {
+        .then(([reports, orderResponse, productResponse, dashExtra]) => {
           if (cancelled) return;
           const reportData = reports?.data || {};
           const orders = Array.isArray(orderResponse?.data?.items)
@@ -63,11 +100,24 @@ export default function DashboardPage() {
             : [];
           const products = Array.isArray(productResponse?.data?.items)
             ? productResponse.data.items
-            : [];
+            : Array.isArray(dashExtra?.data?.products)
+              ? dashExtra.data.products
+              : [];
+
+          if (Array.isArray(dashExtra?.data?.products)) {
+            setProductsList(dashExtra.data.products);
+          } else if (Array.isArray(productResponse?.data?.items)) {
+            setProductsList(productResponse.data.items);
+          }
+
+          if (Array.isArray(dashExtra?.data?.price_history)) {
+            setPriceHistory(dashExtra.data.price_history);
+          }
+
           const lowStock = products.filter(
             (product) =>
               Number(product.quantity ?? 0) <=
-              Number(product.reorderLevel ?? 5),
+              Number(product.reorderLevel ?? product.threshold ?? 5),
           );
 
           const pendingCount = orders.filter(
@@ -120,7 +170,7 @@ export default function DashboardPage() {
 
                 let actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`;
                 if (canDecide) {
-                  const disabledAttr = isLimitedAccess ? " disabled" : "";
+                  const disabledAttr = isLimitedAccess || isBanned ? " disabled" : "";
                   actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve"${disabledAttr} style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject"${disabledAttr} style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
                 } else if (
                   ["cancelled", "canceled", "rejected"].includes(st)
@@ -157,6 +207,13 @@ export default function DashboardPage() {
       const btn = event.target.closest("button[data-decision]");
       if (!btn || !bodyEl?.contains(btn)) return;
 
+      if (isBanned) {
+        setPushBanner(
+          "Account blocked/banned: Non-cooperative or unresponsive sellers cannot process orders.",
+        );
+        return;
+      }
+
       if (isLimitedAccess) {
         setPushBanner(
           "Limited access: Click Submit now to complete business verification and wait for admin approval.",
@@ -165,7 +222,7 @@ export default function DashboardPage() {
       }
 
       const orderNo = btn.dataset.orderId;
-      const decision = btn.dataset.decision; // "approve" | "reject"
+      const decision = btn.dataset.decision;
       const isApprove = decision === "approve";
       const rowButtons =
         btn.parentElement?.querySelectorAll("button[data-decision]") || [btn];
@@ -177,37 +234,20 @@ export default function DashboardPage() {
       setPushBanner("");
 
       try {
-        const endpoint = "/backend-php/Seller/seller_dashboard.php";
-        const headers = {};
-        let authToken = "";
-        try {
-          authToken =
-            localStorage.getItem("mithi_auth_token") ||
-            localStorage.getItem("mithi_token") ||
-            localStorage.getItem("token") ||
-            "";
-          if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        } catch {
-          /* ignore storage access errors */
-        }
-
-        const requestPayload = {
-          action: isApprove ? "approve_order" : "reject_order",
-          order_no: orderNo,
-          note: isApprove
-            ? "Seller approved order and sent to deliveries"
-            : "Seller marked order as not approved",
-          ...(authToken ? { auth_token: authToken } : {}),
-        };
-
-        const res = await fetch(endpoint, {
+        const res = await fetch(DASHBOARD_ENDPOINT, {
           method: "POST",
           credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            ...headers,
+            ...readAuthHeader(),
           },
-          body: JSON.stringify(requestPayload),
+          body: JSON.stringify({
+            action: isApprove ? "approve_order" : "reject_order",
+            order_no: orderNo,
+            note: isApprove
+              ? "Seller approved order and sent to deliveries"
+              : "Seller marked order as not approved",
+          }),
         });
 
         const rawText = await res.text();
@@ -260,7 +300,7 @@ export default function DashboardPage() {
       cancelled = true;
       bodyEl?.removeEventListener("click", onTableClick);
     };
-  }, [isLimitedAccess]);
+  }, [isLimitedAccess, isBanned]);
 
   useEffect(() => {
     if (refreshKey > 0) {
@@ -275,12 +315,68 @@ export default function DashboardPage() {
     return () => clearInterval(pollTimer);
   }, []);
 
+  const handleSaveProduct = async (e) => {
+    e.preventDefault();
+    if (isBanned) {
+      setPushBanner("Account is blocked/banned from managing products.");
+      return;
+    }
+    if (!prodForm.name.trim() || prodForm.price === "") {
+      setPushBanner("Enter product name and price.");
+      return;
+    }
+    setSavingProduct(true);
+    setPushBanner("");
+    try {
+      const res = await fetch(DASHBOARD_ENDPOINT, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...readAuthHeader(),
+        },
+        body: JSON.stringify({
+          action: "save_product",
+          product_id: editingProductId || undefined,
+          name: prodForm.name.trim(),
+          price: Number(prodForm.price),
+          quantity: Number(prodForm.quantity || 0),
+          status: prodForm.status,
+          reason: prodForm.reason.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || `Could not save product (HTTP ${res.status})`);
+      }
+      setPushBanner(json.message || "Product saved.");
+      setEditingProductId(null);
+      setProdForm({ name: "", price: "", quantity: "10", status: "active", reason: "" });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setPushBanner(err.message || "Failed to save product.");
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const startEditProduct = (p) => {
+    setEditingProductId(p.id);
+    setProdForm({
+      name: String(p.name || ""),
+      price: String(p.price ?? ""),
+      quantity: String(p.quantity ?? 0),
+      status: String(p.status || "active"),
+      reason: "",
+    });
+  };
+
   return (
     <SellerShell>
       <section className="page-banner">
         <div>
           <h1>Kamusta, Sis</h1>
-          <p>A little overview of your shop today.</p>
+          <p>Overview of your shop, products, price history, and orders.</p>
         </div>
         <Link
           to="/home"
@@ -291,6 +387,23 @@ export default function DashboardPage() {
         </Link>
         <span data-banner-mark></span>
       </section>
+
+      {isBanned && (
+        <section
+          className="panel"
+          role="alert"
+          style={{
+            marginBottom: 16,
+            borderLeft: "4px solid #dc2626",
+          }}
+        >
+          <strong>Account Blocked / Banned</strong>
+          <p className="panel-desc" style={{ marginTop: 4 }}>
+            {verification.message ||
+              "Your seller account has been blocked/banned for being unresponsive or non-cooperative. Active listings are hidden."}
+          </p>
+        </section>
+      )}
 
       {isLimitedAccess && (
         <section
@@ -311,7 +424,7 @@ export default function DashboardPage() {
             <strong>Limited Access</strong>
             <p className="panel-desc" style={{ marginTop: 4 }}>
               {verification.message ||
-                "You selected Submit Later. Your access to seller actions is limited until you submit your business information and an admin approves it."}
+                "You selected Submit Later. Complete business verification and keep response times prompt to avoid account restrictions."}
             </p>
           </div>
           <Link to="/seller/onboarding/business" className="btn-pill">
@@ -332,14 +445,13 @@ export default function DashboardPage() {
         >
           <strong>Waiting for admin approval</strong>
           <p className="panel-desc" style={{ marginTop: 4 }}>
-            Your business information has been submitted and is waiting for
-            admin approval. Full access to all seller features will unlock once
-            approved.
+            Your business information and documents are under admin review.
           </p>
         </section>
       )}
 
       <div className="stats-grid" id="stats" ref={statsRef}></div>
+
       <div className="dash-grid">
         <section className="panel flex-col">
           <h2>Recent Order</h2>
@@ -380,6 +492,7 @@ export default function DashboardPage() {
             View all orders
           </a>
         </section>
+
         <div className="dash-side">
           <section className="panel">
             <h2>Stock Alert</h2>
@@ -387,13 +500,161 @@ export default function DashboardPage() {
             <ul className="stock-list" id="stock-list" ref={stockListRef}></ul>
           </section>
           <section className="promo">
-            <h2>Your next great day starts here.</h2>
+            <h2>Responsive sellers grow faster.</h2>
             <p>
-              Keep your products up to date so shoppers can find their next
-              favorite.
+              Keep stock accurate, update prices transparently, and respond
+              promptly to orders and policy checks.
             </p>
           </section>
         </div>
+      </div>
+
+      {/* Product Management & Price History */}
+      <div className="dash-grid" style={{ marginTop: 20 }}>
+        <section className="panel">
+          <h2>Product management</h2>
+          <p className="panel-desc">
+            Add or update products and stock. Price changes automatically log to
+            Price History.
+          </p>
+          <form onSubmit={handleSaveProduct} style={{ display: "grid", gap: 10, marginTop: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <input
+                className="control"
+                type="text"
+                placeholder="Product name"
+                value={prodForm.name}
+                onChange={(e) => setProdForm((p) => ({ ...p, name: e.target.value }))}
+              />
+              <input
+                className="control"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Price (₱)"
+                value={prodForm.price}
+                onChange={(e) => setProdForm((p) => ({ ...p, price: e.target.value }))}
+              />
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <input
+                className="control"
+                type="number"
+                min="0"
+                placeholder="Stock quantity"
+                value={prodForm.quantity}
+                onChange={(e) => setProdForm((p) => ({ ...p, quantity: e.target.value }))}
+              />
+              <select
+                className="control"
+                value={prodForm.status}
+                onChange={(e) => setProdForm((p) => ({ ...p, status: e.target.value }))}
+              >
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+            <input
+              className="control"
+              type="text"
+              placeholder="Price change note / reason (optional)"
+              value={prodForm.reason}
+              onChange={(e) => setProdForm((p) => ({ ...p, reason: e.target.value }))}
+            />
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="submit" className="btn-primary" disabled={savingProduct || isBanned}>
+                {savingProduct
+                  ? "Saving…"
+                  : editingProductId
+                    ? "Update Product"
+                    : "Add Product"}
+              </button>
+              {editingProductId && (
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => {
+                    setEditingProductId(null);
+                    setProdForm({ name: "", price: "", quantity: "10", status: "active", reason: "" });
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="table-scroll mt-20">
+            <table className="data-table compact">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Price</th>
+                  <th>Stock</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {productsList.slice(0, 8).map((p) => (
+                  <tr key={p.id}>
+                    <td><strong>{p.name}</strong></td>
+                    <td>{peso(Number(p.price ?? 0))}</td>
+                    <td>{Number(p.quantity ?? 0)}</td>
+                    <td>{p.status || "active"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="edit-btn"
+                        disabled={isBanned}
+                        onClick={() => startEditProduct(p)}
+                      >
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="panel">
+          <h2>Price history</h2>
+          <p className="panel-desc">
+            Audit trail of previous and current product prices.
+          </p>
+          <div className="table-scroll mt-20">
+            <table className="data-table compact">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Old Price</th>
+                  <th>New Price</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {priceHistory.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ color: "var(--muted-foreground)" }}>
+                      No price changes recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  priceHistory.slice(0, 10).map((row) => (
+                    <tr key={row.id}>
+                      <td><strong>{row.product_name || `#${row.product_id}`}</strong></td>
+                      <td>{peso(Number(row.old_price ?? 0))}</td>
+                      <td><strong>{peso(Number(row.new_price ?? 0))}</strong></td>
+                      <td>{row.reason || "Price update"}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
     </SellerShell>
   );

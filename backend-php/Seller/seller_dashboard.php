@@ -38,6 +38,82 @@ function dashRespond(int $status, array $body): never
     exit;
 }
 
+function dashTableExists(PDO $db, string $table): bool
+{
+    try {
+        $stmt = $db->prepare('SHOW TABLES LIKE :table_name');
+        $stmt->execute(['table_name' => $table]);
+        return $stmt->fetchColumn() !== false;
+    } catch (Throwable) {
+        return false;
+    }
+}
+
+function dashTableColumns(PDO $db, string $table): array
+{
+    if (!dashTableExists($db, $table)) {
+        return [];
+    }
+    return $db->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN);
+}
+
+function dashAssertSellerNotBanned(PDO $db, int $userId): void
+{
+    $cols = dashTableColumns($db, 'users');
+    $select = ['id', 'status'];
+    if (in_array('is_blocked', $cols, true)) {
+        $select[] = 'is_blocked';
+    }
+    if (in_array('blocked_reason', $cols, true)) {
+        $select[] = 'blocked_reason';
+    }
+    $stmt = $db->prepare('SELECT ' . implode(', ', $select) . ' FROM `users` WHERE `id` = :id LIMIT 1');
+    $stmt->execute(['id' => $userId]);
+    $u = $stmt->fetch();
+    if (!$u) {
+        return;
+    }
+    $blocked = (int) ($u['is_blocked'] ?? 0) === 1
+        || in_array(strtolower(trim((string) ($u['status'] ?? 'active'))), ['banned', 'blocked', 'suspended'], true);
+    if ($blocked) {
+        $reason = trim((string) ($u['blocked_reason'] ?? ''));
+        $msg = 'Account blocked/banned for unresponsive or non-cooperative behavior.';
+        if ($reason !== '') {
+            $msg .= ' Reason: ' . $reason;
+        }
+        dashRespond(403, ['success' => false, 'message' => $msg]);
+    }
+}
+
+function dashRecordPriceHistory(
+    PDO $db,
+    int $productId,
+    int $storeId,
+    float $oldPrice,
+    float $newPrice,
+    int $userId,
+    ?string $reason = null
+): void {
+    if (!dashTableExists($db, 'product_price_history')) {
+        return;
+    }
+    if (abs($oldPrice - $newPrice) < 0.005) {
+        return;
+    }
+    $stmt = $db->prepare(
+        'INSERT INTO `product_price_history` (`product_id`, `store_id`, `old_price`, `new_price`, `changed_by`, `reason`)
+         VALUES (:product_id, :store_id, :old_price, :new_price, :changed_by, :reason)'
+    );
+    $stmt->execute([
+        'product_id' => $productId,
+        'store_id'   => $storeId,
+        'old_price'  => round($oldPrice, 2),
+        'new_price'  => round($newPrice, 2),
+        'changed_by' => $userId,
+        'reason'     => ($reason !== null && trim($reason) !== '') ? substr(trim($reason), 0, 255) : 'Seller price update',
+    ]);
+}
+
 function dashNextId(PDO $db, string $table): int
 {
     $stmt = $db->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
@@ -97,7 +173,7 @@ function dashUpsertDelivery(
         $resolvedTracking = dashGenerateTrackingNo();
     }
 
-    $delCols = $db->query('SHOW COLUMNS FROM deliveries')->fetchAll(PDO::FETCH_COLUMN);
+    $delCols = dashTableColumns($db, 'deliveries');
     $hasUpdatedAt = in_array('updated_at', $delCols, true);
 
     if ($existingId > 0) {
@@ -161,12 +237,11 @@ function dashUpsertDelivery(
 
 function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): void
 {
-    $tableCheck = $db->query("SHOW TABLES LIKE 'order_status_history'")->fetchColumn();
-    if ($tableCheck === false) {
+    if (!dashTableExists($db, 'order_status_history')) {
         return;
     }
 
-    $cols = $db->query('SHOW COLUMNS FROM order_status_history')->fetchAll(PDO::FETCH_COLUMN);
+    $cols = dashTableColumns($db, 'order_status_history');
     $hasId = in_array('id', $cols, true);
     $noteCol = in_array('note', $cols, true) ? 'note' : (in_array('notes', $cols, true) ? 'notes' : null);
     $hasCreatedAt = in_array('created_at', $cols, true);
@@ -229,19 +304,15 @@ if ($userId === false || $userId === null || $userId <= 0) {
 
 if ($method === 'POST') {
     $input = $requestBody;
-
     $action = trim((string) ($input['action'] ?? $_GET['action'] ?? ''));
-    $orderRef = trim((string) ($input['order_no'] ?? $input['order_id'] ?? ''));
 
     if ($action === '') {
         dashRespond(400, ['success' => false, 'message' => 'Action is required.']);
     }
-    if ($orderRef === '') {
-        dashRespond(422, ['success' => false, 'message' => 'Order number or ID is required.']);
-    }
 
     try {
         $db = Database::connect();
+        dashAssertSellerNotBanned($db, $userId);
 
         $storeStmt = $db->prepare(
             'SELECT id FROM stores WHERE owner_id = :owner_id ORDER BY id ASC LIMIT 1'
@@ -250,6 +321,110 @@ if ($method === 'POST') {
         $storeId = (int) $storeStmt->fetchColumn();
         if ($storeId <= 0) {
             dashRespond(403, ['success' => false, 'message' => 'Seller store not found.']);
+        }
+
+        if ($action === 'save_product') {
+            $productId = filter_var($input['product_id'] ?? $input['id'] ?? null, FILTER_VALIDATE_INT) ?: 0;
+            $name = trim((string) ($input['name'] ?? ''));
+            $price = isset($input['price']) && is_numeric($input['price']) ? (float) $input['price'] : -1.0;
+            $stock = isset($input['quantity']) && is_numeric($input['quantity']) ? max(0, (int) $input['quantity']) : 0;
+            $status = in_array(strtolower(trim((string) ($input['status'] ?? 'active'))), ['active', 'inactive'], true)
+                ? strtolower(trim((string) ($input['status'] ?? 'active')))
+                : 'active';
+            $reason = isset($input['reason']) ? trim((string) $input['reason']) : null;
+
+            if ($name === '' || $price < 0) {
+                dashRespond(422, ['success' => false, 'message' => 'Product name and valid price are required.']);
+            }
+
+            $prodCols = dashTableColumns($db, 'products');
+            $priceCol = in_array('price', $prodCols, true) ? 'price' : (in_array('unit_price', $prodCols, true) ? 'unit_price' : 'price');
+
+            $db->beginTransaction();
+            if ($productId > 0) {
+                $existingStmt = $db->prepare("SELECT id, `{$priceCol}` AS current_price FROM products WHERE id = :id AND store_id = :store_id LIMIT 1");
+                $existingStmt->execute(['id' => $productId, 'store_id' => $storeId]);
+                $existing = $existingStmt->fetch();
+                if (!$existing) {
+                    $db->rollBack();
+                    dashRespond(404, ['success' => false, 'message' => 'Product not found in your store.']);
+                }
+                $oldPrice = (float) ($existing['current_price'] ?? 0.0);
+
+                $sets = ['name = :name', "`{$priceCol}` = :price"];
+                $params = ['name' => $name, 'price' => round($price, 2), 'id' => $productId, 'store_id' => $storeId];
+                if (in_array('status', $prodCols, true)) {
+                    $sets[] = 'status = :status';
+                    $params['status'] = $status;
+                }
+                if (in_array('updated_at', $prodCols, true)) {
+                    $sets[] = 'updated_at = NOW()';
+                }
+                $db->prepare('UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = :id AND store_id = :store_id')
+                    ->execute($params);
+
+                dashRecordPriceHistory($db, $productId, $storeId, $oldPrice, $price, $userId, $reason);
+            } else {
+                $nextProdId = dashNextId($db, 'products');
+                $cols = ['id', 'store_id', 'name', $priceCol];
+                $vals = [':id', ':store_id', ':name', ':price'];
+                $params = [
+                    'id'       => $nextProdId,
+                    'store_id' => $storeId,
+                    'name'     => $name,
+                    'price'    => round($price, 2),
+                ];
+                if (in_array('status', $prodCols, true)) {
+                    $cols[] = 'status';
+                    $vals[] = ':status';
+                    $params['status'] = $status;
+                }
+                if (in_array('created_at', $prodCols, true)) {
+                    $cols[] = 'created_at';
+                    $vals[] = 'NOW()';
+                }
+                $db->prepare('INSERT INTO products (' . implode(', ', $cols) . ') VALUES (' . implode(', ', $vals) . ')')
+                    ->execute($params);
+                $productId = $nextProdId;
+                dashRecordPriceHistory($db, $productId, $storeId, 0.0, $price, $userId, $reason ?? 'Initial listing price');
+            }
+
+            if (dashTableExists($db, 'inventory')) {
+                $invCols = dashTableColumns($db, 'inventory');
+                $invCheck = $db->prepare('SELECT id FROM inventory WHERE product_id = :pid LIMIT 1');
+                $invCheck->execute(['pid' => $productId]);
+                if ($invCheck->fetchColumn() !== false) {
+                    $updSql = in_array('updated_at', $invCols, true)
+                        ? 'UPDATE inventory SET quantity = :qty, updated_at = NOW() WHERE product_id = :pid'
+                        : 'UPDATE inventory SET quantity = :qty WHERE product_id = :pid';
+                    $db->prepare($updSql)->execute(['qty' => $stock, 'pid' => $productId]);
+                } else {
+                    $insCols = ['product_id', 'quantity'];
+                    $insVals = [':pid', ':qty'];
+                    if (in_array('id', $invCols, true)) {
+                        array_unshift($insCols, 'id');
+                        array_unshift($insVals, ':id');
+                    }
+                    $invParams = ['pid' => $productId, 'qty' => $stock];
+                    if (in_array('id', $invCols, true)) {
+                        $invParams['id'] = dashNextId($db, 'inventory');
+                    }
+                    $db->prepare('INSERT INTO inventory (' . implode(', ', $insCols) . ') VALUES (' . implode(', ', $insVals) . ')')
+                        ->execute($invParams);
+                }
+            }
+
+            $db->commit();
+            dashRespond(200, [
+                'success' => true,
+                'message' => 'Product saved and price history updated.',
+                'data'    => ['product_id' => $productId, 'name' => $name, 'price' => round($price, 2), 'quantity' => $stock, 'status' => $status],
+            ]);
+        }
+
+        $orderRef = trim((string) ($input['order_no'] ?? $input['order_id'] ?? ''));
+        if ($orderRef === '') {
+            dashRespond(422, ['success' => false, 'message' => 'Order number or ID is required.']);
         }
 
         $orderStmt = $db->prepare("
@@ -278,7 +453,7 @@ if ($method === 'POST') {
         $trackingInput = isset($input['tracking_no']) && trim((string) $input['tracking_no']) !== ''
             ? trim((string) $input['tracking_no'])
             : null;
-        $orderCols = $db->query('SHOW COLUMNS FROM orders')->fetchAll(PDO::FETCH_COLUMN);
+        $orderCols = dashTableColumns($db, 'orders');
         $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
 
         if ($action === 'approve_order') {
@@ -407,6 +582,7 @@ if ($method !== 'GET') {
 
 try {
     $db = Database::connect();
+    dashAssertSellerNotBanned($db, $userId);
 
     $storeStmt = $db->prepare(
         'SELECT id, name, description, region, logo_url, status FROM stores WHERE owner_id = :id ORDER BY id ASC LIMIT 1'
@@ -424,14 +600,78 @@ try {
                 'revenue' => 0.0,
                 'low_stock' => [],
                 'recent_orders' => [],
+                'products' => [],
+                'price_history' => [],
             ],
         ]);
     }
     $storeId = (int) $store['id'];
 
+    $getAction = trim((string) ($_GET['action'] ?? ''));
+    if ($getAction === 'price_history') {
+        $pid = filter_var($_GET['product_id'] ?? null, FILTER_VALIDATE_INT) ?: 0;
+        if (!dashTableExists($db, 'product_price_history')) {
+            dashRespond(200, ['success' => true, 'data' => []]);
+        }
+        if ($pid > 0) {
+            $hStmt = $db->prepare(
+                'SELECT h.*, p.name AS product_name
+                 FROM `product_price_history` h
+                 LEFT JOIN `products` p ON p.id = h.product_id
+                 WHERE h.store_id = :store_id AND h.product_id = :pid
+                 ORDER BY h.changed_at DESC, h.id DESC
+                 LIMIT 50'
+            );
+            $hStmt->execute(['store_id' => $storeId, 'pid' => $pid]);
+        } else {
+            $hStmt = $db->prepare(
+                'SELECT h.*, p.name AS product_name
+                 FROM `product_price_history` h
+                 LEFT JOIN `products` p ON p.id = h.product_id
+                 WHERE h.store_id = :store_id
+                 ORDER BY h.changed_at DESC, h.id DESC
+                 LIMIT 50'
+            );
+            $hStmt->execute(['store_id' => $storeId]);
+        }
+        dashRespond(200, ['success' => true, 'data' => $hStmt->fetchAll()]);
+    }
+
     $productStmt = $db->prepare("SELECT COUNT(*) FROM products WHERE store_id = :s AND status <> 'inactive'");
     $productStmt->execute(['s' => $storeId]);
     $productCount = (int) $productStmt->fetchColumn();
+
+    $prodCols = dashTableColumns($db, 'products');
+    $priceCol = in_array('price', $prodCols, true) ? 'price' : (in_array('unit_price', $prodCols, true) ? 'unit_price' : 'price');
+    $hasInv = dashTableExists($db, 'inventory');
+
+    $prodSql = $hasInv
+        ? "SELECT p.id, p.name, p.`{$priceCol}` AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ",
+                  COALESCE(SUM(i.quantity), 0) AS quantity
+           FROM products p
+           LEFT JOIN inventory i ON i.product_id = p.id
+           WHERE p.store_id = :s
+           GROUP BY p.id, p.name, p.`{$priceCol}`" . (in_array('status', $prodCols, true) ? ', p.status' : '') . "
+           ORDER BY p.id DESC LIMIT 50"
+        : "SELECT p.id, p.name, p.`{$priceCol}` AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ", 0 AS quantity
+           FROM products p WHERE p.store_id = :s ORDER BY p.id DESC LIMIT 50";
+    $prodListStmt = $db->prepare($prodSql);
+    $prodListStmt->execute(['s' => $storeId]);
+    $productsList = $prodListStmt->fetchAll();
+
+    $priceHistory = [];
+    if (dashTableExists($db, 'product_price_history')) {
+        $phStmt = $db->prepare(
+            'SELECT h.id, h.product_id, p.name AS product_name, h.old_price, h.new_price, h.reason, h.changed_at
+             FROM `product_price_history` h
+             LEFT JOIN `products` p ON p.id = h.product_id
+             WHERE h.store_id = :store_id
+             ORDER BY h.changed_at DESC, h.id DESC
+             LIMIT 25'
+        );
+        $phStmt->execute(['store_id' => $storeId]);
+        $priceHistory = $phStmt->fetchAll();
+    }
 
     $orderScope = "
         FROM orders o
@@ -473,27 +713,29 @@ try {
         ];
     }
 
-    $lowStmt = $db->prepare(
-        "SELECT p.id, p.name,
-                COALESCE(SUM(i.quantity), 0) AS quantity,
-                COALESCE(MAX(i.low_stock_threshold), 5) AS threshold
-         FROM products p
-         LEFT JOIN inventory i ON i.product_id = p.id
-         WHERE p.store_id = :s AND p.status = 'active'
-         GROUP BY p.id, p.name
-         HAVING COALESCE(SUM(i.quantity), 0) <= COALESCE(MAX(i.low_stock_threshold), 5)
-         ORDER BY quantity ASC
-         LIMIT 5"
-    );
-    $lowStmt->execute(['s' => $storeId]);
     $low = [];
-    foreach ($lowStmt->fetchAll() as $row) {
-        $low[] = [
-            'product_id' => (int) $row['id'],
-            'name'       => $row['name'],
-            'quantity'   => (int) $row['quantity'],
-            'threshold'  => (int) $row['threshold'],
-        ];
+    if ($hasInv) {
+        $lowStmt = $db->prepare(
+            "SELECT p.id, p.name,
+                    COALESCE(SUM(i.quantity), 0) AS quantity,
+                    COALESCE(MAX(i.low_stock_threshold), 5) AS threshold
+             FROM products p
+             LEFT JOIN inventory i ON i.product_id = p.id
+             WHERE p.store_id = :s AND p.status = 'active'
+             GROUP BY p.id, p.name
+             HAVING COALESCE(SUM(i.quantity), 0) <= COALESCE(MAX(i.low_stock_threshold), 5)
+             ORDER BY quantity ASC
+             LIMIT 5"
+        );
+        $lowStmt->execute(['s' => $storeId]);
+        foreach ($lowStmt->fetchAll() as $row) {
+            $low[] = [
+                'product_id' => (int) $row['id'],
+                'name'       => $row['name'],
+                'quantity'   => (int) $row['quantity'],
+                'threshold'  => (int) $row['threshold'],
+            ];
+        }
     }
 
     dashRespond(200, [
@@ -513,6 +755,8 @@ try {
             'revenue'        => (float) $totals['revenue'],
             'low_stock'      => $low,
             'recent_orders'  => $recent,
+            'products'       => $productsList,
+            'price_history'  => $priceHistory,
         ],
     ]);
 } catch (Throwable $error) {

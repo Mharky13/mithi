@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import OnboardingShell from "../components/OnboardingShell";
 import Icon from "../components/Icon";
@@ -34,12 +34,16 @@ const ID_TYPES = [
   "Postal ID",
 ];
 const SUFFIXES = ["Jr.", "Sr.", "II", "III", "IV"];
+const MAP_PRESETS = [
+  { label: "Angeles City, Pampanga", lat: 15.145, lng: 120.5887 },
+  { label: "San Fernando, Pampanga", lat: 15.0285, lng: 120.6898 },
+  { label: "Metro Manila", lat: 14.5995, lng: 120.9842 },
+  { label: "Cebu City", lat: 10.3157, lng: 123.8854 },
+];
 const GROUPS = [
   {
     label: "Entity details",
     keys: [
-      "firstName",
-      "lastName",
       "businessName",
       "region",
       "province",
@@ -50,12 +54,7 @@ const GROUPS = [
     ],
   },
   { label: "Documents", keys: ["docType", "idType", "primaryDoc", "idFront"] },
-  {
-    label: "Contact verification",
-    keys: ["email", "phone", "emailOtp", "phoneOtp"],
-  },
-  { label: "Tax details", keys: ["tin", "birCert"] },
-  { label: "Submission", keys: ["businessSubmission"] },
+  { label: "Contact & tax", keys: ["email", "phone", "tin"] },
   { label: "Agreement", keys: ["agree"] },
 ];
 const UPLOAD_IDS = ["primaryDoc", "idFront", "birCert", "birSeal"];
@@ -126,6 +125,50 @@ export default function BusinessInfoPage() {
   const uploadsRef = useRef({});
   const submittedRef = useRef(false);
 
+  const [coords, setCoords] = useState({ lat: 15.145, lng: 120.5887 });
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+
+  const [branches, setBranches] = useState([]);
+  const branchesRef = useRef(branches);
+  branchesRef.current = branches;
+
+  const [newBranch, setNewBranch] = useState({
+    branch_name: "",
+    street_address: "",
+  });
+
+  const handleAddBranch = () => {
+    const name = newBranch.branch_name.trim();
+    const street = newBranch.street_address.trim();
+    if (!name && !street) return;
+    setBranches((prev) => [
+      ...prev,
+      {
+        branch_name: name || `Branch #${prev.length + 1}`,
+        street_address: street || ($("address")?.value || "").trim(),
+        latitude: coordsRef.current.lat,
+        longitude: coordsRef.current.lng,
+      },
+    ]);
+    setNewBranch({ branch_name: "", street_address: "" });
+  };
+
+  const handleRemoveBranch = (idx) => {
+    setBranches((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleMapClick = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const xRatio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const yRatio = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    // Philippines bounding box approximation for quick visual pin picking
+    const lng = Number((119.5 + xRatio * 6.5).toFixed(6));
+    const lat = Number((18.5 - yRatio * 13.0).toFixed(6));
+    setCoords({ lat, lng });
+  };
+
   useEffect(() => {
     const form = formRef.current;
     const banner = bannerRef.current;
@@ -152,54 +195,41 @@ export default function BusinessInfoPage() {
 
     bindPhone($("phone"));
     bindDigits($("zip"), 4);
-    bindDigits($("emailOtp"), 6);
-    bindDigits($("phoneOtp"), 6);
     const tinEl = $("tin");
-    if (tinEl)
+    if (tinEl) {
       tinEl.addEventListener("input", (e) => {
         e.target.value = formatTin(e.target.value);
       });
+    }
 
     const validate = () => {
       const e = {};
-      const isDeferred = later();
-      if (isDeferred) return e;
+      if (later()) return e;
 
-      const firstName = ($("firstName")?.value || "").trim();
-      const lastName = ($("lastName")?.value || "").trim();
       const businessName = ($("businessName")?.value || "").trim();
-      const region = ($("region")?.value || "").trim();
-      const province = ($("province")?.value || "").trim();
-      const city = ($("city")?.value || "").trim();
-      const barangay = ($("barangay")?.value || "").trim();
       const address = ($("address")?.value || "").trim();
-      const zip = ($("zip")?.value || "").trim();
       const docType = ($("docType")?.value || "").trim();
       const idType = ($("idType")?.value || "").trim();
       const email = ($("email")?.value || "").trim();
       const phone = ($("phone")?.value || "").trim();
       const tin = ($("tin")?.value || "").trim();
 
-      if (!firstName) e.firstName = "Enter your first name.";
-      if (!lastName) e.lastName = "Enter your last name.";
       if (!businessName) e.businessName = "Enter your business or trade name.";
-      if (!region) e.region = "Select a region.";
-      if (!province) e.province = "Select a province.";
-      if (!city) e.city = "Select a municipality or city.";
-      if (!barangay) e.barangay = "Select a barangay.";
-      if (!address) e.address = "Enter your registered address.";
-      if (!zip) e.zip = "Enter your zip code.";
-      if (!docType) e.docType = "Select a primary business document type.";
+      if (!address) e.address = "Enter your registered business address.";
+      if (!docType) e.docType = "Select a business document type.";
       if (!idType) e.idType = "Select a government ID type.";
-      if (!$("primaryDoc")?.files?.length)
-        e.primaryDoc = "Upload your primary business document.";
-      if (!$("idFront")?.files?.length)
-        e.idFront = "Upload the front of your government ID.";
+      if (!$("primaryDoc")?.files?.length) {
+        e.primaryDoc = "Upload your business document for verification.";
+      }
+      if (!$("idFront")?.files?.length) {
+        e.idFront = "Upload your government ID for verification.";
+      }
       if (!email) e.email = "Enter your business email.";
       if (!phone) e.phone = "Enter your business phone number.";
       if (!tin) e.tin = "Enter your TIN.";
-      if (!agree?.checked)
-        e.agree = "Confirm the details and accept the terms to submit.";
+      if (!agree?.checked) {
+        e.agree = "Confirm your details and policy agreement to submit.";
+      }
 
       return e;
     };
@@ -266,16 +296,18 @@ export default function BusinessInfoPage() {
           showBanner(
             banner,
             `Review ${count} item${count === 1 ? "" : "s"} before submitting`,
-            `<p>Complete the highlighted fields, uploads and agreement below.</p><p class="banner-breakdown">${escapeHtml(breakdown)}</p>`,
+            `<p>Complete the highlighted fields, uploads and policy agreement below.</p><p class="banner-breakdown">${escapeHtml(breakdown)}</p>`,
           );
         }
-        if (footerNote)
+        if (footerNote) {
           footerNote.textContent =
             "Resolve the highlighted items before submitting.";
+        }
       } else {
         if (banner) banner.hidden = true;
-        if (footerNote)
+        if (footerNote) {
           footerNote.textContent = "Review your information before you submit.";
+        }
       }
       return errors;
     };
@@ -284,7 +316,7 @@ export default function BusinessInfoPage() {
       const regionEl = $("region");
       const provinceEl = $("province");
       const cityEl = $("city");
-      if (regionEl)
+      if (regionEl) {
         regionEl.addEventListener("change", () => {
           $("province").value = "";
           $("city").value = "";
@@ -292,14 +324,16 @@ export default function BusinessInfoPage() {
           syncLocation();
           if (submittedRef.current) render();
         });
-      if (provinceEl)
+      }
+      if (provinceEl) {
         provinceEl.addEventListener("change", () => {
           $("city").value = "";
           $("barangay").value = "";
           syncLocation();
           if (submittedRef.current) render();
         });
-      if (cityEl)
+      }
+      if (cityEl) {
         cityEl.addEventListener("change", () => {
           $("barangay").value = "";
           const c = getCity(
@@ -311,6 +345,7 @@ export default function BusinessInfoPage() {
           if (!$("zip")?.value && c) $("zip").value = c.postal;
           if (submittedRef.current) render();
         });
+      }
     };
     bindLocation();
 
@@ -369,23 +404,28 @@ export default function BusinessInfoPage() {
       formData.append("address", fullAddress);
       formData.append(
         "seller_type",
-        form?.querySelector('input[name="sellerType"]:checked')?.value || "",
+        form?.querySelector('input[name="sellerType"]:checked')?.value || "sole",
       );
+      formData.append("doc_type", ($("docType")?.value || "").trim());
+      formData.append("id_type", ($("idType")?.value || "").trim());
       formData.append("registered_name", registeredName);
       formData.append("region", ($("region")?.value || "").trim());
       formData.append("province", ($("province")?.value || "").trim());
       formData.append("municipality", ($("city")?.value || "").trim());
       formData.append("barangay", ($("barangay")?.value || "").trim());
       formData.append("zip_code", ($("zip")?.value || "").trim());
+      formData.append("latitude", String(coordsRef.current.lat));
+      formData.append("longitude", String(coordsRef.current.lng));
+      formData.append("branches", JSON.stringify(branchesRef.current));
       formData.append("business_email", ($("email")?.value || "").trim());
       formData.append("business_phone", ($("phone")?.value || "").trim());
       formData.append(
         "vat_status",
-        form?.querySelector('input[name="vat"]:checked')?.value || "",
+        form?.querySelector('input[name="vat"]:checked')?.value || "non-vat",
       );
       formData.append(
         "sworn_declaration",
-        form?.querySelector('input[name="sworn"]:checked')?.value || "",
+        form?.querySelector('input[name="sworn"]:checked')?.value || "no",
       );
 
       if (!choseLater) {
@@ -416,7 +456,7 @@ export default function BusinessInfoPage() {
         if (!res.ok || !data || !data.applicationId) {
           const fallbackMsg =
             data?.message ||
-            "Backend did not save the application. Check VITE_API_BASE_URL on Render so it points to your PHP backend service.";
+            "Backend did not save the application. Check VITE_API_BASE_URL on Render.";
           if (banner) {
             showBanner(
               banner,
@@ -437,50 +477,31 @@ export default function BusinessInfoPage() {
             ? data.hasSellerAccess
             : isTrialActive;
 
-        if (choseLater) {
-          saveVerificationState(
-            "deferred",
-            `3-day seller trial active (${trialDays} day${trialDays === 1 ? "" : "s"} left) while awaiting admin approval. Complete your business info anytime; if unapproved after 3 days, your account reverts to customer and your products are hidden.`,
-            {
-              applicationId: data.applicationId,
-              hasSellerAccess,
-              isTrialActive,
-              trialEndsAt,
-            },
-          );
-          navigate("/seller/dashboard", {
-            state: {
-              verificationStatus: "deferred",
-              isApprovedSeller: false,
-              hasSellerAccess,
-              isTrialActive,
-              trialEndsAt,
-              applicationId: data.applicationId,
-            },
-          });
-        } else {
-          saveVerificationState(
-            "pending",
-            `3-day seller trial active (${trialDays} day${trialDays === 1 ? "" : "s"} left) while awaiting admin approval. If unapproved after 3 days, your account reverts to customer and your products are hidden.`,
-            {
-              applicationId: data.applicationId,
-              hasSellerAccess,
-              isTrialActive,
-              trialEndsAt,
-            },
-          );
-          navigate("/seller/dashboard", {
-            state: {
-              verificationStatus: "pending",
-              isApprovedSeller: false,
-              hasSellerAccess,
-              isTrialActive,
-              trialEndsAt,
-              applicationId: data.applicationId,
-              justSubmittedNow: true,
-            },
-          });
-        }
+        const nextStatus = choseLater ? "deferred" : "pending";
+        saveVerificationState(
+          nextStatus,
+          `3-day seller trial active (${trialDays} day${trialDays === 1 ? "" : "s"} left) while documentation is verified by admin. Unresponsive or non-cooperative sellers may be blocked or banned.`,
+          {
+            applicationId: data.applicationId,
+            hasSellerAccess,
+            isTrialActive,
+            trialEndsAt,
+            branches: branchesRef.current,
+            coordinates: coordsRef.current,
+          },
+        );
+
+        navigate("/seller/dashboard", {
+          state: {
+            verificationStatus: nextStatus,
+            isApprovedSeller: false,
+            hasSellerAccess,
+            isTrialActive,
+            trialEndsAt,
+            applicationId: data.applicationId,
+            justSubmittedNow: !choseLater,
+          },
+        });
       } catch {
         if (banner) {
           showBanner(
@@ -520,11 +541,11 @@ export default function BusinessInfoPage() {
         <h1 className="page-title">Tell us about your business</h1>
         <div className="page-lead">
           <p>
-            Choose Submit Now or Submit Later to start a 3-day seller trial while
-            awaiting admin approval. If unapproved after 3 days, your account
-            reverts to customer and your products are hidden.
+            Streamlined seller onboarding with map location pin, extra store
+            branches, and document verification. Sellers must stay responsive and
+            cooperative—unresponsive accounts can be blocked or banned.
           </p>
-          <p className="required-note">* Required fields</p>
+          <p className="required-note">* Required for immediate verification</p>
         </div>
         <div className="form-stack">
           <div
@@ -541,16 +562,17 @@ export default function BusinessInfoPage() {
             </p>
             <div className="form-banner-body"></div>
           </div>
+
           <section
             className="section-card"
             aria-labelledby="submit-business-information-title"
           >
             <h2 id="submit-business-information-title">
-              Submit business information
+              Submission mode
             </h2>
             <p className="section-desc">
-              Choose when you’d like to provide your business registration
-              details.
+              Submit Now for document verification or Submit Later to start with
+              your 3-day seller trial right away.
             </p>
             <div className="section-body">
               <fieldset className="radio-group">
@@ -577,31 +599,24 @@ export default function BusinessInfoPage() {
                     <span className="radio-dot" aria-hidden="true"></span>
                     <span className="radio-label">Submit Later</span>
                   </label>
-                  <p className="radio-aside">
-                    Both options start a 3-day seller trial while awaiting admin
-                    approval. You can complete your details anytime.
-                  </p>
                 </div>
               </fieldset>
             </div>
           </section>
-          <div
-            className="form-stack flush"
-            id="business-details"
-            ref={detailsRef}
-          >
+
+          <div className="form-stack flush" id="business-details" ref={detailsRef}>
             <section
               className="section-card"
               aria-labelledby="entity-information-title"
             >
-              <h2 id="entity-information-title">Entity information</h2>
+              <h2 id="entity-information-title">Store &amp; location</h2>
               <p className="section-desc">
-                Use the details exactly as they appear on your registration
-                documents.
+                Enter your main store details, pick a map spot, and add extra
+                branches if your store has multiple locations.
               </p>
               <div className="section-body">
                 <fieldset className="radio-group">
-                  <legend>Seller type *</legend>
+                  <legend>Seller type</legend>
                   <div className="radio-options">
                     <label className="radio-card type-card">
                       <input
@@ -634,17 +649,15 @@ export default function BusinessInfoPage() {
                         value="opc"
                       />
                       <span className="radio-dot" aria-hidden="true"></span>
-                      <span className="radio-label">
-                        One Person Corporation
-                      </span>
+                      <span className="radio-label">One Person Corporation</span>
                     </label>
                   </div>
                 </fieldset>
-                <p className="sub-heading mt-6">Individual registered name</p>
-                <div className="form-grid g-sm-2 g-lg-4 mt-3">
+
+                <div className="form-grid g-sm-2 g-lg-4 mt-5">
                   <div className="field" data-field="firstName">
                     <label className="field-label" htmlFor="firstName">
-                      First name *
+                      Owner first name
                     </label>
                     <input
                       className="control"
@@ -652,13 +665,11 @@ export default function BusinessInfoPage() {
                       name="firstName"
                       type="text"
                       placeholder="First name"
-                      autoComplete="given-name"
                     />
-                    <p className="field-error" id="firstName-error" hidden></p>
                   </div>
                   <div className="field" data-field="lastName">
                     <label className="field-label" htmlFor="lastName">
-                      Last name *
+                      Owner last name
                     </label>
                     <input
                       className="control"
@@ -666,9 +677,7 @@ export default function BusinessInfoPage() {
                       name="lastName"
                       type="text"
                       placeholder="Last name"
-                      autoComplete="family-name"
                     />
-                    <p className="field-error" id="lastName-error" hidden></p>
                   </div>
                   <div className="field" data-field="middleName">
                     <label className="field-label" htmlFor="middleName">
@@ -680,7 +689,6 @@ export default function BusinessInfoPage() {
                       name="middleName"
                       type="text"
                       placeholder="Middle name"
-                      autoComplete="additional-name"
                     />
                   </div>
                   <div className="field" data-field="suffix">
@@ -693,34 +701,34 @@ export default function BusinessInfoPage() {
                     </div>
                   </div>
                 </div>
+
                 <div className="field mt-5" data-field="businessName">
                   <label className="field-label" htmlFor="businessName">
-                    Business name / Trade name *
+                    Store / Business name *
                   </label>
                   <input
                     className="control"
                     id="businessName"
                     name="businessName"
                     type="text"
-                    placeholder="Enter your registered business or trade name"
+                    placeholder="Enter your store or business name"
                   />
                   <p className="field-error" id="businessName-error" hidden></p>
                 </div>
-                <p className="sub-heading mt-7">General location</p>
-                <div className="form-grid g-sm-2 g-lg-4 mt-3">
+
+                <div className="form-grid g-sm-2 g-lg-4 mt-5">
                   <div className="field" data-field="region">
                     <label className="field-label" htmlFor="region">
-                      Region *
+                      Region
                     </label>
                     <div className="select-wrap">
                       <select className="control" id="region" name="region" />
                       <Icon name="chevron-down" />
                     </div>
-                    <p className="field-error" id="region-error" hidden></p>
                   </div>
                   <div className="field" data-field="province">
                     <label className="field-label" htmlFor="province">
-                      Province *
+                      Province
                     </label>
                     <div className="select-wrap">
                       <select
@@ -731,11 +739,10 @@ export default function BusinessInfoPage() {
                       />
                       <Icon name="chevron-down" />
                     </div>
-                    <p className="field-error" id="province-error" hidden></p>
                   </div>
                   <div className="field" data-field="city">
                     <label className="field-label" htmlFor="city">
-                      Municipality / City *
+                      Municipality / City
                     </label>
                     <div className="select-wrap">
                       <select
@@ -746,11 +753,10 @@ export default function BusinessInfoPage() {
                       />
                       <Icon name="chevron-down" />
                     </div>
-                    <p className="field-error" id="city-error" hidden></p>
                   </div>
                   <div className="field" data-field="barangay">
                     <label className="field-label" htmlFor="barangay">
-                      Barangay *
+                      Barangay
                     </label>
                     <div className="select-wrap">
                       <select
@@ -761,57 +767,168 @@ export default function BusinessInfoPage() {
                       />
                       <Icon name="chevron-down" />
                     </div>
-                    <p className="field-error" id="barangay-error" hidden></p>
                   </div>
                 </div>
+
                 <div className="form-grid g-lg-4 mt-5">
                   <div className="field lg-span-3" data-field="address">
                     <label className="field-label" htmlFor="address">
-                      Registered address *
+                      Main store / business address *
                     </label>
                     <input
                       className="control"
                       id="address"
                       name="address"
                       type="text"
-                      placeholder="Unit no., building, street, and subdivision"
-                      autoComplete="street-address"
+                      placeholder="Unit no., street, landmark"
                     />
                     <p className="field-error" id="address-error" hidden></p>
                   </div>
                   <div className="field" data-field="zip">
                     <label className="field-label" htmlFor="zip">
-                      Zip code *
+                      Zip code
                     </label>
                     <input
                       className="control"
                       id="zip"
                       name="zip"
                       type="text"
-                      placeholder="e.g. 1000"
+                      placeholder="e.g. 2009"
                       inputMode="numeric"
                       maxLength="4"
-                      autoComplete="postal-code"
                     />
-                    <p className="field-error" id="zip-error" hidden></p>
                   </div>
+                </div>
+
+                {/* Map Option for Easier Location Pinning */}
+                <div className="mt-6" style={{ padding: 14, borderRadius: 12, border: "1px solid var(--border, #e5e7eb)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                    <strong>Map pin selector</strong>
+                    <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+                      Lat: {coords.lat} · Lng: {coords.lng}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                    {MAP_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="btn-outline"
+                        style={{ padding: "6px 10px", fontSize: 12 }}
+                        onClick={() => setCoords({ lat: preset.lat, lng: preset.lng })}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Click map area to set store coordinates"
+                    onClick={handleMapClick}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") handleMapClick(e);
+                    }}
+                    style={{
+                      position: "relative",
+                      height: 150,
+                      borderRadius: 10,
+                      background: "linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%)",
+                      border: "1px dashed #64748b",
+                      cursor: "crosshair",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <span style={{ position: "absolute", top: 8, left: 10, fontSize: 11, color: "#475569" }}>
+                      Click anywhere on map grid to drop pin
+                    </span>
+                    <span
+                      style={{
+                        position: "absolute",
+                        left: `${Math.min(94, Math.max(6, ((coords.lng - 119.5) / 6.5) * 100))}%`,
+                        top: `${Math.min(88, Math.max(12, ((18.5 - coords.lat) / 13.0) * 100))}%`,
+                        transform: "translate(-50%, -50%)",
+                        padding: "3px 8px",
+                        borderRadius: 999,
+                        background: "#0f766e",
+                        color: "#fff",
+                        fontSize: 11,
+                        fontWeight: 700,
+                      }}
+                    >
+                      Pin ({coords.lat.toFixed(2)}, {coords.lng.toFixed(2)})
+                    </span>
+                  </div>
+                </div>
+
+                {/* Extra Branches Under Store */}
+                <div className="mt-6" style={{ padding: 14, borderRadius: 12, border: "1px solid var(--border, #e5e7eb)" }}>
+                  <strong>Extra store branches (optional)</strong>
+                  <p className="field-note" style={{ marginTop: 4 }}>
+                    Add additional branches under your store with their own location pin.
+                  </p>
+                  <div className="form-grid g-md-2 mt-3">
+                    <input
+                      className="control"
+                      type="text"
+                      placeholder="Branch name (e.g. SM Clark Branch)"
+                      value={newBranch.branch_name}
+                      onChange={(e) => setNewBranch((p) => ({ ...p, branch_name: e.target.value }))}
+                    />
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        className="control"
+                        type="text"
+                        placeholder="Branch street / address"
+                        value={newBranch.street_address}
+                        onChange={(e) => setNewBranch((p) => ({ ...p, street_address: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        style={{ whiteSpace: "nowrap", padding: "0 14px" }}
+                        onClick={handleAddBranch}
+                      >
+                        + Add Branch
+                      </button>
+                    </div>
+                  </div>
+                  {branches.length > 0 && (
+                    <ul style={{ marginTop: 10, paddingLeft: 18, fontSize: 13 }}>
+                      {branches.map((br, index) => (
+                        <li key={`${br.branch_name}-${index}`} style={{ marginBottom: 6 }}>
+                          <strong>{escapeHtml(br.branch_name)}</strong> — {escapeHtml(br.street_address)}{" "}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveBranch(index)}
+                            style={{ marginLeft: 8, fontSize: 12, color: "#dc2626", background: "none", border: "none", cursor: "pointer" }}
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             </section>
+
             <section
               className="section-card"
               aria-labelledby="business-documents-title"
             >
-              <h2 id="business-documents-title">Business documents</h2>
+              <h2 id="business-documents-title">
+                Documentation verification &amp; tax
+              </h2>
               <p className="section-desc">
-                Document storage is not configured yet. You can provide these
-                documents later.
+                Upload clear documents so admin can verify your seller account
+                quickly.
               </p>
               <div className="section-body">
                 <div className="form-grid g-md-2">
                   <div className="field" data-field="docType">
                     <label className="field-label" htmlFor="docType">
-                      Primary business document type *
+                      Business registration document *
                     </label>
                     <div className="select-wrap">
                       <select className="control" id="docType" name="docType" />
@@ -831,7 +948,7 @@ export default function BusinessInfoPage() {
                   </div>
                   <div className="field" data-field="primaryDoc">
                     <label className="field-label" htmlFor="primaryDoc">
-                      Primary business document *
+                      Business permit / DTI / clearance *
                     </label>
                     <label className="upload" htmlFor="primaryDoc">
                       <input
@@ -848,14 +965,14 @@ export default function BusinessInfoPage() {
                         </span>
                       </span>
                       <span className="upload-hint">
-                        JPG, JPEG, PNG or PDF · Maximum 20 MB
+                        JPG, JPEG, PNG or PDF · Max 20 MB
                       </span>
                     </label>
                     <p className="field-error" id="primaryDoc-error" hidden></p>
                   </div>
                   <div className="field" data-field="idFront">
                     <label className="field-label" htmlFor="idFront">
-                      Government ID (w/ Photo) — Front *
+                      Government ID front *
                     </label>
                     <label className="upload" htmlFor="idFront">
                       <input
@@ -872,140 +989,46 @@ export default function BusinessInfoPage() {
                         </span>
                       </span>
                       <span className="upload-hint">
-                        JPG, JPEG, PNG or PDF · Maximum 20 MB
+                        JPG, JPEG, PNG or PDF · Max 20 MB
                       </span>
                     </label>
                     <p className="field-error" id="idFront-error" hidden></p>
                   </div>
-                </div>
-              </div>
-            </section>
-            <section
-              className="section-card"
-              aria-labelledby="business-contact-verification-title"
-            >
-              <h2 id="business-contact-verification-title">
-                Business contact &amp; verification
-              </h2>
-              <p className="section-desc">
-                OTP delivery is not configured yet. You can provide these
-                details later.
-              </p>
-              <div className="section-body">
-                <div className="form-grid g-md-2">
                   <div className="field" data-field="email">
                     <label className="field-label" htmlFor="email">
                       Business email *
                     </label>
-                    <div className="otp-row">
-                      <div className="grow">
-                        <input
-                          className="control"
-                          id="email"
-                          name="email"
-                          type="email"
-                          placeholder="name@business.com"
-                          autoComplete="email"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-otp"
-                        id="emailOtpBtn"
-                        disabled
-                      >
-                        OTP unavailable
-                      </button>
-                    </div>
+                    <input
+                      className="control"
+                      id="email"
+                      name="email"
+                      type="email"
+                      placeholder="name@business.com"
+                    />
                     <p className="field-error" id="email-error" hidden></p>
-                    <p className="field-note" id="email-note" role="status">
-                      OTP delivery is not configured. Select Submit Later to
-                      continue.
-                    </p>
                   </div>
                   <div className="field" data-field="phone">
                     <label className="field-label" htmlFor="phone">
                       Business phone number *
                     </label>
-                    <div className="otp-row">
-                      <div className="grow">
-                        <div className="control phone-control">
-                          <span className="phone-prefix" aria-hidden="true">
-                            +63
-                          </span>
-                          <span className="phone-sep" aria-hidden="true"></span>
-                          <input
-                            id="phone"
-                            name="phone"
-                            type="tel"
-                            inputMode="numeric"
-                            autoComplete="tel-national"
-                            placeholder="9XX XXX XXXX"
-                          />
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-otp"
-                        id="phoneOtpBtn"
-                        disabled
-                      >
-                        OTP unavailable
-                      </button>
+                    <div className="control phone-control">
+                      <span className="phone-prefix" aria-hidden="true">
+                        +63
+                      </span>
+                      <span className="phone-sep" aria-hidden="true"></span>
+                      <input
+                        id="phone"
+                        name="phone"
+                        type="tel"
+                        inputMode="numeric"
+                        placeholder="9XX XXX XXXX"
+                      />
                     </div>
                     <p className="field-error" id="phone-error" hidden></p>
-                    <p className="field-note" id="phone-note" role="status">
-                      OTP delivery is not configured. Select Submit Later to
-                      continue.
-                    </p>
                   </div>
-                  <div className="field" data-field="emailOtp">
-                    <label className="field-label" htmlFor="emailOtp">
-                      Business email verification *
-                    </label>
-                    <input
-                      className="control"
-                      id="emailOtp"
-                      name="emailOtp"
-                      type="text"
-                      placeholder="Enter 6-digit email OTP"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                    />
-                    <p className="field-error" id="emailOtp-error" hidden></p>
-                  </div>
-                  <div className="field" data-field="phoneOtp">
-                    <label className="field-label" htmlFor="phoneOtp">
-                      Business phone number verification *
-                    </label>
-                    <input
-                      className="control"
-                      id="phoneOtp"
-                      name="phoneOtp"
-                      type="text"
-                      placeholder="Enter 6-digit SMS OTP"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                    />
-                    <p className="field-error" id="phoneOtp-error" hidden></p>
-                  </div>
-                </div>
-              </div>
-            </section>
-            <section
-              className="section-card"
-              aria-labelledby="tax-information-title"
-            >
-              <h2 id="tax-information-title">Tax information</h2>
-              <p className="section-desc">
-                Provide your tax details as registered with the Bureau of
-                Internal Revenue.
-              </p>
-              <div className="section-body">
-                <div className="form-grid g-md-2">
                   <div className="field" data-field="tin">
                     <label className="field-label" htmlFor="tin">
-                      Taxpayer Identification Number (TIN) *
+                      TIN *
                     </label>
                     <input
                       className="control"
@@ -1017,42 +1040,9 @@ export default function BusinessInfoPage() {
                     />
                     <p className="field-error" id="tin-error" hidden></p>
                   </div>
-                </div>
-                <p className="help-text">
-                  Your 9-digit TIN and 3 to 5 digit branch code. Please use
-                  &ldquo;000&rdquo; as your branch code if you don&apos;t have
-                  one (e.g. 999-999-999-000).
-                </p>
-                <fieldset className="radio-group mt-8">
-                  <legend>Value Added Tax registration status *</legend>
-                  <div className="radio-options">
-                    <label className="radio-card w-200-sm">
-                      <input
-                        className="sr-only"
-                        type="radio"
-                        name="vat"
-                        value="vat"
-                        defaultChecked
-                      />
-                      <span className="radio-dot" aria-hidden="true"></span>
-                      <span className="radio-label">VAT Registered</span>
-                    </label>
-                    <label className="radio-card w-200-sm">
-                      <input
-                        className="sr-only"
-                        type="radio"
-                        name="vat"
-                        value="non-vat"
-                      />
-                      <span className="radio-dot" aria-hidden="true"></span>
-                      <span className="radio-label">Non-VAT Registered</span>
-                    </label>
-                  </div>
-                </fieldset>
-                <div className="form-grid g-md-2 mt-6">
                   <div className="field" data-field="birCert">
                     <label className="field-label" htmlFor="birCert">
-                      BIR Certificate of Registration *
+                      BIR Certificate (Optional)
                     </label>
                     <label className="upload" htmlFor="birCert">
                       <input
@@ -1065,79 +1055,24 @@ export default function BusinessInfoPage() {
                         <Icon name="arrow-up" />
                         <span className="upload-text">
                           <span className="upload-title">Click to upload</span>
-                          <span className="upload-sub">or drag and drop</span>
+                          <span className="upload-sub">optional</span>
                         </span>
                       </span>
                       <span className="upload-hint">
-                        JPG, JPEG, PNG or PDF · Maximum 20 MB
+                        JPG, JPEG, PNG or PDF · Max 20 MB
                       </span>
                     </label>
-                    <p className="field-error" id="birCert-error" hidden></p>
-                  </div>
-                  <div className="field" data-field="birSeal">
-                    <label className="field-label" htmlFor="birSeal">
-                      BIR Registration Seal Badge (Optional)
-                    </label>
-                    <label className="upload" htmlFor="birSeal">
-                      <input
-                        className="sr-only"
-                        id="birSeal"
-                        type="file"
-                        accept=".jpg,.jpeg,.png,.pdf"
-                      />
-                      <span className="upload-main">
-                        <Icon name="arrow-up" />
-                        <span className="upload-text">
-                          <span className="upload-title">Click to upload</span>
-                          <span className="upload-sub">or drag and drop</span>
-                        </span>
-                      </span>
-                      <span className="upload-hint">
-                        JPG, JPEG, PNG or PDF · Maximum 20 MB
-                      </span>
-                    </label>
-                    <p className="field-error" id="birSeal-error" hidden></p>
                   </div>
                 </div>
-                <fieldset className="radio-group mt-7">
-                  <legend>Submit Sworn Declaration *</legend>
-                  <div className="radio-options">
-                    <label className="radio-card w-132">
-                      <input
-                        className="sr-only"
-                        type="radio"
-                        name="sworn"
-                        value="yes"
-                      />
-                      <span className="radio-dot" aria-hidden="true"></span>
-                      <span className="radio-label">Yes</span>
-                    </label>
-                    <label className="radio-card w-132">
-                      <input
-                        className="sr-only"
-                        type="radio"
-                        name="sworn"
-                        value="no"
-                        defaultChecked
-                      />
-                      <span className="radio-dot" aria-hidden="true"></span>
-                      <span className="radio-label">No</span>
-                    </label>
-                  </div>
-                </fieldset>
-                <p className="notice">
-                  Submission of Sworn Declaration is required to be exempted
-                  from withholding tax if your total annual gross remittance is
-                  less than or equal to ₱500,000.00.
-                </p>
               </div>
             </section>
           </div>
+
           <section
             className="section-card no-desc"
             aria-labelledby="agreement-title"
           >
-            <h2 id="agreement-title">Agreement</h2>
+            <h2 id="agreement-title">Seller policy &amp; agreement</h2>
             <div className="section-body">
               <div data-field="agree">
                 <label className="checkbox-row">
@@ -1148,16 +1083,10 @@ export default function BusinessInfoPage() {
                     ref={agreeRef}
                   />
                   <span>
-                    I confirm that the information provided is accurate and I
-                    agree to the{" "}
-                    <a className="link-strong" href="#terms">
-                      Terms of Service
-                    </a>{" "}
-                    and{" "}
-                    <a className="link-strong" href="#privacy">
-                      Privacy Policy
-                    </a>
-                    .
+                    I confirm my documents and store branches are accurate, and I
+                    agree to stay responsive and cooperative—understanding that
+                    unresponsive or non-cooperative sellers may be blocked or
+                    banned.
                   </span>
                 </label>
                 <p
@@ -1169,6 +1098,7 @@ export default function BusinessInfoPage() {
             </div>
           </section>
         </div>
+
         <div className="form-footer">
           <p className="form-footer-note" id="footer-note" ref={footerNoteRef}>
             Review your information before you submit.

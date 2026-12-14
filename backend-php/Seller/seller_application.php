@@ -21,6 +21,7 @@ final class SellerApplicationStatus
     public const REVISION_REQUESTED = 'Revision Requested';
     public const APPROVED = 'Approved';
     public const REJECTED = 'Rejected';
+    public const BANNED = 'Banned';
     public const TRIAL_EXPIRED = 'Trial Expired';
 }
 
@@ -170,6 +171,9 @@ final class SellerApplicationRepository
             $storeCol => $info['store_name'],
             $taxCol => $info['tax_id'],
             'seller_type' => $info['seller_type'],
+            'doc_type' => $info['doc_type'],
+            'id_type' => $info['id_type'],
+            'doc_verified_status' => $status === SellerApplicationStatus::APPROVED ? 'Verified' : 'Pending Verification',
             'registered_name' => $info['registered_name'],
             $addressCol => $info['address'],
             'region' => $info['region'],
@@ -177,6 +181,8 @@ final class SellerApplicationRepository
             'municipality' => $info['municipality'],
             'barangay' => $info['barangay'],
             'zip_code' => $info['zip_code'],
+            'latitude' => $info['latitude'],
+            'longitude' => $info['longitude'],
             'business_email' => $info['business_email'],
             'business_phone' => $info['business_phone'],
             'vat_status' => $info['vat_status'],
@@ -256,10 +262,70 @@ final class SellerApplicationRepository
         return (int) $this->database->lastInsertId();
     }
 
+    public function replaceBranches(int $applicationId, int $userId, array $branches): void
+    {
+        if (!$this->tableExists('SELLER_BRANCHES')) {
+            return;
+        }
+        $del = $this->database->prepare(
+            'DELETE FROM `SELLER_BRANCHES` WHERE `application_ID` = :app_id AND `user_id` = :user_id'
+        );
+        $del->execute(['app_id' => $applicationId, 'user_id' => $userId]);
+
+        if ($branches === []) {
+            return;
+        }
+
+        $ins = $this->database->prepare(
+            'INSERT INTO `SELLER_BRANCHES`
+             (`application_ID`, `user_id`, `branch_name`, `region`, `province`, `municipality`, `barangay`, `street_address`, `zip_code`, `latitude`, `longitude`)
+             VALUES (:app_id, :user_id, :branch_name, :region, :province, :municipality, :barangay, :street_address, :zip_code, :latitude, :longitude)'
+        );
+
+        foreach ($branches as $index => $branch) {
+            if (!is_array($branch)) {
+                continue;
+            }
+            $name = trim((string) ($branch['branch_name'] ?? $branch['name'] ?? ''));
+            $street = trim((string) ($branch['street_address'] ?? $branch['address'] ?? ''));
+            if ($name === '' && $street === '') {
+                continue;
+            }
+            $lat = isset($branch['latitude']) && is_numeric($branch['latitude']) ? (float) $branch['latitude'] : null;
+            $lng = isset($branch['longitude']) && is_numeric($branch['longitude']) ? (float) $branch['longitude'] : null;
+
+            $ins->execute([
+                'app_id'         => $applicationId,
+                'user_id'        => $userId,
+                'branch_name'    => $name !== '' ? substr($name, 0, 120) : ('Branch #' . ($index + 1)),
+                'region'         => isset($branch['region']) ? substr(trim((string) $branch['region']), 0, 120) : null,
+                'province'       => isset($branch['province']) ? substr(trim((string) $branch['province']), 0, 120) : null,
+                'municipality'   => isset($branch['municipality']) ? substr(trim((string) $branch['municipality']), 0, 120) : null,
+                'barangay'       => isset($branch['barangay']) ? substr(trim((string) $branch['barangay']), 0, 120) : null,
+                'street_address' => substr($street !== '' ? $street : 'Branch Address', 0, 255),
+                'zip_code'       => isset($branch['zip_code']) ? substr(trim((string) $branch['zip_code']), 0, 20) : null,
+                'latitude'       => $lat,
+                'longitude'      => $lng,
+            ]);
+        }
+    }
+
+    public function branchesForApplication(int $applicationId): array
+    {
+        if (!$this->tableExists('SELLER_BRANCHES')) {
+            return [];
+        }
+        $stmt = $this->database->prepare(
+            'SELECT * FROM `SELLER_BRANCHES` WHERE `application_ID` = :app_id ORDER BY `branch_id` ASC'
+        );
+        $stmt->execute(['app_id' => $applicationId]);
+        return $stmt->fetchAll();
+    }
+
     public function computeTrialState(array $application): array
     {
         $status = $this->extractStatus($application);
-        if ($status === SellerApplicationStatus::APPROVED) {
+        if ($status === SellerApplicationStatus::APPROVED || $status === SellerApplicationStatus::BANNED) {
             return [
                 'isTrialActive' => false,
                 'isTrialExpired' => false,
@@ -321,14 +387,13 @@ final class SellerApplicationRepository
         ];
     }
 
-    public function expireTrialAndRevertUser(int $userId, int $applicationId): void
+    public function expireTrialAndRevertUser(int $userId, int $applicationId, string $newStatus = SellerApplicationStatus::TRIAL_EXPIRED): void
     {
         $table = self::TABLE;
         $cols = $this->availableColumns($table);
         $userCol = $this->resolveUserColumn($table);
         $idCol = $this->resolveColumn($table, ['application_id', 'id'], 'application_ID');
         $statusCol = $this->resolveColumn($table, ['application_status', 'status'], 'application_Status');
-        $newStatus = SellerApplicationStatus::TRIAL_EXPIRED;
 
         if (in_array(strtolower($statusCol), $cols, true)) {
             $stmt = $this->database->prepare(
@@ -350,6 +415,34 @@ final class SellerApplicationRepository
         $this->hideSellerProducts($userId);
     }
 
+    public function banSeller(int $userId, ?int $applicationId, string $reason): void
+    {
+        $userCols = $this->availableColumns('users');
+        if ($this->tableExists('users')) {
+            $sets = ["`role` = 'customer'"];
+            $params = ['user_id' => $userId];
+            if (in_array('is_blocked', $userCols, true)) {
+                $sets[] = '`is_blocked` = 1';
+            }
+            if (in_array('blocked_reason', $userCols, true)) {
+                $sets[] = '`blocked_reason` = :reason';
+                $params['reason'] = $reason;
+            }
+            if (in_array('blocked_at', $userCols, true)) {
+                $sets[] = '`blocked_at` = NOW()';
+            }
+            $this->database->prepare(
+                'UPDATE `users` SET ' . implode(', ', $sets) . ' WHERE `id` = :user_id'
+            )->execute($params);
+        }
+
+        if ($applicationId !== null && $applicationId > 0) {
+            $this->expireTrialAndRevertUser($userId, $applicationId, SellerApplicationStatus::BANNED);
+        } else {
+            $this->hideSellerProducts($userId);
+        }
+    }
+
     public function hideSellerProducts(int $userId): void
     {
         if ($this->tableExists('stores') && $this->tableExists('products')) {
@@ -369,7 +462,7 @@ final class SellerApplicationRepository
                 $storeCols = $this->availableColumns('stores');
                 if (in_array('status', $storeCols, true)) {
                     $updateStore = $this->database->prepare(
-                        "UPDATE `stores` SET `status` = 'inactive' WHERE `owner_id` = ?"
+                        "UPDATE `stores` SET `status` = 'suspended' WHERE `owner_id` = ?"
                     );
                     $updateStore->execute([$userId]);
                 }
@@ -476,6 +569,14 @@ final class SellerApplicationRepository
             $sets[] = '`admin_ID` = :admin_id';
             $params['admin_id'] = $adminId;
         }
+        if (in_array('doc_verified_status', $cols, true)) {
+            $sets[] = '`doc_verified_status` = :doc_verified_status';
+            $params['doc_verified_status'] = match ($status) {
+                SellerApplicationStatus::APPROVED => 'Verified',
+                SellerApplicationStatus::REJECTED, SellerApplicationStatus::BANNED => 'Rejected',
+                default => 'Pending Verification',
+            };
+        }
         if (in_array(strtolower($reviewedCol), $cols, true)) {
             $sets[] = "`{$reviewedCol}` = NOW()";
         }
@@ -509,12 +610,32 @@ final class SellerApplicationUserRepository
     {
     }
 
+    private function hasColumn(string $column): bool
+    {
+        try {
+            $stmt = $this->database->prepare("SHOW COLUMNS FROM `users` LIKE :col");
+            $stmt->execute(['col' => $column]);
+            return $stmt->fetchColumn() !== false;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public function findActiveUser(int $userId): ?array
     {
+        $extraSelect = [];
+        if ($this->hasColumn('is_blocked')) {
+            $extraSelect[] = 'is_blocked';
+        }
+        if ($this->hasColumn('blocked_reason')) {
+            $extraSelect[] = 'blocked_reason';
+        }
+        $extraSql = $extraSelect === [] ? '' : ', ' . implode(', ', $extraSelect);
+
         $query = $this->database->prepare(
-            "SELECT id AS user_ID, id, email AS user_Email, email, role AS user_Role, role, first_name, last_name, phone, name
+            "SELECT id AS user_ID, id, email AS user_Email, email, role AS user_Role, role, status, first_name, last_name, phone, name{$extraSql}
              FROM `users`
-             WHERE `id` = :user_id AND `status` = 'active'
+             WHERE `id` = :user_id
              LIMIT 1"
         );
         $query->execute(['user_id' => $userId]);
@@ -623,6 +744,20 @@ final class SellerApplicationService
     ) {
     }
 
+    private function assertNotBanned(array $user): void
+    {
+        $isBlocked = (int) ($user['is_blocked'] ?? 0) === 1;
+        $statusLower = strtolower(trim((string) ($user['status'] ?? 'active')));
+        if ($isBlocked || in_array($statusLower, ['banned', 'blocked', 'suspended'], true)) {
+            $reason = trim((string) ($user['blocked_reason'] ?? ''));
+            $msg = 'Your seller account is blocked/banned due to policy violations (unresponsive or non-cooperative conduct).';
+            if ($reason !== '') {
+                $msg .= ' Reason: ' . $reason;
+            }
+            throw new SellerApplicationApiException(403, $msg);
+        }
+    }
+
     public function currentUser(): array
     {
         $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
@@ -635,12 +770,13 @@ final class SellerApplicationService
             throw new SellerApplicationApiException(401, 'Your account is unavailable. Please log in again.');
         }
 
+        $this->assertNotBanned($user);
         $user['user_Role'] = strtolower(trim((string) $user['user_Role']));
 
         $latestApp = $this->applications->findLatestForUser($userId);
         if ($latestApp !== null && !in_array($user['user_Role'], ['admin', 'seller'], true)) {
             $status = $this->applications->extractStatus($latestApp);
-            if ($status !== SellerApplicationStatus::APPROVED) {
+            if (!in_array($status, [SellerApplicationStatus::APPROVED, SellerApplicationStatus::BANNED], true)) {
                 $trial = $this->applications->computeTrialState($latestApp);
                 if ($trial['isTrialExpired'] && $status !== SellerApplicationStatus::TRIAL_EXPIRED) {
                     $this->applications->expireTrialAndRevertUser($userId, $this->applications->extractApplicationId($latestApp));
@@ -691,17 +827,20 @@ final class SellerApplicationService
                 'applicationId' => $this->applications->extractApplicationId($application),
                 'storeName' => $application['store_Name'] ?? $application['store_name'] ?? null,
                 'applicationStatus' => $appStatus,
+                'docVerifiedStatus' => $application['doc_verified_status'] ?? 'Pending Verification',
                 'submissionMode' => $application['submission_mode'] ?? null,
                 'submittedAt' => $application['application_Date'] ?? $application['application_date'] ?? $application['created_at'] ?? null,
                 'reviewedAt' => $application['application_ReviewedAt'] ?? $application['reviewed_at'] ?? null,
                 'trialEndsAt' => $trial['trialEndsAt'],
                 'trialDaysRemaining' => $trial['trialDaysRemaining'],
+                'branches' => $this->applications->branchesForApplication($this->applications->extractApplicationId($application)),
             ],
         ];
     }
 
     public function submit(array $user, array $info, array $files): array
     {
+        $this->assertNotBanned($user);
         $userId = (int) $user['user_ID'];
         $role = strtolower(trim((string) ($user['user_Role'] ?? '')));
         if (!in_array($role, ['customer', 'seller'], true)) {
@@ -711,6 +850,9 @@ final class SellerApplicationService
         $existing = $this->applications->findLatestForUser($userId);
         $existingId = null;
         if ($existing !== null) {
+            if ($this->applications->extractStatus($existing) === SellerApplicationStatus::BANNED) {
+                throw new SellerApplicationApiException(403, 'Banned seller accounts cannot submit a new application.');
+            }
             if ($this->applications->extractStatus($existing) === SellerApplicationStatus::APPROVED && $role !== 'seller') {
                 throw new SellerApplicationApiException(409, 'Your account is already an active seller.');
             }
@@ -723,6 +865,7 @@ final class SellerApplicationService
         $mode = strtolower(trim((string) ($info['submission_mode'] ?? 'submit_now')));
         $isDeferred = in_array($mode, ['submit_later', 'later', 'deferred'], true);
         $validated = $this->validateInfo($info, $isDeferred, $userId);
+        $branches = $this->parseBranches($info['branches'] ?? null);
 
         $storedPaths = [];
         if (!$isDeferred) {
@@ -751,6 +894,8 @@ final class SellerApplicationService
                 true
             );
 
+            $this->applications->replaceBranches($applicationId, $userId, $branches);
+
             if (!$isDeferred && $existingId !== null) {
                 $this->applications->deleteDocumentsForApplication($applicationId);
             }
@@ -758,19 +903,11 @@ final class SellerApplicationService
                 $this->applications->saveDocument($applicationId, $type, $path);
             }
 
-            if ($isDeferred) {
-                $this->notify(
-                    $userId,
-                    '3-day seller trial started (Submit Later)',
-                    'You chose Submit Later and have a 3-day seller trial while awaiting admin approval. Complete your business info anytime; if unapproved after 3 days, your account reverts to customer and your products are hidden.'
-                );
-            } else {
-                $this->notify(
-                    $userId,
-                    '3-day seller trial started',
-                    'Your seller application is under admin review and your 3-day seller trial is active. If unapproved after 3 days, your account reverts to customer and your products are hidden.'
-                );
-            }
+            $this->notify(
+                $userId,
+                $isDeferred ? '3-day seller trial started (Submit Later)' : '3-day seller trial started',
+                'Your seller application is active with a 3-day seller trial while documentation is verified by admin.'
+            );
 
             $this->database->commit();
         } catch (Throwable $error) {
@@ -802,6 +939,7 @@ final class SellerApplicationService
                 : 'Application submitted! You have a 3-day seller trial while awaiting admin approval.',
             'applicationStatus' => $isDeferred ? SellerApplicationStatus::DEFERRED : SellerApplicationStatus::PENDING,
             'applicationId' => $applicationId,
+            'branchesCount' => count($branches),
         ];
     }
 
@@ -836,10 +974,12 @@ final class SellerApplicationService
                 'taxId' => $application['tax_ID'] ?? $application['tax_id'] ?? null,
                 'address' => $application['store_Address'] ?? $application['store_address'] ?? null,
                 'applicationStatus' => $appStatus,
+                'docVerifiedStatus' => $application['doc_verified_status'] ?? 'Pending Verification',
                 'submittedAt' => $application['application_Date'] ?? $application['application_date'] ?? $application['created_at'] ?? null,
                 'reviewedAt' => $application['application_ReviewedAt'] ?? $application['reviewed_at'] ?? null,
                 'trialEndsAt' => $trial['trialEndsAt'],
                 'trialDaysRemaining' => $trial['trialDaysRemaining'],
+                'branches' => $this->applications->branchesForApplication($applicationId),
             ],
         ];
     }
@@ -853,6 +993,7 @@ final class SellerApplicationService
             SellerApplicationStatus::REVISION_REQUESTED,
             SellerApplicationStatus::APPROVED,
             SellerApplicationStatus::REJECTED,
+            SellerApplicationStatus::BANNED,
             SellerApplicationStatus::TRIAL_EXPIRED,
         ];
         if ($status !== null && !in_array($status, $allowedStatuses, true)) {
@@ -863,6 +1004,7 @@ final class SellerApplicationService
         foreach ($applications as &$application) {
             $appId = $this->applications->extractApplicationId($application);
             $application['documents'] = $this->applications->documentsForApplication($appId);
+            $application['branches'] = $this->applications->branchesForApplication($appId);
             $application['trial'] = $this->applications->computeTrialState($application);
         }
         unset($application);
@@ -916,6 +1058,7 @@ final class SellerApplicationService
                 SellerApplicationStatus::PENDING,
                 SellerApplicationStatus::DEFERRED,
                 SellerApplicationStatus::REVISION_REQUESTED,
+                SellerApplicationStatus::APPROVED,
                 SellerApplicationStatus::TRIAL_EXPIRED,
             ], true)) {
                 throw new SellerApplicationApiException(409, 'A final decision has already been recorded.');
@@ -937,14 +1080,21 @@ final class SellerApplicationService
                     $storeName
                 );
                 $status = SellerApplicationStatus::APPROVED;
-                $auditReason = $reason ?? 'Approved by administrator.';
+                $auditReason = $reason ?? 'Documentation verified and approved by administrator.';
             } elseif ($decision === 'REJECT') {
                 if ($reason === null || $reason === '') {
                     throw new SellerApplicationApiException(422, 'A reason is required to reject an application.');
                 }
-                $this->applications->expireTrialAndRevertUser($applicantUserId, $applicationId);
+                $this->applications->expireTrialAndRevertUser($applicantUserId, $applicationId, SellerApplicationStatus::REJECTED);
                 $status = SellerApplicationStatus::REJECTED;
                 $auditReason = $reason;
+            } elseif ($decision === 'BAN' || $decision === 'BLOCK') {
+                $banReason = ($reason !== null && $reason !== '')
+                    ? $reason
+                    : 'Blocked/banned due to unresponsive or non-cooperative seller conduct.';
+                $this->applications->banSeller($applicantUserId, $applicationId, $banReason);
+                $status = SellerApplicationStatus::BANNED;
+                $auditReason = $banReason;
             } elseif ($decision === 'REQUEST_REVISION') {
                 if ($reason === null || $reason === '') {
                     throw new SellerApplicationApiException(422, 'Revision details are required.');
@@ -952,15 +1102,15 @@ final class SellerApplicationService
                 $status = SellerApplicationStatus::REVISION_REQUESTED;
                 $auditReason = $reason;
             } else {
-                throw new SellerApplicationApiException(422, 'Choose approve, reject, or request_revision.');
+                throw new SellerApplicationApiException(422, 'Choose approve, reject, ban, or request_revision.');
             }
 
             $this->applications->updateDecision($applicationId, $adminId, $status);
             $this->applications->logAudit($applicationId, $adminId, $decision, $auditReason);
             $this->notify(
                 $applicantUserId,
-                'Seller application update',
-                "Your seller application status is {$status}. {$auditReason}"
+                'Seller application & policy update',
+                "Status: {$status}. {$auditReason}"
             );
             $this->database->commit();
         } catch (Throwable $error) {
@@ -971,6 +1121,18 @@ final class SellerApplicationService
         }
 
         return ['status' => 200, 'message' => 'Application decision recorded.'];
+    }
+
+    private function parseBranches(mixed $rawBranches): array
+    {
+        if (is_array($rawBranches)) {
+            return $rawBranches;
+        }
+        if (!is_string($rawBranches) || trim($rawBranches) === '') {
+            return [];
+        }
+        $decoded = json_decode($rawBranches, true);
+        return is_array($decoded) ? $decoded : [];
     }
 
     private function validateInfo(array $info, bool $isDeferred, int $userId): array
@@ -1007,6 +1169,8 @@ final class SellerApplicationService
 
         foreach ([
             'seller_type' => 100,
+            'doc_type' => 120,
+            'id_type' => 100,
             'registered_name' => 200,
             'region' => 120,
             'province' => 120,
@@ -1021,6 +1185,13 @@ final class SellerApplicationService
             $raw = $info[$key] ?? null;
             $trimmed = is_string($raw) ? trim($raw) : '';
             $validated[$key] = $trimmed === '' ? null : substr($trimmed, 0, $maxLen);
+        }
+
+        foreach (['latitude', 'longitude'] as $coordKey) {
+            $rawCoord = $info[$coordKey] ?? null;
+            $validated[$coordKey] = ($rawCoord !== null && $rawCoord !== '' && is_numeric($rawCoord))
+                ? (float) $rawCoord
+                : null;
         }
 
         return $validated;
