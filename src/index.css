@@ -2515,6 +2515,24 @@
   gap: 5px;
 }
 
+.card-hover-rating {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.card-hover-stars {
+  color: var(--orange, #e18d17);
+  font-weight: 700;
+}
+
+.card-hover-reviews {
+  color: var(--muted, #64748b);
+  font-weight: 500;
+}
+
 .card-hover-badges {
   display: flex;
   flex-wrap: wrap;

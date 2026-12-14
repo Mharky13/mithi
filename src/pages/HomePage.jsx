@@ -83,13 +83,15 @@ function rememberViewed(item) {
 }
 
 /* ── Smooth floating hover details shown on mouse hover ────────────── */
-function CardHoverDetails({ item }) {
+function CardHoverDetails({ item, showRating = true }) {
   const region = item.region ? String(item.region).trim() : "";
   const categoryName =
     item.category_name ||
     item.category?.name ||
     (typeof item.category === "string" ? item.category : "") ||
     "";
+  const rating = Number(item.rating) || 0;
+  const reviewCount = Number(item.review_count) || 0;
   const stock = Number(item.stock ?? item.stock_qty ?? item.quantity);
   const description = String(
     item.short_description || item.description || "",
@@ -98,6 +100,21 @@ function CardHoverDetails({ item }) {
   return (
     <div className="card-hover-details">
       <div className="card-hover-inner">
+        {showRating && (
+          <div className="card-hover-rating">
+            {reviewCount > 0 ? (
+              <>
+                <span className="card-hover-stars">★ {rating.toFixed(1)}</span>
+                <span className="card-hover-reviews">
+                  ({reviewCount} review{reviewCount === 1 ? "" : "s"})
+                </span>
+              </>
+            ) : (
+              <span className="card-hover-reviews">☆ No reviews yet</span>
+            )}
+          </div>
+        )}
+
         {(region || categoryName) && (
           <div className="card-hover-badges">
             {region && (
@@ -316,7 +333,7 @@ function DiscoverCard({
             {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
           <CardReviews item={item} />
-          <CardHoverDetails item={item} />
+          <CardHoverDetails item={item} showRating={false} />
         </div>
       </button>
       <WishlistButton
@@ -349,7 +366,7 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
             {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
           <CardReviews item={item} />
-          <CardHoverDetails item={item} />
+          <CardHoverDetails item={item} showRating={false} />
           <div
             style={{
               display: "flex",
