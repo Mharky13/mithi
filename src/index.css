@@ -2443,230 +2443,72 @@
   }
   .login-page .login-link-btn:hover { transform: translateY(-1px); }
 }
-/* ---- Animated showcase product card ---- */
-  .showcase-top-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 18px;
-    padding: 0 28px;
-  }
-  .flash-slide {
-    flex: 0 0 calc((100% - (var(--visible, 4) - 1) * 16px) / var(--visible, 4));
-    min-width: 0;
-  }
-  .showcase-card {
-    display: flex;
-    flex-direction: column;
-    background: #fff;
-    border: 1px solid #ece6da;
-    border-radius: 18px;
-    overflow: hidden;
-    cursor: pointer;
-    box-shadow: 0 6px 18px rgba(15, 23, 42, .06);
-    transition: transform .26s var(--ease-spring), box-shadow .26s var(--ease), border-color .22s var(--ease);
-  }
-  .showcase-card:hover {
-    transform: translateY(-6px);
-    box-shadow: 0 18px 34px rgba(15, 23, 42, .13);
-    border-color: #d9cfc0;
-  }
-  .showcase-media {
-    position: relative;
-    aspect-ratio: 4 / 3;
-    background: #f4f6f8;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .showcase-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-    transition: transform .35s var(--ease-spring);
-  }
-  .showcase-card:hover .showcase-img {
-    transform: scale(1.06);
-  }
-  .showcase-badge {
-    position: absolute;
-    top: 10px;
-    left: 10px;
-    z-index: 2;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: #e11d48;
-    color: #fff;
-    font: 800 11px/1 'Montserrat', sans-serif;
-    letter-spacing: .02em;
-  }
-  .showcase-wish-btn {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    z-index: 2;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: #fff;
-    color: #1e293b;
-    display: grid;
-    place-items: center;
-    font-size: 16px;
-    box-shadow: 0 4px 12px rgba(15, 23, 42, .12);
-    transition: transform .2s var(--ease-spring), color .18s var(--ease);
-  }
-  .showcase-wish-btn:hover {
-    transform: scale(1.08);
-    color: #e11d48;
-  }
-  .showcase-body {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    padding: 14px 16px 16px;
-  }
-  .showcase-cat {
-    font: 700 10px/1.2 'Montserrat', sans-serif;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-    color: var(--orange-d);
-    margin-bottom: 4px;
-  }
-  .showcase-title {
-    margin: 0;
-    color: #0f172a;
-    font: 700 15px/1.3 'Montserrat', sans-serif;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .showcase-desc {
-    margin: 6px 0 0;
-    color: #64748b;
-    font-size: 12px;
-    line-height: 1.4;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    min-height: calc(12px * 1.4 * 2);
-  }
-  .showcase-rating {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 8px;
-    font-size: 11.5px;
-    color: #475569;
-  }
-  .showcase-stars {
-    color: #f59e0b;
-    font-size: 12px;
-    letter-spacing: .04em;
-    line-height: 1;
-  }
-  .showcase-rating-text {
-    font-weight: 600;
-    color: #64748b;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .showcase-price-row {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    margin-top: 10px;
-  }
-  .showcase-price {
-    color: #0f172a;
-    font: 800 17px/1.2 'Montserrat', sans-serif;
-  }
-  .showcase-old-price {
-    color: #94a3b8;
-    font-size: 12px;
-    text-decoration: line-through;
-  }
-  .showcase-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: auto;
-    padding-top: 12px;
-  }
-  .showcase-qty {
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    background: #f8fafc;
-    height: 36px;
-    flex: none;
-  }
-  .showcase-qty-btn {
-    width: 28px;
-    height: 100%;
-    display: grid;
-    place-items: center;
-    color: #334155;
-    font-weight: 700;
-    font-size: 14px;
-    transition: background-color .15s var(--ease);
-  }
-  .showcase-qty-btn:hover:not(:disabled) {
-    background: #e2e8f0;
-  }
-  .showcase-qty-btn:disabled {
-    opacity: .4;
-    cursor: not-allowed;
-  }
-  .showcase-qty-val {
-    min-width: 22px;
-    text-align: center;
-    font: 700 12px/1 'Montserrat', sans-serif;
-    color: #0f172a;
-  }
-  .showcase-details-btn {
-    flex: 1;
-    height: 36px;
-    padding: 0 12px;
-    border-radius: 10px;
-    background: #1e293b;
-    color: #fff;
-    font: 700 12px/1 'Montserrat', sans-serif;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    white-space: nowrap;
-    transition: background-color .2s var(--ease), transform .2s var(--ease-spring);
-  }
-  .showcase-details-btn:hover {
-    background: var(--orange);
-  }
-  .showcase-details-btn:hover .showcase-btn-arrow {
-    transform: translateX(3px);
-  }
-  .showcase-btn-arrow {
-    transition: transform .2s var(--ease-spring);
-  }
-  @media (max-width: 640px) {
-    .showcase-top-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      padding: 0 12px;
-    }
-    .showcase-actions {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .showcase-qty {
-      justify-content: space-between;
-      height: 32px;
-    }
-    .showcase-details-btn {
-      height: 34px;
-    }
-  }
+/* ---- Hover-only product details on HomePage cards ---- */
+.card-hover-details {
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.top-card .card-hover-details {
+  padding: 0 8px 10px;
+}
+
+.flash-product .card-hover-details,
+.discover-card .card-hover-details {
+  padding-top: 2px;
+}
+
+.top-card-wrap:hover .card-hover-details,
+.top-card-wrap:focus-within .card-hover-details,
+.flash-item-wrap:hover .card-hover-details,
+.flash-item-wrap:focus-within .card-hover-details,
+.discover-card-wrap:hover .card-hover-details,
+.discover-card-wrap:focus-within .card-hover-details {
+  display: flex;
+}
+
+.card-hover-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.card-hover-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 9.5px/1.2 'Montserrat', sans-serif;
+}
+
+.card-hover-badge--region {
+  background: var(--orange-l, #fff3e0);
+  color: var(--orange-d, #c25e00);
+}
+
+.card-hover-badge--category {
+  background: #eef2f6;
+  color: var(--slate, #1e293b);
+}
+
+.card-hover-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted, #64748b);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-hover-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--slate-l, #475569);
+}

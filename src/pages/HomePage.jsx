@@ -45,32 +45,6 @@ function hasDiscount(item) {
   return sale > 0 && sale < base;
 }
 
-function getDiscountPercent(item) {
-  if (Number(item?.off) > 0) return Number(item.off);
-  const base = Number(item?.base_price) || 0;
-  const sale = Number(item?.sale_price) || 0;
-  if (sale > 0 && sale < base) {
-    return Math.round((1 - sale / base) * 100);
-  }
-  return 0;
-}
-
-function getCategoryLabel(item) {
-  return (
-    item?.category_name ||
-    item?.category?.name ||
-    (typeof item?.category === "string" ? item.category : "") ||
-    item?.region ||
-    "FEATURED"
-  );
-}
-
-function getStockLimit(item) {
-  const raw = item?.stock ?? item?.stock_qty ?? item?.quantity;
-  const num = Number(raw);
-  return Number.isFinite(num) && num > 0 ? Math.floor(num) : 99;
-}
-
 function formatSoldLabel(soldCount) {
   const sold = Number(soldCount) || 0;
   return sold > 0 ? `${sold.toLocaleString("en-PH")} sold` : "New arrival";
@@ -108,6 +82,133 @@ function rememberViewed(item) {
   }
 }
 
+/* ── Hover-only product details shown on mouse hover ────────────────── */
+function CardHoverDetails({ item }) {
+  const region = item.region ? String(item.region).trim() : "";
+  const categoryName =
+    item.category_name ||
+    item.category?.name ||
+    (typeof item.category === "string" ? item.category : "") ||
+    "";
+  const stock = Number(item.stock ?? item.stock_qty ?? item.quantity);
+  const description = String(
+    item.short_description || item.description || "",
+  ).trim();
+
+  return (
+    <div className="card-hover-details">
+      {(region || categoryName) && (
+        <div className="card-hover-badges">
+          {region && (
+            <span className="card-hover-badge card-hover-badge--region">
+              {region}
+            </span>
+          )}
+          {categoryName && (
+            <span className="card-hover-badge card-hover-badge--category">
+              {categoryName}
+            </span>
+          )}
+        </div>
+      )}
+
+      {description && <p className="card-hover-desc">{description}</p>}
+
+      <div className="card-hover-meta">
+        <span>{formatSoldLabel(item.sold_count)}</span>
+        {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
+      </div>
+    </div>
+  );
+}
+
+/* ── Compact review line shared by product cards ────────────────────── */
+function CardReviews({ item }) {
+  const count = Number(item.review_count) || 0;
+  if (count <= 0) {
+    return (
+      <div style={{ marginTop: 4, fontSize: 11, color: "var(--muted)" }}>
+        No reviews yet
+      </div>
+    );
+  }
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 5,
+        marginTop: 4,
+        fontSize: 11,
+        color: "var(--muted)",
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+      }}
+    >
+      <span style={{ color: "var(--orange)", fontWeight: 700 }}>
+        ★ {Number(item.rating || 0).toFixed(1)}
+      </span>
+      <span>
+        · {count} review{count === 1 ? "" : "s"}
+      </span>
+    </div>
+  );
+}
+
+function WishlistButton({ item, isWishlisted, busy, onClick }) {
+  return (
+    <button
+      type="button"
+      className="wishlist-card-button"
+      aria-label={
+        isWishlisted
+          ? `Remove ${item.name} from wishlist`
+          : `Add ${item.name} to wishlist`
+      }
+      aria-pressed={isWishlisted}
+      disabled={busy}
+      onClick={onClick}
+    >
+      <span aria-hidden="true">{isWishlisted ? "♥" : "♡"}</span>
+    </button>
+  );
+}
+
+function TopCard({
+  item,
+  onOpen,
+  isWishlisted,
+  wishlistBusy,
+  onWishlist,
+  eager = false,
+}) {
+  const price = getEffectivePrice(item);
+  return (
+    <div className="top-card-wrap">
+      <button
+        type="button"
+        className="top-card"
+        onClick={() => onOpen(item)}
+        style={{ textAlign: "left" }}
+      >
+        <span className="thumb">
+          <Thumb item={item} eager={eager} />
+          <span className="sales">{formatSoldLabel(item.sold_count)}</span>
+        </span>
+        <span className="card-name">{item.name}</span>
+        <span className="top-price">{peso(price)}</span>
+        <CardHoverDetails item={item} />
+      </button>
+      <WishlistButton
+        item={item}
+        isWishlisted={isWishlisted}
+        busy={wishlistBusy}
+        onClick={onWishlist}
+      />
+    </div>
+  );
+}
+
 /* ── Product thumb (falls back to the item name when no image) ──────── */
 function Thumb({ item, className = "", eager = false }) {
   const [failed, setFailed] = useState(false);
@@ -121,10 +222,9 @@ function Thumb({ item, className = "", eager = false }) {
       <span
         style={{
           fontSize: 11,
-          color: "#64748b",
+          color: "#8b969f",
           textAlign: "center",
-          padding: "0 8px",
-          fontWeight: 600,
+          padding: "0 4px",
         }}
       >
         {item.name}
@@ -137,151 +237,139 @@ function Thumb({ item, className = "", eager = false }) {
       alt={item.name}
       loading={eager ? "eager" : "lazy"}
       className={className}
+      style={{
+        width: "100%",
+        height: "100%",
+        objectFit: "cover",
+        display: "block",
+      }}
       onError={() => setFailed(true)}
     />
   );
 }
 
-function WishlistButton({ item, isWishlisted, busy, onClick }) {
-  return (
-    <button
-      type="button"
-      className="showcase-wish-btn"
-      aria-label={
-        isWishlisted
-          ? `Remove ${item.name} from wishlist`
-          : `Add ${item.name} to wishlist`
-      }
-      aria-pressed={isWishlisted}
-      disabled={busy}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-    >
-      <span aria-hidden="true">{isWishlisted ? "♥" : "♡"}</span>
-    </button>
-  );
-}
-
-/* ── Animated Showcase Card (inspired by reference card with View Details) ── */
-function ShowcaseProductCard({
+/* ── FlashCard ─────────────────────────────────────────────────────── */
+function FlashCard({
   item,
   onOpen,
   isWishlisted,
   wishlistBusy,
   onWishlist,
   eager = false,
-  compact = false,
 }) {
-  const [qty, setQty] = useState(1);
-  const maxQty = getStockLimit(item);
-  const price = item.price ?? getEffectivePrice(item);
-  const oldPrice =
-    item.old > 0 ? item.old : hasDiscount(item) ? Number(item.base_price) : 0;
-  const offPct = getDiscountPercent(item);
-  const categoryLabel = getCategoryLabel(item);
-  const rating = Number(item.rating) || 0;
-  const reviewCount = Number(item.review_count) || 0;
-  const description = String(
-    item.short_description || item.description || "",
-  ).trim();
-
-  function stepQty(delta, e) {
-    e.stopPropagation();
-    setQty((prev) => Math.max(1, Math.min(maxQty, prev + delta)));
-  }
-
-  function handleViewDetails(e) {
-    e.stopPropagation();
-    onOpen({ ...item, selectedQty: qty });
-  }
-
   return (
-    <article
-      className={`showcase-card${compact ? " showcase-card--compact" : ""}`}
-      onClick={() => onOpen({ ...item, selectedQty: qty })}
-    >
-      <div className="showcase-media">
-        {offPct > 0 && (
-          <span className="showcase-badge">-{offPct}%</span>
-        )}
-        <WishlistButton
-          item={item}
-          isWishlisted={isWishlisted}
-          busy={wishlistBusy}
-          onClick={onWishlist}
-        />
-        <Thumb item={item} className="showcase-img" eager={eager} />
-      </div>
-
-      <div className="showcase-body">
-        <div className="showcase-cat">{categoryLabel}</div>
-        <h3 className="showcase-title" title={item.name}>
-          {item.name}
-        </h3>
-        <p className="showcase-desc">
-          {description || `${item.name} — ${formatSoldLabel(item.sold_count)}.`}
-        </p>
-
-        <div className="showcase-rating">
-          <span className="showcase-stars" aria-hidden="true">
-            {reviewCount > 0 ? "★★★★★" : "☆☆☆☆☆"}
-          </span>
-          {reviewCount > 0 ? (
-            <span className="showcase-rating-text">
-              {rating.toFixed(1)} ({reviewCount} reviews)
-            </span>
-          ) : (
-            <span className="showcase-rating-text">
-              {formatSoldLabel(item.sold_count)}
-            </span>
-          )}
+    <div className="flash-item-wrap">
+      <button
+        type="button"
+        className="flash-product"
+        onClick={() => onOpen(item)}
+        style={{ textAlign: "left" }}
+      >
+        <div className="thumb">
+          <Thumb item={item} eager={eager} />
         </div>
+        {item.off > 0 && <span className="discount">{item.off}% OFF</span>}
+        <span className="name">{item.name}</span>
+        <span className="price">
+          <strong>{peso(item.price)}</strong>
+        </span>
+        <CardHoverDetails item={item} />
+        <span className="sold">
+          <b>{formatSoldLabel(item.sold_count)}</b>
+        </span>
+      </button>
+      <WishlistButton
+        item={item}
+        isWishlisted={isWishlisted}
+        busy={wishlistBusy}
+        onClick={onWishlist}
+      />
+    </div>
+  );
+}
 
-        <div className="showcase-price-row">
-          <strong className="showcase-price">{peso(price)}</strong>
-          {oldPrice > price && (
-            <span className="showcase-old-price">{peso(oldPrice)}</span>
-          )}
+/* ── DiscoverCard ──────────────────────────────────────────────────── */
+function DiscoverCard({
+  item,
+  onOpen,
+  isWishlisted,
+  wishlistBusy,
+  onWishlist,
+}) {
+  return (
+    <div className="discover-card-wrap">
+      <button
+        type="button"
+        className="discover-card"
+        onClick={() => onOpen(item)}
+        style={{ textAlign: "left" }}
+      >
+        <div className="img-wrap">
+          <Thumb item={item} />
         </div>
-
-        <div className="showcase-actions">
-          <div className="showcase-qty" role="group" aria-label="Quantity">
-            <button
-              type="button"
-              className="showcase-qty-btn"
-              aria-label="Decrease quantity"
-              disabled={qty <= 1}
-              onClick={(e) => stepQty(-1, e)}
-            >
-              −
-            </button>
-            <span className="showcase-qty-val">{qty}</span>
-            <button
-              type="button"
-              className="showcase-qty-btn"
-              aria-label="Increase quantity"
-              disabled={qty >= maxQty}
-              onClick={(e) => stepQty(1, e)}
-            >
-              +
-            </button>
+        <div className="info">
+          <div className="prod-name">{item.name}</div>
+          <div>
+            <span className="prod-price">{peso(item.price)}</span>
+            {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
           </div>
-
-          <button
-            type="button"
-            className="showcase-details-btn"
-            onClick={handleViewDetails}
-          >
-            <span>View Details</span>
-            <span className="showcase-btn-arrow" aria-hidden="true">
-              →
-            </span>
-          </button>
+          <CardReviews item={item} />
+          <CardHoverDetails item={item} />
         </div>
-      </div>
-    </article>
+      </button>
+      <WishlistButton
+        item={item}
+        isWishlisted={isWishlisted}
+        busy={wishlistBusy}
+        onClick={onWishlist}
+      />
+    </div>
+  );
+}
+
+/* ── SearchCard (Shopee-style result tile) ─────────────────────────── */
+function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
+  return (
+    <div className="discover-card-wrap">
+      <button
+        type="button"
+        className="discover-card"
+        onClick={() => onOpen(item)}
+        style={{ textAlign: "left" }}
+      >
+        <div className="img-wrap">
+          <Thumb item={item} />
+        </div>
+        <div className="info">
+          <div className="prod-name">{item.name}</div>
+          <div>
+            <span className="prod-price">{peso(item.price)}</span>
+            {item.old > 0 && <span className="prod-old">{peso(item.old)}</span>}
+          </div>
+          <CardReviews item={item} />
+          <CardHoverDetails item={item} />
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 6,
+              marginTop: 6,
+              fontSize: 11,
+              color: "var(--muted)",
+            }}
+          >
+            <span>{formatSoldLabel(item.sold_count)}</span>
+            {item.region && <span>{item.region}</span>}
+          </div>
+        </div>
+      </button>
+      <WishlistButton
+        item={item}
+        isWishlisted={isWishlisted}
+        busy={wishlistBusy}
+        onClick={onWishlist}
+      />
+    </div>
   );
 }
 
@@ -671,9 +759,7 @@ export default function HomePage() {
     rememberViewed(item);
     setRecentItems(readRecentlyViewed().slice(0, 6));
     if (String(item.id).match(/^\d+$/)) {
-      const query =
-        item.selectedQty && item.selectedQty > 1 ? `?qty=${item.selectedQty}` : "";
-      navigate(`/product/${item.id}${query}`);
+      navigate(`/product/${item.id}`);
     } else {
       setToast({
         message: `${item.name} is a preview item and has no listing yet.`,
@@ -872,7 +958,7 @@ export default function HomePage() {
                 style={{ padding: 0, maxWidth: "none" }}
               >
                 {searchResults.map((item, index) => (
-                  <ShowcaseProductCard
+                  <SearchCard
                     key={getItemKey(item, `search-${index}`)}
                     item={item}
                     onOpen={openProduct}
@@ -979,7 +1065,7 @@ export default function HomePage() {
                 >
                   ‹
                 </button>
-                <div className="showcase-top-grid">
+                <div className="top-cards">
                   {sectionProducts.length === 0 ? (
                     <p className="top-empty">
                       {catalogError ||
@@ -989,7 +1075,7 @@ export default function HomePage() {
                     </p>
                   ) : (
                     sectionProducts.map((item, index) => (
-                      <ShowcaseProductCard
+                      <TopCard
                         key={getItemKey(item, `top-${index}`)}
                         item={item}
                         onOpen={openProduct}
@@ -997,7 +1083,6 @@ export default function HomePage() {
                         wishlistBusy={wishlistBusyId === String(item.id)}
                         onWishlist={() => toggleWishlist(item)}
                         eager
-                        compact
                       />
                     ))
                   )}
@@ -1036,20 +1121,15 @@ export default function HomePage() {
                 <div className="carousel">
                   <div ref={flashRef} className="flash-products">
                     {flashItems.map((item, i) => (
-                      <div
+                      <FlashCard
                         key={getItemKey(item, `flash-${i}`)}
-                        className="flash-slide"
-                      >
-                        <ShowcaseProductCard
-                          item={item}
-                          onOpen={openProduct}
-                          isWishlisted={wishlistIds.has(String(item.id))}
-                          wishlistBusy={wishlistBusyId === String(item.id)}
-                          onWishlist={() => toggleWishlist(item)}
-                          eager
-                          compact
-                        />
-                      </div>
+                        item={item}
+                        onOpen={openProduct}
+                        isWishlisted={wishlistIds.has(String(item.id))}
+                        wishlistBusy={wishlistBusyId === String(item.id)}
+                        onWishlist={() => toggleWishlist(item)}
+                        eager
+                      />
                     ))}
                   </div>
                   {loaded && flashItems.length === 0 && (
@@ -1237,7 +1317,7 @@ export default function HomePage() {
                 </p>
               )}
               {discoverItems.map((item, index) => (
-                <ShowcaseProductCard
+                <DiscoverCard
                   key={getItemKey(item, `discover-${index}`)}
                   item={item}
                   onOpen={openProduct}
