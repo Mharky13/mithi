@@ -70,7 +70,10 @@ const SELLER_APPLICATION_ENDPOINT = `${API_BASE}/Seller/seller_application.php?a
 function normalizePlaceName(val) {
   return String(val || "")
     .toLowerCase()
-    .replace(/\b(city of|municipality of|province of|region\s+[ivx0-9]+\s*[-–—]?\s*|ncr\s*[-–—]?\s*)\b/gi, "")
+    .replace(
+      /\b(city of|municipality of|province of|barangay|brgy\.?|region\s+[ivx0-9]+\s*[-–—]?\s*|ncr\s*[-–—]?\s*)\b/gi,
+      "",
+    )
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -110,7 +113,11 @@ function findBestOption(options, rawValue) {
   for (const opt of list) {
     const normOpt = normalizePlaceName(opt);
     if (!normOpt) continue;
-    if (normOpt === normTarget || normOpt.includes(normTarget) || normTarget.includes(normOpt)) {
+    if (
+      normOpt === normTarget ||
+      normOpt.includes(normTarget) ||
+      normTarget.includes(normOpt)
+    ) {
       return opt;
     }
     const aliases = aliasMap[normOpt] || aliasMap[normTarget] || [];
@@ -230,7 +237,9 @@ export default function BusinessInfoPage() {
     }
 
     const zipEl = $("zip");
-    const digitsOnly = String(resolved.postcode || "").replace(/\D/g, "").slice(0, 4);
+    const digitsOnly = String(resolved.postcode || "")
+      .replace(/\D/g, "")
+      .slice(0, 4);
     if (zipEl && digitsOnly.length === 4) {
       zipEl.value = digitsOnly;
       zipEl.dispatchEvent(new Event("input", { bubbles: true }));
@@ -314,7 +323,9 @@ export default function BusinessInfoPage() {
         ? provinceEl.value
         : "";
 
-      const cityOptions = getCities(currentRegion, currentProvince).map((c) => c.name);
+      const cityOptions = getCities(currentRegion, currentProvince).map(
+        (c) => c.name,
+      );
       const currentCity = cityOptions.includes(cityEl?.value || "")
         ? cityEl.value
         : "";
@@ -354,24 +365,57 @@ export default function BusinessInfoPage() {
       if (!regionEl || !provinceEl || !cityEl || !barangayEl) return;
 
       const allRegions = REGIONS.map((r) => r.name);
-      const matchedRegion =
+      let matchedRegion =
         findBestOption(allRegions, region) ||
         findBestOption(allRegions, province) ||
         "";
+
+      if (!matchedRegion && municipality) {
+        for (const r of REGIONS) {
+          for (const p of getProvinces(r.name)) {
+            const foundCity = findBestOption(
+              getCities(r.name, p.name).map((c) => c.name),
+              municipality,
+            );
+            if (foundCity) {
+              matchedRegion = r.name;
+              if (!province) province = p.name;
+              break;
+            }
+          }
+          if (matchedRegion) break;
+        }
+      }
 
       if (matchedRegion) {
         regionEl.value = matchedRegion;
       }
 
       const provinces = getProvinces(regionEl.value).map((p) => p.name);
-      const matchedProvince = findBestOption(provinces, province) || "";
+      let matchedProvince = findBestOption(provinces, province) || "";
+
+      if (!matchedProvince && municipality) {
+        for (const pName of provinces) {
+          const foundCity = findBestOption(
+            getCities(regionEl.value, pName).map((c) => c.name),
+            municipality,
+          );
+          if (foundCity) {
+            matchedProvince = pName;
+            break;
+          }
+        }
+      }
+
       provinceEl.disabled = !regionEl.value;
       fillSelect(provinceEl, provinces, "Select province");
       if (matchedProvince) {
         provinceEl.value = matchedProvince;
       }
 
-      const cities = getCities(regionEl.value, provinceEl.value).map((c) => c.name);
+      const cities = getCities(regionEl.value, provinceEl.value).map(
+        (c) => c.name,
+      );
       const matchedCity = findBestOption(cities, municipality) || "";
       cityEl.disabled = !provinceEl.value;
       fillSelect(cityEl, cities, "Select municipality");

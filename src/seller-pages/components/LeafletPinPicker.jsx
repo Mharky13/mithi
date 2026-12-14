@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 
 const LEAFLET_CSS_ID = "mithi-leaflet-css";
 const LEAFLET_CSS_URL = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
+const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 
 function ensureLeafletCss() {
   if (typeof document === "undefined") return;
@@ -37,6 +38,7 @@ function formatReverseAddress(data, fallbackLabel = "") {
     addr.neighbourhood ||
     addr.quarter ||
     addr.village ||
+    addr.hamlet ||
     "";
 
   const municipality =
@@ -86,6 +88,11 @@ export default function LeafletPinPicker({
   const onChangeRef = useRef(onChangeCoords);
   const onAddressRef = useRef(onAddressResolved);
   const abortRef = useRef(null);
+  const searchAbortRef = useRef(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
 
   onChangeRef.current = onChangeCoords;
   onAddressRef.current = onAddressResolved;
@@ -134,6 +141,52 @@ export default function LeafletPinPicker({
         });
       }
     }
+  };
+
+  const handleSearchSubmit = async (e) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (!q) return;
+
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    setSearching(true);
+    try {
+      const url = `${NOMINATIM_SEARCH_URL}?format=jsonv2&addressdetails=1&countrycodes=ph&limit=6&q=${encodeURIComponent(q)}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        setSearchResults([]);
+        return;
+      }
+      const list = await res.json();
+      setSearchResults(Array.isArray(list) ? list : []);
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handlePickSearchResult = (item) => {
+    const lat = Number(Number(item.lat).toFixed(6));
+    const lng = Number(Number(item.lon).toFixed(6));
+    if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+
+    onChangeRef.current?.({ lat, lng });
+    const parsed = formatReverseAddress(item, item.display_name || searchQuery);
+    if (!parsed.streetAddress && item.display_name) {
+      parsed.streetAddress = item.display_name.split(",").slice(0, 2).join(",").trim();
+    }
+    onAddressRef.current?.(parsed);
+    setSearchResults([]);
   };
 
   useEffect(() => {
@@ -187,6 +240,7 @@ export default function LeafletPinPicker({
       clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       if (abortRef.current) abortRef.current.abort();
+      if (searchAbortRef.current) searchAbortRef.current.abort();
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
@@ -238,6 +292,66 @@ export default function LeafletPinPicker({
         </span>
       </div>
 
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <input
+          className="control"
+          type="text"
+          placeholder="Search street, barangay, city, or landmark..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              handleSearchSubmit(e);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="btn-outline"
+          style={{ whiteSpace: "nowrap", padding: "0 14px" }}
+          onClick={handleSearchSubmit}
+          disabled={searching}
+        >
+          {searching ? "Searching…" : "Search"}
+        </button>
+      </div>
+
+      {searchResults.length > 0 && (
+        <ul
+          style={{
+            listStyle: "none",
+            margin: "0 0 10px 0",
+            padding: 6,
+            borderRadius: 8,
+            border: "1px solid var(--border, #e5e7eb)",
+            background: "#fff",
+            maxHeight: 160,
+            overflowY: "auto",
+          }}
+        >
+          {searchResults.map((item, idx) => (
+            <li key={item.place_id || idx}>
+              <button
+                type="button"
+                onClick={() => handlePickSearchResult(item)}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "6px 8px",
+                  fontSize: 12,
+                  background: "transparent",
+                  border: "none",
+                  borderRadius: 6,
+                  cursor: "pointer",
+                }}
+              >
+                {item.display_name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {presets.length > 0 && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           {presets.map((preset) => (
@@ -267,7 +381,7 @@ export default function LeafletPinPicker({
         }}
       />
       <p className="field-note" style={{ marginTop: 6 }}>
-        Click anywhere on the map or pick a location to auto-fill address, region, province, city, and barangay.
+        Search a place, click the map, or pick a preset to auto-fill address, region, province, municipality, and barangay.
       </p>
     </div>
   );
