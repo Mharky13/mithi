@@ -14,12 +14,18 @@ import {
 } from "../hooks/useForms";
 import {
   REGIONS,
-  getProvinces,
-  getCities,
-  getCity,
+  getProvinces as getFallbackProvinces,
+  getCities as getFallbackCities,
+  getCity as getFallbackCity,
   formatTin,
   escapeHtml,
 } from "../hooks/sellerData";
+import {
+  fetchPsgcRegions,
+  fetchPsgcProvinces,
+  fetchPsgcCitiesMunicipalities,
+  fetchPsgcBarangays,
+} from "../hooks/psgcLocations";
 
 const DOCUMENT_TYPES = [
   "DTI Certificate of Business Name Registration",
@@ -147,25 +153,31 @@ function findBestOption(options, rawValue) {
   return "";
 }
 
-function setSelectWithFallback(selectEl, options, placeholder, selectedValue) {
-  if (!selectEl) return;
+function applySelectValue(selectEl, options, placeholder, desiredValue) {
+  if (!selectEl) return "";
   const list = Array.isArray(options) ? [...options] : [];
-  const cleanSelected = String(selectedValue || "").trim();
+  const cleanDesired = String(desiredValue || "").trim();
+
   if (
-    cleanSelected &&
-    !list.some((opt) => String(opt).toLowerCase() === cleanSelected.toLowerCase())
+    cleanDesired &&
+    !list.some((opt) => String(opt).toLowerCase() === cleanDesired.toLowerCase())
   ) {
-    list.unshift(cleanSelected);
+    list.unshift(cleanDesired);
   }
+
   fillSelect(selectEl, list, placeholder);
-  if (cleanSelected) {
-    const match = list.find(
-      (opt) => String(opt).toLowerCase() === cleanSelected.toLowerCase(),
-    );
-    if (match) {
-      selectEl.value = match;
-    }
+
+  if (!cleanDesired) {
+    selectEl.value = "";
+    return "";
   }
+
+  const matched =
+    list.find((opt) => String(opt).toLowerCase() === cleanDesired.toLowerCase()) ||
+    cleanDesired;
+
+  selectEl.value = matched;
+  return selectEl.value;
 }
 
 function readAuthToken() {
@@ -294,6 +306,54 @@ export default function BusinessInfoPage() {
     const footerNote = footerNoteRef.current;
     const agree = agreeRef.current;
 
+    let locationSeq = 0;
+    let psgcRegionsList = [];
+    let psgcProvincesList = [];
+    let psgcCitiesList = [];
+    let psgcBarangaysList = [];
+
+    const getRegionNames = () => {
+      const liveNames = psgcRegionsList.map((r) => r.name);
+      const fallbackNames = REGIONS.map((r) => r.name);
+      return Array.from(new Set([...liveNames, ...fallbackNames]));
+    };
+
+    const getProvinceEntries = (regionName) => {
+      if (!regionName) return [];
+      const fromPsgc = psgcProvincesList.map((p) => ({
+        name: p.name,
+        raw: p,
+      }));
+      if (fromPsgc.length > 0) return fromPsgc;
+      return (getFallbackProvinces(regionName) || []).map((p) => ({
+        name: p.name,
+        raw: p,
+      }));
+    };
+
+    const getCityEntries = (regionName, provinceName) => {
+      if (!regionName || !provinceName) return [];
+      const fromPsgc = psgcCitiesList.map((c) => ({
+        name: c.name,
+        postal: c.postal || "",
+        raw: c,
+      }));
+      if (fromPsgc.length > 0) return fromPsgc;
+      return (getFallbackCities(regionName, provinceName) || []).map((c) => ({
+        name: c.name,
+        postal: c.postal || "",
+        barangays: c.barangays || [],
+        raw: c,
+      }));
+    };
+
+    const getBarangayList = (regionName, provinceName, cityName) => {
+      if (!cityName) return [];
+      if (psgcBarangaysList.length > 0) return psgcBarangaysList;
+      const fallbackCityObj = getFallbackCity(regionName, provinceName, cityName);
+      return fallbackCityObj?.barangays || [];
+    };
+
     const later = () => {
       const checked = form?.querySelector('input[name="timing"]:checked');
       return checked ? checked.value === "later" : true;
@@ -359,74 +419,216 @@ export default function BusinessInfoPage() {
       const barangayEl = $("barangay");
 
       const currentRegion = regionEl?.value || "";
-      const provinceOptions = getProvinces(currentRegion).map((p) => p.name);
-      const currentProvince = provinceOptions.includes(provinceEl?.value || "")
-        ? provinceEl.value
-        : "";
-
-      const cityOptions = getCities(currentRegion, currentProvince).map(
-        (c) => c.name,
-      );
-      const currentCity = cityOptions.includes(cityEl?.value || "")
-        ? cityEl.value
-        : "";
-
-      const cityObj = getCity(currentRegion, currentProvince, currentCity);
-      const barangayOptions = cityObj ? cityObj.barangays : [];
+      const currentProvince = provinceEl?.value || "";
+      const currentCity = cityEl?.value || "";
       const currentBarangay = barangayEl?.value || "";
 
-      setSelectWithFallback(
+      const activeRegion = applySelectValue(
         regionEl,
-        REGIONS.map((r) => r.name),
+        getRegionNames(),
         "Select region",
         currentRegion,
       );
-      setSelectWithFallback(
+
+      const provinceNames = getProvinceEntries(activeRegion).map((p) => p.name);
+      if (provinceEl) provinceEl.disabled = !activeRegion;
+      const activeProvince = applySelectValue(
         provinceEl,
-        provinceOptions,
+        provinceNames,
         "Select province",
         currentProvince,
       );
-      setSelectWithFallback(
+
+      const cityNames = getCityEntries(activeRegion, activeProvince).map(
+        (c) => c.name,
+      );
+      if (cityEl) cityEl.disabled = !activeProvince;
+      const activeCity = applySelectValue(
         cityEl,
-        cityOptions,
+        cityNames,
         "Select municipality",
         currentCity,
       );
-      setSelectWithFallback(
+
+      const barangayNames = getBarangayList(
+        activeRegion,
+        activeProvince,
+        activeCity,
+      );
+      if (barangayEl) {
+        barangayEl.disabled = !activeCity && !currentBarangay;
+      }
+      applySelectValue(
         barangayEl,
-        barangayOptions,
+        barangayNames,
         "Select barangay",
         currentBarangay,
       );
-
-      if (provinceEl) provinceEl.disabled = !regionEl?.value;
-      if (cityEl) cityEl.disabled = !provinceEl?.value;
-      if (barangayEl) barangayEl.disabled = !cityEl?.value && !barangayEl?.value;
     };
 
-    applyLocationRef.current = ({ region, province, municipality, barangay }) => {
-      const regionEl = $("region");
-      const provinceEl = $("province");
-      const cityEl = $("city");
-      const barangayEl = $("barangay");
-      if (!regionEl || !provinceEl || !cityEl || !barangayEl) return;
+    const loadRegionsInitial = async () => {
+      const seq = ++locationSeq;
+      const liveRegions = await fetchPsgcRegions();
+      if (seq !== locationSeq) return;
+      if (liveRegions.length > 0) {
+        psgcRegionsList = liveRegions;
+      }
+      syncLocation();
+    };
 
-      const allRegions = REGIONS.map((r) => r.name);
+    const loadProvincesForRegion = async (regionName, preferredProvince = "") => {
+      const seq = ++locationSeq;
+      psgcProvincesList = [];
+      psgcCitiesList = [];
+      psgcBarangaysList = [];
+
+      const regObj = psgcRegionsList.find(
+        (r) => String(r.name).toLowerCase() === String(regionName).toLowerCase(),
+      );
+
+      if (regObj?.code) {
+        const fetchedProvs = await fetchPsgcProvinces(regObj.code, regObj.name);
+        if (seq !== locationSeq) return "";
+        psgcProvincesList = fetchedProvs;
+      }
+
+      const provinceEl = $("province");
+      const provNames = getProvinceEntries(regionName).map((p) => p.name);
+      const matchedProv =
+        findBestOption(provNames, preferredProvince) || preferredProvince || "";
+
+      if (provinceEl) provinceEl.disabled = !regionName;
+      const activeProv = applySelectValue(
+        provinceEl,
+        provNames,
+        "Select province",
+        matchedProv,
+      );
+
+      applySelectValue($("city"), [], "Select municipality", "");
+      if ($("city")) $("city").disabled = !activeProv;
+      applySelectValue($("barangay"), [], "Select barangay", "");
+      if ($("barangay")) $("barangay").disabled = true;
+
+      return activeProv;
+    };
+
+    const loadCitiesForProvince = async (
+      regionName,
+      provinceName,
+      preferredCity = "",
+    ) => {
+      const seq = ++locationSeq;
+      psgcCitiesList = [];
+      psgcBarangaysList = [];
+
+      const regObj = psgcRegionsList.find(
+        (r) => String(r.name).toLowerCase() === String(regionName).toLowerCase(),
+      );
+      const provEntry = getProvinceEntries(regionName).find(
+        (p) => String(p.name).toLowerCase() === String(provinceName).toLowerCase(),
+      );
+
+      if (provEntry?.raw?.code) {
+        const fetchedCities = await fetchPsgcCitiesMunicipalities(
+          provEntry.raw,
+          regObj?.code || "",
+        );
+        if (seq !== locationSeq) return "";
+        psgcCitiesList = fetchedCities;
+      }
+
+      const cityEl = $("city");
+      const cityNames = getCityEntries(regionName, provinceName).map(
+        (c) => c.name,
+      );
+      const matchedCity =
+        findBestOption(cityNames, preferredCity) || preferredCity || "";
+
+      if (cityEl) cityEl.disabled = !provinceName;
+      const activeCity = applySelectValue(
+        cityEl,
+        cityNames,
+        "Select municipality",
+        matchedCity,
+      );
+
+      applySelectValue($("barangay"), [], "Select barangay", "");
+      if ($("barangay")) $("barangay").disabled = !activeCity;
+
+      return activeCity;
+    };
+
+    const loadBarangaysForCity = async (
+      regionName,
+      provinceName,
+      cityName,
+      preferredBarangay = "",
+    ) => {
+      const seq = ++locationSeq;
+      psgcBarangaysList = [];
+
+      const cityEntry = getCityEntries(regionName, provinceName).find(
+        (c) => String(c.name).toLowerCase() === String(cityName).toLowerCase(),
+      );
+
+      if (cityEntry?.raw?.code) {
+        const fetchedBrgys = await fetchPsgcBarangays(cityEntry.raw.code);
+        if (seq !== locationSeq) return "";
+        psgcBarangaysList = fetchedBrgys;
+      }
+
+      const barangayEl = $("barangay");
+      const brgyNames = getBarangayList(regionName, provinceName, cityName);
+      const cleanBrgy = String(preferredBarangay || "").trim();
+      const matchedBrgy = findBestOption(brgyNames, cleanBrgy) || cleanBrgy;
+
+      if (barangayEl) barangayEl.disabled = !cityName && !matchedBrgy;
+      const activeBrgy = applySelectValue(
+        barangayEl,
+        brgyNames,
+        "Select barangay",
+        matchedBrgy,
+      );
+
+      const zipEl = $("zip");
+      if (zipEl && !zipEl.value && cityEntry?.postal) {
+        const digits = String(cityEntry.postal).replace(/\D/g, "").slice(0, 4);
+        if (digits.length === 4) zipEl.value = digits;
+      }
+
+      return activeBrgy;
+    };
+
+    applyLocationRef.current = async ({
+      region,
+      province,
+      municipality,
+      barangay,
+    }) => {
+      const regionEl = $("region");
+      if (!regionEl) return;
+
+      if (psgcRegionsList.length === 0) {
+        const fetched = await fetchPsgcRegions();
+        if (fetched.length > 0) psgcRegionsList = fetched;
+      }
+
+      const regionNames = getRegionNames();
       let matchedRegion =
-        findBestOption(allRegions, region) ||
-        findBestOption(allRegions, province) ||
+        findBestOption(regionNames, region) ||
+        findBestOption(regionNames, province) ||
         "";
 
       if (!matchedRegion && municipality) {
         for (const r of REGIONS) {
-          for (const p of getProvinces(r.name)) {
+          for (const p of getFallbackProvinces(r.name)) {
             const foundCity = findBestOption(
-              getCities(r.name, p.name).map((c) => c.name),
+              (getFallbackCities(r.name, p.name) || []).map((c) => c.name),
               municipality,
             );
             if (foundCity) {
-              matchedRegion = r.name;
+              matchedRegion = findBestOption(regionNames, r.name) || r.name;
               if (!province) province = p.name;
               break;
             }
@@ -435,62 +637,34 @@ export default function BusinessInfoPage() {
         }
       }
 
-      setSelectWithFallback(regionEl, allRegions, "Select region", matchedRegion);
-
-      const provinces = getProvinces(regionEl.value).map((p) => p.name);
-      let matchedProvince = findBestOption(provinces, province) || "";
-
-      if (!matchedProvince && municipality) {
-        for (const pName of provinces) {
-          const foundCity = findBestOption(
-            getCities(regionEl.value, pName).map((c) => c.name),
-            municipality,
-          );
-          if (foundCity) {
-            matchedProvince = pName;
-            break;
-          }
-        }
-      }
-
-      provinceEl.disabled = !regionEl.value;
-      setSelectWithFallback(
-        provinceEl,
-        provinces,
-        "Select province",
-        matchedProvince,
+      const activeRegion = applySelectValue(
+        regionEl,
+        regionNames,
+        "Select region",
+        matchedRegion,
       );
 
-      const cities = getCities(regionEl.value, provinceEl.value).map(
-        (c) => c.name,
+      const activeProvince = await loadProvincesForRegion(
+        activeRegion,
+        province,
       );
-      const matchedCity = findBestOption(cities, municipality) || "";
-      cityEl.disabled = !provinceEl.value;
-      setSelectWithFallback(cityEl, cities, "Select municipality", matchedCity);
-
-      const cityObj = getCity(regionEl.value, provinceEl.value, cityEl.value);
-      const barangays = cityObj ? cityObj.barangays : [];
-      const cleanBarangay = String(barangay || "").trim();
-      const matchedBarangay =
-        findBestOption(barangays, cleanBarangay) || cleanBarangay;
-
-      barangayEl.disabled = !cityEl.value && !matchedBarangay;
-      setSelectWithFallback(
-        barangayEl,
-        barangays,
-        "Select barangay",
-        matchedBarangay,
+      const activeCity = await loadCitiesForProvince(
+        activeRegion,
+        activeProvince,
+        municipality,
       );
-
-      const zipEl = $("zip");
-      if (zipEl && !zipEl.value && cityObj?.postal) {
-        zipEl.value = String(cityObj.postal).replace(/\D/g, "").slice(0, 4);
-      }
+      await loadBarangaysForCity(
+        activeRegion,
+        activeProvince,
+        activeCity,
+        barangay,
+      );
 
       if (submittedRef.current) render();
     };
 
     syncLocation();
+    loadRegionsInitial();
 
     const errsAgree = (errs) => Boolean(errs.agree);
 
@@ -546,32 +720,34 @@ export default function BusinessInfoPage() {
       const provinceEl = $("province");
       const cityEl = $("city");
       if (regionEl) {
-        regionEl.addEventListener("change", () => {
-          $("province").value = "";
-          $("city").value = "";
-          $("barangay").value = "";
-          syncLocation();
+        regionEl.addEventListener("change", async () => {
+          await loadProvincesForRegion(regionEl.value, "");
           if (submittedRef.current) render();
         });
       }
       if (provinceEl) {
-        provinceEl.addEventListener("change", () => {
-          $("city").value = "";
-          $("barangay").value = "";
-          syncLocation();
+        provinceEl.addEventListener("change", async () => {
+          await loadCitiesForProvince(
+            $("region")?.value || "",
+            provinceEl.value,
+            "",
+          );
           if (submittedRef.current) render();
         });
       }
       if (cityEl) {
-        cityEl.addEventListener("change", () => {
-          $("barangay").value = "";
-          const c = getCity(
-            $("region")?.value,
-            $("province")?.value,
-            $("city")?.value,
+        cityEl.addEventListener("change", async () => {
+          const rVal = $("region")?.value || "";
+          const pVal = $("province")?.value || "";
+          const cVal = cityEl.value;
+          await loadBarangaysForCity(rVal, pVal, cVal, "");
+          const cityEntry = getCityEntries(rVal, pVal).find(
+            (c) => c.name === cVal,
           );
-          syncLocation();
-          if (!$("zip")?.value && c) $("zip").value = c.postal;
+          if (cityEntry?.postal && $("zip")) {
+            const digits = String(cityEntry.postal).replace(/\D/g, "").slice(0, 4);
+            if (digits.length === 4) $("zip").value = digits;
+          }
           if (submittedRef.current) render();
         });
       }
@@ -1034,6 +1210,7 @@ export default function BusinessInfoPage() {
                   presets={MAP_PRESETS}
                 />
 
+                {/* Extra Branches Under Store */}
                 <div
                   className="mt-6"
                   style={{
