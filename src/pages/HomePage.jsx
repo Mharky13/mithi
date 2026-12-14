@@ -82,6 +82,58 @@ function rememberViewed(item) {
   }
 }
 
+/* ── Hover details popover shown when hovering/focusing a product ──── */
+function HoverDetails({ item, showPrice = false }) {
+  const price = item.price ?? getEffectivePrice(item);
+  const rating = Number(item.rating) || 0;
+  const reviewCount = Number(item.review_count) || 0;
+  const stock = Number(item.stock ?? item.stock_qty ?? item.quantity);
+  const region = item.region ? String(item.region).trim() : "";
+  const categoryLabel =
+    item.category_name || item.category?.name || item.category || "";
+  const summary = String(item.short_description || item.description || "").trim();
+
+  return (
+    <div className="prod-hover-details" aria-hidden="true">
+      <div className="prod-hover-top">
+        {region && <span className="prod-hover-badge">{region}</span>}
+        {categoryLabel && (
+          <span className="prod-hover-badge prod-hover-badge--muted">
+            {categoryLabel}
+          </span>
+        )}
+        {!region && !categoryLabel && (
+          <span className="prod-hover-badge prod-hover-badge--muted">
+            {formatSoldLabel(item.sold_count)}
+          </span>
+        )}
+      </div>
+
+      <div className="prod-hover-name">{item.name}</div>
+
+      {showPrice && (
+        <div className="prod-hover-price">
+          <span>{peso(price)}</span>
+          {item.old > 0 && <del>{peso(item.old)}</del>}
+        </div>
+      )}
+
+      {summary && <p className="prod-hover-desc">{summary}</p>}
+
+      <div className="prod-hover-meta">
+        <span>
+          {reviewCount > 0
+            ? `★ ${rating.toFixed(1)} (${reviewCount})`
+            : formatSoldLabel(item.sold_count)}
+        </span>
+        {Number.isFinite(stock) && stock > 0 && <span>{stock} in stock</span>}
+      </div>
+
+      <span className="prod-hover-cta">View product ›</span>
+    </div>
+  );
+}
+
 /* ── Compact review line shared by product cards ────────────────────── */
 function CardReviews({ item }) {
   const count = Number(item.review_count) || 0;
@@ -144,7 +196,7 @@ function TopCard({
 }) {
   const price = getEffectivePrice(item);
   return (
-    <div className="top-card-wrap">
+    <div className="top-card-wrap has-hover-details">
       <button
         type="button"
         className="top-card"
@@ -157,6 +209,7 @@ function TopCard({
         </span>
         <span className="card-name">{item.name}</span>
         <span className="top-price">{peso(price)}</span>
+        <HoverDetails item={item} />
       </button>
       <WishlistButton
         item={item}
@@ -217,7 +270,7 @@ function FlashCard({
   eager = false,
 }) {
   return (
-    <div className="flash-item-wrap">
+    <div className="flash-item-wrap has-hover-details">
       <button
         type="button"
         className="flash-product"
@@ -226,6 +279,7 @@ function FlashCard({
       >
         <div className="thumb">
           <Thumb item={item} eager={eager} />
+          <HoverDetails item={item} showPrice />
         </div>
         {item.off > 0 && <span className="discount">{item.off}% OFF</span>}
         <span className="name">{item.name}</span>
@@ -255,7 +309,7 @@ function DiscoverCard({
   onWishlist,
 }) {
   return (
-    <div className="discover-card-wrap">
+    <div className="discover-card-wrap has-hover-details">
       <button
         type="button"
         className="discover-card"
@@ -273,6 +327,7 @@ function DiscoverCard({
           </div>
           <CardReviews item={item} />
         </div>
+        <HoverDetails item={item} />
       </button>
       <WishlistButton
         item={item}
@@ -287,7 +342,7 @@ function DiscoverCard({
 /* ── SearchCard (Shopee-style result tile) ─────────────────────────── */
 function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
   return (
-    <div className="discover-card-wrap">
+    <div className="discover-card-wrap has-hover-details">
       <button
         type="button"
         className="discover-card"
@@ -318,6 +373,7 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
             {item.region && <span>{item.region}</span>}
           </div>
         </div>
+        <HoverDetails item={item} />
       </button>
       <WishlistButton
         item={item}
@@ -597,7 +653,7 @@ export default function HomePage() {
         .sort(
           (a, b) =>
             Number(a.sale_price) / Number(a.base_price) -
-            Number(b.sale_price) / Number(b.base_price),
+            Number(b.sale_price) / Number(a.base_price),
         )
         .slice(0, 7)
         .map((p) => ({
