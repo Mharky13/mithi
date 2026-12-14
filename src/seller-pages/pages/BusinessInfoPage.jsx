@@ -81,7 +81,6 @@ function readAuthToken() {
         localStorage.getItem(key) || sessionStorage.getItem(key) || "";
       if (val.trim()) return val.trim().replace(/^Bearer\s+/i, "");
     } catch {
-      /* ignore storage errors */
     }
   }
   return "";
@@ -110,7 +109,6 @@ function saveVerificationState(status, message = "", extra = {}) {
       }),
     );
   } catch {
-    /* ignore storage errors */
   }
 }
 
@@ -157,6 +155,20 @@ export default function BusinessInfoPage() {
 
   const handleRemoveBranch = (idx) => {
     setBranches((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleAddressResolved = (resolved) => {
+    const addressEl = $("address");
+    if (addressEl && resolved?.streetAddress) {
+      addressEl.value = resolved.streetAddress;
+      addressEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const zipEl = $("zip");
+    const digitsOnly = String(resolved?.postcode || "").replace(/\D/g, "").slice(0, 4);
+    if (zipEl && digitsOnly.length === 4) {
+      zipEl.value = digitsOnly;
+      zipEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
   };
 
   useEffect(() => {
@@ -793,6 +805,7 @@ export default function BusinessInfoPage() {
                 <LeafletPinPicker
                   coords={coords}
                   onChangeCoords={setCoords}
+                  onAddressResolved={handleAddressResolved}
                   presets={MAP_PRESETS}
                 />
 

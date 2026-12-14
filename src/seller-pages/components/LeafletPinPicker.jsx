@@ -3,6 +3,7 @@ import L from "leaflet";
 
 const LEAFLET_CSS_ID = "mithi-leaflet-css";
 const LEAFLET_CSS_URL = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
 
 function ensureLeafletCss() {
   if (typeof document === "undefined") return;
@@ -14,12 +15,101 @@ function ensureLeafletCss() {
   document.head.appendChild(link);
 }
 
-export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] }) {
+function formatReverseAddress(data, fallbackLabel = "") {
+  if (!data || typeof data !== "object") {
+    return { streetAddress: fallbackLabel, city: "", province: "", postcode: "" };
+  }
+  const addr = data.address || {};
+  const streetParts = [
+    addr.house_number,
+    addr.road || addr.street || addr.pedestrian || addr.footway,
+    addr.neighbourhood || addr.suburb || addr.quarter,
+  ].filter(Boolean);
+
+  const city =
+    addr.city ||
+    addr.municipality ||
+    addr.town ||
+    addr.village ||
+    "";
+  const province =
+    addr.province ||
+    addr.state ||
+    addr.region ||
+    "";
+  const postcode = addr.postcode || "";
+
+  const streetAddress =
+    streetParts.join(", ") ||
+    (typeof data.display_name === "string"
+      ? data.display_name.split(",").slice(0, 3).join(",").trim()
+      : fallbackLabel);
+
+  return {
+    streetAddress,
+    city,
+    province,
+    postcode,
+  };
+}
+
+export default function LeafletPinPicker({
+  coords,
+  onChangeCoords,
+  onAddressResolved,
+  presets = [],
+}) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
   const onChangeRef = useRef(onChangeCoords);
+  const onAddressRef = useRef(onAddressResolved);
+  const abortRef = useRef(null);
+
   onChangeRef.current = onChangeCoords;
+  onAddressRef.current = onAddressResolved;
+
+  const reverseGeocode = async (lat, lng, fallbackLabel = "") => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const url = `${NOMINATIM_REVERSE_URL}?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&addressdetails=1`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) {
+        if (fallbackLabel) {
+          onAddressRef.current?.({
+            streetAddress: fallbackLabel,
+            city: "",
+            province: "",
+            postcode: "",
+          });
+        }
+        return;
+      }
+      const json = await res.json();
+      const parsed = formatReverseAddress(json, fallbackLabel);
+      onAddressRef.current?.(parsed);
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (fallbackLabel) {
+        onAddressRef.current?.({
+          streetAddress: fallbackLabel,
+          city: "",
+          province: "",
+          postcode: "",
+        });
+      }
+    }
+  };
 
   useEffect(() => {
     ensureLeafletCss();
@@ -53,6 +143,7 @@ export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] 
       const lng = Number(e.latlng.lng.toFixed(6));
       marker.setLatLng([lat, lng]);
       onChangeRef.current?.({ lat, lng });
+      reverseGeocode(lat, lng);
     });
 
     const resizeTimer = setTimeout(() => {
@@ -70,6 +161,7 @@ export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] 
     return () => {
       clearTimeout(resizeTimer);
       resizeObserver.disconnect();
+      if (abortRef.current) abortRef.current.abort();
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
@@ -89,6 +181,12 @@ export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] 
     map.setView([lat, lng], map.getZoom(), { animate: true });
     map.invalidateSize();
   }, [coords?.lat, coords?.lng]);
+
+  const handlePresetClick = (preset) => {
+    const nextCoords = { lat: preset.lat, lng: preset.lng };
+    onChangeRef.current?.(nextCoords);
+    reverseGeocode(preset.lat, preset.lng, preset.label);
+  };
 
   return (
     <div
@@ -123,7 +221,7 @@ export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] 
               type="button"
               className="btn-outline"
               style={{ padding: "6px 10px", fontSize: 12 }}
-              onClick={() => onChangeCoords?.({ lat: preset.lat, lng: preset.lng })}
+              onClick={() => handlePresetClick(preset)}
             >
               {preset.label}
             </button>
@@ -144,7 +242,7 @@ export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] 
         }}
       />
       <p className="field-note" style={{ marginTop: 6 }}>
-        Click anywhere on the map to drop your store pin.
+        Click anywhere on the map or pick a location to auto-fill the address.
       </p>
     </div>
   );
