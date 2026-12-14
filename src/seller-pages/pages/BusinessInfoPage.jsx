@@ -14,13 +14,12 @@ import {
 } from "../hooks/useForms";
 import {
   REGIONS,
-  getProvinces as getBaseProvinces,
-  getCities as getBaseCities,
-  getCity as getBaseCity,
+  getProvinces,
+  getCities,
+  getCity,
   formatTin,
   escapeHtml,
 } from "../hooks/sellerData";
-import { HARDCODED_REGIONS, mergeHardcodedRegions } from "../hooks/phLocations";
 
 const DOCUMENT_TYPES = [
   "DTI Certificate of Business Name Registration",
@@ -61,60 +60,6 @@ const GROUPS = [
 ];
 const UPLOAD_IDS = ["primaryDoc", "idFront", "birCert", "birSeal"];
 
-const ALL_REGIONS = mergeHardcodedRegions(
-  Array.isArray(REGIONS) && REGIONS.length > 0 ? REGIONS : HARDCODED_REGIONS,
-);
-
-function getProvinces(regionName) {
-  if (!regionName) return [];
-  const fromBase = getBaseProvinces(regionName) || [];
-  const foundRegion = ALL_REGIONS.find(
-    (r) => String(r.name).toLowerCase() === String(regionName).toLowerCase(),
-  );
-  const fromHardcoded = foundRegion?.provinces || [];
-  const map = new Map();
-  for (const p of [...fromBase, ...fromHardcoded]) {
-    if (p?.name && !map.has(p.name.toLowerCase())) {
-      map.set(p.name.toLowerCase(), p);
-    }
-  }
-  return Array.from(map.values());
-}
-
-function getCities(regionName, provinceName) {
-  if (!regionName || !provinceName) return [];
-  const fromBase = getBaseCities(regionName, provinceName) || [];
-  const prov = getProvinces(regionName).find(
-    (p) => String(p.name).toLowerCase() === String(provinceName).toLowerCase(),
-  );
-  const fromHardcoded = prov?.cities || [];
-  const map = new Map();
-  for (const c of [...fromBase, ...fromHardcoded]) {
-    if (!c?.name) continue;
-    const key = c.name.toLowerCase();
-    if (!map.has(key)) {
-      map.set(key, { ...c, barangays: [...(c.barangays || [])] });
-    } else {
-      const existing = map.get(key);
-      existing.barangays = Array.from(
-        new Set([...(existing.barangays || []), ...(c.barangays || [])]),
-      );
-      if (!existing.postal && c.postal) existing.postal = c.postal;
-    }
-  }
-  return Array.from(map.values());
-}
-
-function getCity(regionName, provinceName, cityName) {
-  if (!cityName) return null;
-  const cities = getCities(regionName, provinceName);
-  const matched = cities.find(
-    (c) => String(c.name).toLowerCase() === String(cityName).toLowerCase(),
-  );
-  if (matched) return matched;
-  return getBaseCity(regionName, provinceName, cityName);
-}
-
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
 const DEFAULT_BACKEND_URL = "https://mithi-kgae.onrender.com";
 const API_BASE = (
@@ -126,7 +71,7 @@ function normalizePlaceName(val) {
   return String(val || "")
     .toLowerCase()
     .replace(
-      /\b(city of|municipality of|province of|barangay|brgy\.?|region\s+[ivx0-9]+\s*[-–—]?\s*|ncr\s*[-–—]?\s*)\b/gi,
+      /\b(city of|municipality of|province of|barangay|brgy\.?|region\s+[ivx0-9]+\s*[-–—()]?\s*|ncr\s*[-–—()]?\s*)\b/gi,
       "",
     )
     .replace(/[^a-z0-9\s]/g, " ")
@@ -200,6 +145,27 @@ function findBestOption(options, rawValue) {
   }
 
   return "";
+}
+
+function setSelectWithFallback(selectEl, options, placeholder, selectedValue) {
+  if (!selectEl) return;
+  const list = Array.isArray(options) ? [...options] : [];
+  const cleanSelected = String(selectedValue || "").trim();
+  if (
+    cleanSelected &&
+    !list.some((opt) => String(opt).toLowerCase() === cleanSelected.toLowerCase())
+  ) {
+    list.unshift(cleanSelected);
+  }
+  fillSelect(selectEl, list, placeholder);
+  if (cleanSelected) {
+    const match = list.find(
+      (opt) => String(opt).toLowerCase() === cleanSelected.toLowerCase(),
+    );
+    if (match) {
+      selectEl.value = match;
+    }
+  }
 }
 
 function readAuthToken() {
@@ -407,29 +373,36 @@ export default function BusinessInfoPage() {
 
       const cityObj = getCity(currentRegion, currentProvince, currentCity);
       const barangayOptions = cityObj ? cityObj.barangays : [];
-      const currentBarangay = barangayOptions.includes(barangayEl?.value || "")
-        ? barangayEl.value
-        : "";
+      const currentBarangay = barangayEl?.value || "";
 
-      fillSelect(
+      setSelectWithFallback(
         regionEl,
-        ALL_REGIONS.map((r) => r.name),
+        REGIONS.map((r) => r.name),
         "Select region",
+        currentRegion,
       );
-      if (regionEl && currentRegion) regionEl.value = currentRegion;
-
-      fillSelect(provinceEl, provinceOptions, "Select province");
-      if (provinceEl && currentProvince) provinceEl.value = currentProvince;
-
-      fillSelect(cityEl, cityOptions, "Select municipality");
-      if (cityEl && currentCity) cityEl.value = currentCity;
-
-      fillSelect(barangayEl, barangayOptions, "Select barangay");
-      if (barangayEl && currentBarangay) barangayEl.value = currentBarangay;
+      setSelectWithFallback(
+        provinceEl,
+        provinceOptions,
+        "Select province",
+        currentProvince,
+      );
+      setSelectWithFallback(
+        cityEl,
+        cityOptions,
+        "Select municipality",
+        currentCity,
+      );
+      setSelectWithFallback(
+        barangayEl,
+        barangayOptions,
+        "Select barangay",
+        currentBarangay,
+      );
 
       if (provinceEl) provinceEl.disabled = !regionEl?.value;
       if (cityEl) cityEl.disabled = !provinceEl?.value;
-      if (barangayEl) barangayEl.disabled = !cityEl?.value;
+      if (barangayEl) barangayEl.disabled = !cityEl?.value && !barangayEl?.value;
     };
 
     applyLocationRef.current = ({ region, province, municipality, barangay }) => {
@@ -439,14 +412,14 @@ export default function BusinessInfoPage() {
       const barangayEl = $("barangay");
       if (!regionEl || !provinceEl || !cityEl || !barangayEl) return;
 
-      const allRegions = ALL_REGIONS.map((r) => r.name);
+      const allRegions = REGIONS.map((r) => r.name);
       let matchedRegion =
         findBestOption(allRegions, region) ||
         findBestOption(allRegions, province) ||
         "";
 
       if (!matchedRegion && municipality) {
-        for (const r of ALL_REGIONS) {
+        for (const r of REGIONS) {
           for (const p of getProvinces(r.name)) {
             const foundCity = findBestOption(
               getCities(r.name, p.name).map((c) => c.name),
@@ -462,9 +435,7 @@ export default function BusinessInfoPage() {
         }
       }
 
-      if (matchedRegion) {
-        regionEl.value = matchedRegion;
-      }
+      setSelectWithFallback(regionEl, allRegions, "Select region", matchedRegion);
 
       const provinces = getProvinces(regionEl.value).map((p) => p.name);
       let matchedProvince = findBestOption(provinces, province) || "";
@@ -483,29 +454,33 @@ export default function BusinessInfoPage() {
       }
 
       provinceEl.disabled = !regionEl.value;
-      fillSelect(provinceEl, provinces, "Select province");
-      if (matchedProvince) {
-        provinceEl.value = matchedProvince;
-      }
+      setSelectWithFallback(
+        provinceEl,
+        provinces,
+        "Select province",
+        matchedProvince,
+      );
 
       const cities = getCities(regionEl.value, provinceEl.value).map(
         (c) => c.name,
       );
       const matchedCity = findBestOption(cities, municipality) || "";
       cityEl.disabled = !provinceEl.value;
-      fillSelect(cityEl, cities, "Select municipality");
-      if (matchedCity) {
-        cityEl.value = matchedCity;
-      }
+      setSelectWithFallback(cityEl, cities, "Select municipality", matchedCity);
 
       const cityObj = getCity(regionEl.value, provinceEl.value, cityEl.value);
       const barangays = cityObj ? cityObj.barangays : [];
-      const matchedBarangay = findBestOption(barangays, barangay) || "";
-      barangayEl.disabled = !cityEl.value;
-      fillSelect(barangayEl, barangays, "Select barangay");
-      if (matchedBarangay) {
-        barangayEl.value = matchedBarangay;
-      }
+      const cleanBarangay = String(barangay || "").trim();
+      const matchedBarangay =
+        findBestOption(barangays, cleanBarangay) || cleanBarangay;
+
+      barangayEl.disabled = !cityEl.value && !matchedBarangay;
+      setSelectWithFallback(
+        barangayEl,
+        barangays,
+        "Select barangay",
+        matchedBarangay,
+      );
 
       const zipEl = $("zip");
       if (zipEl && !zipEl.value && cityObj?.postal) {
@@ -1059,7 +1034,6 @@ export default function BusinessInfoPage() {
                   presets={MAP_PRESETS}
                 />
 
-                {/* Extra Branches Under Store */}
                 <div
                   className="mt-6"
                   style={{
