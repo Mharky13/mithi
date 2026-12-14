@@ -333,109 +333,51 @@ if ($method === 'POST') {
             dashRespond(403, ['success' => false, 'message' => 'Seller store not found.']);
         }
 
-        if ($action === 'save_product') {
+        if ($action === 'update_price' || $action === 'save_product') {
             $productId = filter_var($input['product_id'] ?? $input['id'] ?? null, FILTER_VALIDATE_INT) ?: 0;
-            $name = trim((string) ($input['name'] ?? ''));
             $price = isset($input['price']) && is_numeric($input['price']) ? (float) $input['price'] : -1.0;
-            $stock = isset($input['quantity']) && is_numeric($input['quantity']) ? max(0, (int) $input['quantity']) : 0;
-            $status = in_array(strtolower(trim((string) ($input['status'] ?? 'active'))), ['active', 'inactive'], true)
-                ? strtolower(trim((string) ($input['status'] ?? 'active')))
-                : 'active';
             $reason = isset($input['reason']) ? trim((string) $input['reason']) : null;
 
-            if ($name === '' || $price < 0) {
-                dashRespond(422, ['success' => false, 'message' => 'Product name and valid price are required.']);
+            if ($productId <= 0 || $price < 0) {
+                dashRespond(422, ['success' => false, 'message' => 'Select an existing product and enter a valid price.']);
             }
 
             $prodCols = dashTableColumns($db, 'products');
             $priceCol = dashResolveProductPriceColumn($prodCols);
 
             $db->beginTransaction();
-            if ($productId > 0) {
-                $existingStmt = $db->prepare("SELECT id, `{$priceCol}` AS current_price FROM products WHERE id = :id AND store_id = :store_id LIMIT 1");
-                $existingStmt->execute(['id' => $productId, 'store_id' => $storeId]);
-                $existing = $existingStmt->fetch();
-                if (!$existing) {
-                    $db->rollBack();
-                    dashRespond(404, ['success' => false, 'message' => 'Product not found in your store.']);
-                }
-                $oldPrice = (float) ($existing['current_price'] ?? 0.0);
-
-                $sets = ['name = :name', "`{$priceCol}` = :price"];
-                $params = ['name' => $name, 'price' => round($price, 2), 'id' => $productId, 'store_id' => $storeId];
-                if (in_array('status', $prodCols, true)) {
-                    $sets[] = 'status = :status';
-                    $params['status'] = $status;
-                }
-                if (in_array('updated_at', $prodCols, true)) {
-                    $sets[] = 'updated_at = NOW()';
-                }
-                $db->prepare('UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = :id AND store_id = :store_id')
-                    ->execute($params);
-
-                dashRecordPriceHistory($db, $productId, $storeId, $oldPrice, $price, $userId, $reason);
-            } else {
-                $nextProdId = dashNextId($db, 'products');
-                $cols = ['id', 'store_id', 'name', $priceCol];
-                $vals = [':id', ':store_id', ':name', ':price'];
-                $params = [
-                    'id'       => $nextProdId,
-                    'store_id' => $storeId,
-                    'name'     => $name,
-                    'price'    => round($price, 2),
-                ];
-                if (in_array('slug', $prodCols, true)) {
-                    $slugBase = strtolower(trim((string) preg_replace('/[^a-z0-9]+/i', '-', $name), '-'));
-                    $slug = ($slugBase !== '' ? $slugBase : 'product') . '-' . $nextProdId;
-                    $cols[] = 'slug';
-                    $vals[] = ':slug';
-                    $params['slug'] = $slug;
-                }
-                if (in_array('status', $prodCols, true)) {
-                    $cols[] = 'status';
-                    $vals[] = ':status';
-                    $params['status'] = $status;
-                }
-                if (in_array('created_at', $prodCols, true)) {
-                    $cols[] = 'created_at';
-                    $vals[] = 'NOW()';
-                }
-                $db->prepare('INSERT INTO products (' . implode(', ', $cols) . ') VALUES (' . implode(', ', $vals) . ')')
-                    ->execute($params);
-                $productId = $nextProdId;
-                dashRecordPriceHistory($db, $productId, $storeId, 0.0, $price, $userId, $reason ?? 'Initial listing price');
+            $existingStmt = $db->prepare("SELECT id, name, `{$priceCol}` AS current_price FROM products WHERE id = :id AND store_id = :store_id LIMIT 1");
+            $existingStmt->execute(['id' => $productId, 'store_id' => $storeId]);
+            $existing = $existingStmt->fetch();
+            if (!$existing) {
+                $db->rollBack();
+                dashRespond(404, ['success' => false, 'message' => 'Product not found in your store.']);
             }
 
-            if (dashTableExists($db, 'inventory')) {
-                $invCols = dashTableColumns($db, 'inventory');
-                $invCheck = $db->prepare('SELECT id FROM inventory WHERE product_id = :pid LIMIT 1');
-                $invCheck->execute(['pid' => $productId]);
-                if ($invCheck->fetchColumn() !== false) {
-                    $updSql = in_array('updated_at', $invCols, true)
-                        ? 'UPDATE inventory SET quantity = :qty, updated_at = NOW() WHERE product_id = :pid'
-                        : 'UPDATE inventory SET quantity = :qty WHERE product_id = :pid';
-                    $db->prepare($updSql)->execute(['qty' => $stock, 'pid' => $productId]);
-                } else {
-                    $insCols = ['product_id', 'quantity'];
-                    $insVals = [':pid', ':qty'];
-                    if (in_array('id', $invCols, true)) {
-                        array_unshift($insCols, 'id');
-                        array_unshift($insVals, ':id');
-                    }
-                    $invParams = ['pid' => $productId, 'qty' => $stock];
-                    if (in_array('id', $invCols, true)) {
-                        $invParams['id'] = dashNextId($db, 'inventory');
-                    }
-                    $db->prepare('INSERT INTO inventory (' . implode(', ', $insCols) . ') VALUES (' . implode(', ', $insVals) . ')')
-                        ->execute($invParams);
-                }
+            $oldPrice = (float) ($existing['current_price'] ?? 0.0);
+            $newPrice = round($price, 2);
+
+            $sets = ["`{$priceCol}` = :price"];
+            $params = ['price' => $newPrice, 'id' => $productId, 'store_id' => $storeId];
+            if (in_array('updated_at', $prodCols, true)) {
+                $sets[] = 'updated_at = NOW()';
             }
 
+            $db->prepare('UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = :id AND store_id = :store_id')
+                ->execute($params);
+
+            dashRecordPriceHistory($db, $productId, $storeId, $oldPrice, $newPrice, $userId, $reason);
             $db->commit();
+
             dashRespond(200, [
                 'success' => true,
-                'message' => 'Product saved and price history updated.',
-                'data'    => ['product_id' => $productId, 'name' => $name, 'price' => round($price, 2), 'quantity' => $stock, 'status' => $status],
+                'message' => 'Product price updated and recorded in price history.',
+                'data'    => [
+                    'product_id' => $productId,
+                    'name'       => (string) ($existing['name'] ?? ''),
+                    'old_price'  => $oldPrice,
+                    'price'      => $newPrice,
+                ],
             ]);
         }
 

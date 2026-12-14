@@ -47,18 +47,15 @@ export default function DashboardPage() {
     readVerificationState(),
   );
 
-  // Product management & price history state
+  // Price-only product management & price history state
   const [productsList, setProductsList] = useState([]);
   const [priceHistory, setPriceHistory] = useState([]);
-  const [editingProductId, setEditingProductId] = useState(null);
-  const [prodForm, setProdForm] = useState({
-    name: "",
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [priceForm, setPriceForm] = useState({
     price: "",
-    quantity: "10",
-    status: "active",
     reason: "",
   });
-  const [savingProduct, setSavingProduct] = useState(false);
+  const [savingPrice, setSavingPrice] = useState(false);
 
   useEffect(() => {
     setVerification(readVerificationState());
@@ -104,11 +101,26 @@ export default function DashboardPage() {
               ? dashExtra.data.products
               : [];
 
-          if (Array.isArray(dashExtra?.data?.products)) {
-            setProductsList(dashExtra.data.products);
-          } else if (Array.isArray(productResponse?.data?.items)) {
-            setProductsList(productResponse.data.items);
-          }
+          const resolvedProducts = Array.isArray(dashExtra?.data?.products)
+            ? dashExtra.data.products
+            : Array.isArray(productResponse?.data?.items)
+              ? productResponse.data.items
+              : [];
+
+          setProductsList(resolvedProducts);
+          setSelectedProductId((prev) => {
+            if (prev && resolvedProducts.some((item) => String(item.id) === String(prev))) {
+              return prev;
+            }
+            const firstId = resolvedProducts[0]?.id ? String(resolvedProducts[0].id) : "";
+            if (firstId) {
+              setPriceForm((f) => ({
+                ...f,
+                price: f.price === "" ? String(resolvedProducts[0].price ?? "") : f.price,
+              }));
+            }
+            return firstId;
+          });
 
           if (Array.isArray(dashExtra?.data?.price_history)) {
             setPriceHistory(dashExtra.data.price_history);
@@ -315,17 +327,27 @@ export default function DashboardPage() {
     return () => clearInterval(pollTimer);
   }, []);
 
-  const handleSaveProduct = async (e) => {
+  const handleSelectProduct = (idStr) => {
+    setSelectedProductId(idStr);
+    const match = productsList.find((item) => String(item.id) === String(idStr));
+    setPriceForm((prev) => ({
+      ...prev,
+      price: match ? String(match.price ?? "") : "",
+    }));
+  };
+
+  const handleUpdatePrice = async (e) => {
     e.preventDefault();
     if (isBanned) {
-      setPushBanner("Account is blocked/banned from managing products.");
+      setPushBanner("Account is blocked/banned from updating prices.");
       return;
     }
-    if (!prodForm.name.trim() || prodForm.price === "") {
-      setPushBanner("Enter product name and price.");
+    if (!selectedProductId || priceForm.price === "" || Number(priceForm.price) < 0) {
+      setPushBanner("Select an existing product and enter a valid price.");
       return;
     }
-    setSavingProduct(true);
+
+    setSavingPrice(true);
     setPushBanner("");
     try {
       const res = await fetch(DASHBOARD_ENDPOINT, {
@@ -336,39 +358,24 @@ export default function DashboardPage() {
           ...readAuthHeader(),
         },
         body: JSON.stringify({
-          action: "save_product",
-          product_id: editingProductId || undefined,
-          name: prodForm.name.trim(),
-          price: Number(prodForm.price),
-          quantity: Number(prodForm.quantity || 0),
-          status: prodForm.status,
-          reason: prodForm.reason.trim() || undefined,
+          action: "update_price",
+          product_id: Number(selectedProductId),
+          price: Number(priceForm.price),
+          reason: priceForm.reason.trim() || undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) {
-        throw new Error(json?.message || `Could not save product (HTTP ${res.status})`);
+        throw new Error(json?.message || `Could not update price (HTTP ${res.status})`);
       }
-      setPushBanner(json.message || "Product saved.");
-      setEditingProductId(null);
-      setProdForm({ name: "", price: "", quantity: "10", status: "active", reason: "" });
+      setPushBanner(json.message || "Product price updated.");
+      setPriceForm((prev) => ({ ...prev, reason: "" }));
       setRefreshKey((k) => k + 1);
     } catch (err) {
-      setPushBanner(err.message || "Failed to save product.");
+      setPushBanner(err.message || "Failed to update price.");
     } finally {
-      setSavingProduct(false);
+      setSavingPrice(false);
     }
-  };
-
-  const startEditProduct = (p) => {
-    setEditingProductId(p.id);
-    setProdForm({
-      name: String(p.name || ""),
-      price: String(p.price ?? ""),
-      quantity: String(p.quantity ?? 0),
-      status: String(p.status || "active"),
-      reason: "",
-    });
   };
 
   return (
@@ -376,7 +383,7 @@ export default function DashboardPage() {
       <section className="page-banner">
         <div>
           <h1>Kamusta, Sis</h1>
-          <p>Overview of your shop, products, price history, and orders.</p>
+          <p>Overview of your shop, product pricing, price history, and orders.</p>
         </div>
         <Link
           to="/home"
@@ -509,78 +516,59 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Product Management & Price History */}
+      {/* Product Price Management & Price History */}
       <div className="dash-grid" style={{ marginTop: 20 }}>
         <section className="panel">
-          <h2>Product management</h2>
+          <h2>Product price management</h2>
           <p className="panel-desc">
-            Add or update products and stock. Price changes automatically log to
+            Change the price of an existing product. Every price change logs to
             Price History.
           </p>
-          <form onSubmit={handleSaveProduct} style={{ display: "grid", gap: 10, marginTop: 14 }}>
+          <form onSubmit={handleUpdatePrice} style={{ display: "grid", gap: 10, marginTop: 14 }}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <input
+              <select
                 className="control"
-                type="text"
-                placeholder="Product name"
-                value={prodForm.name}
-                onChange={(e) => setProdForm((p) => ({ ...p, name: e.target.value }))}
-              />
+                value={selectedProductId}
+                onChange={(e) => handleSelectProduct(e.target.value)}
+                disabled={productsList.length === 0 || isBanned}
+              >
+                {productsList.length === 0 ? (
+                  <option value="">No existing products</option>
+                ) : (
+                  productsList.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name} ({peso(Number(p.price ?? 0))})
+                    </option>
+                  ))
+                )}
+              </select>
               <input
                 className="control"
                 type="number"
                 step="0.01"
                 min="0"
-                placeholder="Price (₱)"
-                value={prodForm.price}
-                onChange={(e) => setProdForm((p) => ({ ...p, price: e.target.value }))}
+                placeholder="New price (₱)"
+                value={priceForm.price}
+                onChange={(e) => setPriceForm((prev) => ({ ...prev, price: e.target.value }))}
+                disabled={productsList.length === 0 || isBanned}
               />
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <input
-                className="control"
-                type="number"
-                min="0"
-                placeholder="Stock quantity"
-                value={prodForm.quantity}
-                onChange={(e) => setProdForm((p) => ({ ...p, quantity: e.target.value }))}
-              />
-              <select
-                className="control"
-                value={prodForm.status}
-                onChange={(e) => setProdForm((p) => ({ ...p, status: e.target.value }))}
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
             </div>
             <input
               className="control"
               type="text"
               placeholder="Price change note / reason (optional)"
-              value={prodForm.reason}
-              onChange={(e) => setProdForm((p) => ({ ...p, reason: e.target.value }))}
+              value={priceForm.reason}
+              onChange={(e) => setPriceForm((prev) => ({ ...prev, reason: e.target.value }))}
+              disabled={productsList.length === 0 || isBanned}
             />
-            <div style={{ display: "flex", gap: 8 }}>
-              <button type="submit" className="btn-primary" disabled={savingProduct || isBanned}>
-                {savingProduct
-                  ? "Saving…"
-                  : editingProductId
-                    ? "Update Product"
-                    : "Add Product"}
+            <div>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={savingPrice || productsList.length === 0 || isBanned}
+              >
+                {savingPrice ? "Updating…" : "Change Price"}
               </button>
-              {editingProductId && (
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={() => {
-                    setEditingProductId(null);
-                    setProdForm({ name: "", price: "", quantity: "10", status: "active", reason: "" });
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
             </div>
           </form>
 
@@ -589,9 +577,8 @@ export default function DashboardPage() {
               <thead>
                 <tr>
                   <th>Product</th>
-                  <th>Price</th>
+                  <th>Current Price</th>
                   <th>Stock</th>
-                  <th>Status</th>
                   <th>Action</th>
                 </tr>
               </thead>
@@ -601,15 +588,14 @@ export default function DashboardPage() {
                     <td><strong>{p.name}</strong></td>
                     <td>{peso(Number(p.price ?? 0))}</td>
                     <td>{Number(p.quantity ?? 0)}</td>
-                    <td>{p.status || "active"}</td>
                     <td>
                       <button
                         type="button"
                         className="edit-btn"
                         disabled={isBanned}
-                        onClick={() => startEditProduct(p)}
+                        onClick={() => handleSelectProduct(String(p.id))}
                       >
-                        Edit
+                        Change Price
                       </button>
                     </td>
                   </tr>

@@ -55,16 +55,21 @@ export default function LeafletPinPicker({ coords, onChangeCoords, presets = [] 
       onChangeRef.current?.({ lat, lng });
     });
 
-    // Ensure tiles size correctly when revealed inside expandable onboarding sections
     const resizeTimer = setTimeout(() => {
       map.invalidateSize();
     }, 100);
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    resizeObserver.observe(el);
 
     mapRef.current = map;
     markerRef.current = marker;
 
     return () => {
       clearTimeout(resizeTimer);
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
