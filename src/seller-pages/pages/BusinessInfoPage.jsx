@@ -84,7 +84,9 @@ function findBestOption(options, rawValue) {
   const raw = String(rawValue || "").trim();
   if (!raw || list.length === 0) return "";
 
-  const exact = list.find((opt) => String(opt).toLowerCase() === raw.toLowerCase());
+  const exact = list.find(
+    (opt) => String(opt).toLowerCase() === raw.toLowerCase(),
+  );
   if (exact) return exact;
 
   const normTarget = normalizePlaceName(raw);
@@ -93,8 +95,8 @@ function findBestOption(options, rawValue) {
   const aliasMap = {
     "metro manila": ["ncr", "national capital region"],
     "central luzon": ["region iii"],
-    "calabarzon": ["region iv a", "region 4a"],
-    "mimaropa": ["region iv b", "region 4b"],
+    calabarzon: ["region iv a", "region 4a"],
+    mimaropa: ["region iv b", "region 4b"],
     "ilocos region": ["region i"],
     "cagayan valley": ["region ii"],
     "bicol region": ["region v"],
@@ -104,8 +106,8 @@ function findBestOption(options, rawValue) {
     "zamboanga peninsula": ["region ix"],
     "northern mindanao": ["region x"],
     "davao region": ["region xi"],
-    "soccsksargen": ["region xii"],
-    "caraga": ["region xiii"],
+    soccsksargen: ["region xii"],
+    caraga: ["region xiii"],
     "cordillera administrative region": ["car"],
     "bangsamoro autonomous region in muslim mindanao": ["barmm", "armm"],
   };
@@ -126,6 +128,22 @@ function findBestOption(options, rawValue) {
     }
   }
 
+  const targetTokens = normTarget.split(" ").filter((t) => t.length > 2);
+  if (targetTokens.length > 0) {
+    let bestOpt = "";
+    let bestScore = 0;
+    for (const opt of list) {
+      const normOpt = normalizePlaceName(opt);
+      if (!normOpt) continue;
+      const score = targetTokens.filter((t) => normOpt.includes(t)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestOpt = opt;
+      }
+    }
+    if (bestScore > 0) return bestOpt;
+  }
+
   return "";
 }
 
@@ -143,6 +161,7 @@ function readAuthToken() {
         localStorage.getItem(key) || sessionStorage.getItem(key) || "";
       if (val.trim()) return val.trim().replace(/^Bearer\s+/i, "");
     } catch {
+      /* ignore storage errors */
     }
   }
   return "";
@@ -171,6 +190,7 @@ function saveVerificationState(status, message = "", extra = {}) {
       }),
     );
   } catch {
+    /* ignore storage errors */
   }
 }
 
@@ -746,9 +766,7 @@ export default function BusinessInfoPage() {
             className="section-card"
             aria-labelledby="submit-business-information-title"
           >
-            <h2 id="submit-business-information-title">
-              Submission mode
-            </h2>
+            <h2 id="submit-business-information-title">Submission mode</h2>
             <p className="section-desc">
               Submit Now for document verification or Submit Later to start with
               your 3-day seller trial right away.

@@ -33,37 +33,39 @@ function formatReverseAddress(data, fallbackLabel = "") {
     addr.road || addr.street || addr.pedestrian || addr.footway,
   ].filter(Boolean);
 
+  const displaySegments =
+    typeof data.display_name === "string"
+      ? data.display_name
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+  const barangayFromDisplay =
+    displaySegments.find((seg) => /\b(barangay|brgy\.?)\b/i.test(seg)) || "";
+
   const barangay =
     addr.suburb ||
     addr.neighbourhood ||
     addr.quarter ||
     addr.village ||
     addr.hamlet ||
+    addr.city_district ||
+    barangayFromDisplay ||
     "";
 
-  const municipality =
-    addr.city ||
-    addr.municipality ||
-    addr.town ||
-    "";
+  const municipality = addr.city || addr.municipality || addr.town || "";
 
-  const province =
-    addr.province ||
-    addr.state_district ||
-    addr.county ||
-    "";
+  const province = addr.province || addr.state_district || addr.county || "";
 
-  const region =
-    addr.region ||
-    addr.state ||
-    "";
+  const region = addr.region || addr.state || "";
 
   const postcode = addr.postcode || "";
 
   const streetAddress =
     streetParts.join(", ") ||
-    (typeof data.display_name === "string"
-      ? data.display_name.split(",").slice(0, 2).join(",").trim()
+    (displaySegments.length > 0
+      ? displaySegments.slice(0, 2).join(", ")
       : fallbackLabel);
 
   return {
@@ -183,7 +185,11 @@ export default function LeafletPinPicker({
     onChangeRef.current?.({ lat, lng });
     const parsed = formatReverseAddress(item, item.display_name || searchQuery);
     if (!parsed.streetAddress && item.display_name) {
-      parsed.streetAddress = item.display_name.split(",").slice(0, 2).join(",").trim();
+      parsed.streetAddress = item.display_name
+        .split(",")
+        .slice(0, 2)
+        .join(",")
+        .trim();
     }
     onAddressRef.current?.(parsed);
     setSearchResults([]);
@@ -288,7 +294,8 @@ export default function LeafletPinPicker({
       >
         <strong>Map pin selector (Leaflet)</strong>
         <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
-          Lat: {Number(coords.lat).toFixed(4)} · Lng: {Number(coords.lng).toFixed(4)}
+          Lat: {Number(coords.lat).toFixed(4)} · Lng:{" "}
+          {Number(coords.lng).toFixed(4)}
         </span>
       </div>
 
@@ -353,7 +360,9 @@ export default function LeafletPinPicker({
       )}
 
       {presets.length > 0 && (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <div
+          style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}
+        >
           {presets.map((preset) => (
             <button
               key={preset.label}
@@ -381,7 +390,8 @@ export default function LeafletPinPicker({
         }}
       />
       <p className="field-note" style={{ marginTop: 6 }}>
-        Search a place, click the map, or pick a preset to auto-fill address, region, province, municipality, and barangay.
+        Search a place, click the map, or pick a preset to auto-fill address,
+        region, province, municipality, and barangay.
       </p>
     </div>
   );
