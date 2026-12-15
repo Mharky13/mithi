@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import SellerShell from '../components/SellerShell';
 import Icon from '../components/Icon';
-import { REGIONS, isEmail } from '../hooks/sellerData';
+import { isEmail } from '../hooks/sellerData';
+import { REGIONAL_FIND_REGIONS } from '../../data/regionalFindRegions';
 import { applyErrors as formsApplyErrors, fillSelect } from '../hooks/useForms';
 import { sellerApi } from '../../api/auth';
 
@@ -33,14 +34,20 @@ export default function StoreSettingsPage() {
       if (logoPlaceholder) logoPlaceholder.hidden = true;
     };
 
-    fillSelect($('region'), REGIONS.map((r) => r.name), 'Choose your region');
+    const regionNames = [...REGIONAL_FIND_REGIONS];
+    fillSelect($('region'), regionNames, 'Choose your region');
     fillSelect(status, ['Open', 'Closed', 'On vacation'], 'Select status');
     status.value = 'Open';
     sellerApi.store().then(({ data }) => {
       savedStore = data;
       if (!data.store) return;
       $('name').value = data.store.name || '';
-      $('region').value = data.store.region || '';
+      const savedRegion = String(data.store.region || '').trim();
+      if (savedRegion && !regionNames.includes(savedRegion)) {
+        regionNames.push(savedRegion);
+        fillSelect($('region'), regionNames, 'Choose your region');
+      }
+      $('region').value = savedRegion;
       $('description').value = data.store.description || '';
       $('email').value = data.user?.email || '';
       $('phone').value = (data.address?.phone || data.user?.phone || '').replace(/\D/g, '').slice(0, 13);

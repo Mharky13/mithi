@@ -4,30 +4,7 @@ import Navbar from "../components/shared/Navbar";
 import Footer from "../components/shared/Footer";
 import Toast from "../components/shared/Toast";
 import { catalogApi } from "../api/auth";
-
-const ALL_REGIONS = [
-  "National Capital Region (NCR)",
-  "Cordillera Administrative Region (CAR)",
-  "Region I (Ilocos Region)",
-  "Region II (Cagayan Valley)",
-  "Region III (Central Luzon)",
-  "Region IV-A (CALABARZON)",
-  "MIMAROPA Region",
-  "Region V (Bicol Region)",
-  "Region VI (Western Visayas)",
-  "Negros Island Region (NIR)",
-  "Region VII (Central Visayas)",
-  "Region VIII (Eastern Visayas)",
-  "Region IX (Zamboanga Peninsula)",
-  "Region X (Northern Mindanao)",
-  "Region XI (Davao Region)",
-  "Region XII (SOCCSKSARGEN)",
-  "Region XIII (Caraga)",
-  "Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)",
-  "Pampanga",
-  "Tarlac",
-  "Central Luzon",
-];
+import { REGIONAL_FIND_REGIONS } from "../data/regionalFindRegions";
 
 const REGION_DESC = {
   Pampanga: "Sisig, traditional crafts, and sweets",
@@ -39,7 +16,7 @@ const EXCLUDED_REGIONS = new Set(["bataan", "zambales"]);
 function mergeRegions(apiRegions = []) {
   const combined = [
     ...(Array.isArray(apiRegions) ? apiRegions : []),
-    ...ALL_REGIONS,
+    ...REGIONAL_FIND_REGIONS,
   ];
   const seen = new Set();
   const result = [];
