@@ -164,6 +164,10 @@ function dashUpsertDelivery(
     ?string $carrier = null,
     ?string $trackingNo = null
 ): array {
+    if (!dashTableExists($db, 'deliveries')) {
+        return ['delivery_id' => null, 'tracking_no' => $trackingNo];
+    }
+
     $cleanCarrier = ($carrier !== null && trim($carrier) !== '') ? trim($carrier) : null;
     $cleanTracking = ($trackingNo !== null && trim($trackingNo) !== '') ? trim($trackingNo) : null;
 
@@ -314,7 +318,15 @@ if ($userId === false || $userId === null || $userId <= 0) {
 
 if ($method === 'POST') {
     $input = $requestBody;
-    $action = trim((string) ($input['action'] ?? $_GET['action'] ?? ''));
+    $rawAction = strtolower(trim((string) ($input['action'] ?? $_GET['action'] ?? '')));
+
+    $action = match ($rawAction) {
+        'approve', 'approve_order' => 'approve_order',
+        'reject', 'reject_order', 'not_approve', 'not_approved' => 'reject_order',
+        'update_delivery', 'update_delivery_status' => 'update_delivery_status',
+        'update_price', 'save_product' => $rawAction,
+        default => $rawAction,
+    };
 
     if ($action === '') {
         dashRespond(400, ['success' => false, 'message' => 'Action is required.']);
@@ -381,7 +393,14 @@ if ($method === 'POST') {
             ]);
         }
 
-        $orderRef = trim((string) ($input['order_no'] ?? $input['order_id'] ?? ''));
+        $orderRef = trim((string) (
+            $input['order_no']
+            ?? $input['orderNo']
+            ?? $input['order_id']
+            ?? $input['orderId']
+            ?? $input['id']
+            ?? ''
+        ));
         if ($orderRef === '') {
             dashRespond(422, ['success' => false, 'message' => 'Order number or ID is required.']);
         }
@@ -416,7 +435,7 @@ if ($method === 'POST') {
         $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
 
         if ($action === 'approve_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['processing', 'to_ship', 'approved', 'pending']);
+            $orderStatus = dashResolveOrderStatus($db, ['confirmed', 'approved', 'accepted', 'processing', 'to_ship', 'shipped']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
 
             $db->beginTransaction();
@@ -441,23 +460,25 @@ if ($method === 'POST') {
         }
 
         if ($action === 'reject_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['not_approved', 'rejected', 'cancelled', 'canceled', 'pending']);
+            $orderStatus = dashResolveOrderStatus($db, ['not_approved', 'rejected', 'declined', 'cancelled', 'canceled']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
 
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
 
-            $delStmt = $db->prepare('SELECT id, status FROM deliveries WHERE order_id = :order_id LIMIT 1');
-            $delStmt->execute(['order_id' => $orderId]);
-            $delivery = $delStmt->fetch();
-            if ($delivery) {
-                if (strtolower((string) $delivery['status']) === 'preparing') {
-                    $db->prepare('DELETE FROM deliveries WHERE id = :id')
-                        ->execute(['id' => (int) $delivery['id']]);
-                } else {
-                    $db->prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = :id")
-                        ->execute(['id' => (int) $delivery['id']]);
+            if (dashTableExists($db, 'deliveries')) {
+                $delStmt = $db->prepare('SELECT id, status FROM deliveries WHERE order_id = :order_id LIMIT 1');
+                $delStmt->execute(['order_id' => $orderId]);
+                $delivery = $delStmt->fetch();
+                if ($delivery) {
+                    if (strtolower((string) $delivery['status']) === 'preparing') {
+                        $db->prepare('DELETE FROM deliveries WHERE id = :id')
+                            ->execute(['id' => (int) $delivery['id']]);
+                    } else {
+                        $db->prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = :id")
+                            ->execute(['id' => (int) $delivery['id']]);
+                    }
                 }
             }
 
@@ -484,7 +505,7 @@ if ($method === 'POST') {
             }
 
             $mappedOrderStatus = match ($deliveryStatus) {
-                'preparing'        => dashResolveOrderStatus($db, ['processing', 'to_ship', 'approved', 'pending']),
+                'preparing'        => dashResolveOrderStatus($db, ['confirmed', 'approved', 'processing', 'to_ship']),
                 'shipped',
                 'in_transit',
                 'out_for_delivery' => dashResolveOrderStatus($db, ['shipped', 'to_ship', 'processing']),
@@ -524,7 +545,7 @@ if ($method === 'POST') {
             ]);
         }
 
-        dashRespond(400, ['success' => false, 'message' => 'Unsupported action.']);
+        dashRespond(400, ['success' => false, 'message' => 'Unsupported action: ' . $rawAction]);
     } catch (Throwable $error) {
         if (isset($db) && $db->inTransaction()) {
             $db->rollBack();
