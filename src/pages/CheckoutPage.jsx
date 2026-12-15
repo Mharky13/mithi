@@ -865,13 +865,19 @@ export default function CheckoutPage() {
     const storeId = Number(coupon?.store_id || 0);
     return storeId > 0 ? Number(storeSubtotalById[storeId] || 0) : subtotal;
   };
-  const couponIsEligible = (coupon) => subtotalForCoupon(coupon) >= Number(coupon?.min_subtotal || 0);
+  const couponMatchesOrder = (coupon) => {
+    const storeId = Number(coupon?.store_id || 0);
+    return storeId <= 0 || Number(storeSubtotalById[storeId] || 0) > 0;
+  };
+  const couponIsEligible = (coupon) =>
+    couponMatchesOrder(coupon) && subtotalForCoupon(coupon) >= Number(coupon?.min_subtotal || 0);
 
   const search = voucherSearch.trim().toLowerCase();
   const claimedCoupons = meta.coupons.filter((c) =>
     claimedCodes.includes(c.code),
   );
-  const voucherList = claimedCoupons.filter(
+  const orderCoupons = claimedCoupons.filter(couponMatchesOrder);
+  const voucherList = orderCoupons.filter(
     (c) =>
       search === "" ||
       c.code.toLowerCase().includes(search) ||
@@ -880,7 +886,7 @@ export default function CheckoutPage() {
   );
 
   function applyBestVoucher() {
-    const eligibleList = claimedCoupons.filter(couponIsEligible);
+    const eligibleList = orderCoupons.filter(couponIsEligible);
     if (eligibleList.length === 0) return;
     const best = eligibleList.reduce((top, curr) => {
       const topDisc =
@@ -1816,9 +1822,7 @@ export default function CheckoutPage() {
                 >
                   Voucher
                 </label>
-                {claimedCoupons.some(
-                  (c) => subtotal >= Number(c.min_subtotal),
-                ) &&
+                {orderCoupons.some(couponIsEligible) &&
                   !selectedCoupon && (
                     <button
                       type="button"
@@ -1875,6 +1879,10 @@ export default function CheckoutPage() {
                       Claim one
                     </Link>{" "}
                     first.
+                  </p>
+                ) : voucherList.length === 0 && !voucherSearch.trim() && orderCoupons.length === 0 ? (
+                  <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
+                    Shop vouchers appear here when your order includes an item from that shop.
                   </p>
                 ) : voucherList.length === 0 ? (
                   <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
