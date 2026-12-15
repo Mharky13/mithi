@@ -653,28 +653,48 @@ try {
         $priceHistory = $phStmt->fetchAll();
     }
 
-    $orderScope = "
-        FROM orders o
-        INNER JOIN order_items oi ON oi.order_id = o.id
-        INNER JOIN products p ON p.id = oi.product_id
-        WHERE p.store_id = :store_id
-    ";
+    $hasOrderItems = dashTableExists($db, 'order_items');
+    $orderFromJoins = $hasOrderItems
+        ? " FROM orders o
+            INNER JOIN order_items oi ON oi.order_id = o.id
+            INNER JOIN products p ON p.id = oi.product_id "
+        : " FROM orders o ";
+    $orderWhere = $hasOrderItems
+        ? " WHERE p.store_id = :store_id "
+        : " WHERE 1 = 0 ";
+
+    $revenueExpr = $hasOrderItems
+        ? "COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.subtotal ELSE 0 END), 0)"
+        : "0";
 
     $totalsStmt = $db->prepare(
         "SELECT COUNT(DISTINCT o.id) AS order_count,
                 COUNT(DISTINCT CASE WHEN o.status = 'pending' THEN o.id END) AS pending_orders,
-                COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.subtotal ELSE 0 END), 0) AS revenue
-         {$orderScope}"
+                {$revenueExpr} AS revenue
+         {$orderFromJoins}
+         {$orderWhere}"
     );
     $totalsStmt->execute(['store_id' => $storeId]);
     $totals = $totalsStmt->fetch() ?: ['order_count' => 0, 'pending_orders' => 0, 'revenue' => 0];
 
+    $hasDeliveries = dashTableExists($db, 'deliveries');
+    $deliverySelect = $hasDeliveries
+        ? 'd.status AS delivery_status, d.carrier, d.tracking_no'
+        : 'NULL AS delivery_status, NULL AS carrier, NULL AS tracking_no';
+    $deliveryJoin = $hasDeliveries
+        ? ' LEFT JOIN deliveries d ON d.order_id = o.id '
+        : ' ';
+    $deliveryGroup = $hasDeliveries
+        ? ', d.status, d.carrier, d.tracking_no'
+        : '';
+
     $recentStmt = $db->prepare(
         "SELECT o.id, o.order_no, o.status, o.total, o.created_at,
-                d.status AS delivery_status, d.carrier, d.tracking_no
-         {$orderScope}
-         LEFT JOIN deliveries d ON d.order_id = o.id
-         GROUP BY o.id, o.order_no, o.status, o.total, o.created_at, d.status, d.carrier, d.tracking_no
+                {$deliverySelect}
+         {$orderFromJoins}
+         {$deliveryJoin}
+         {$orderWhere}
+         GROUP BY o.id, o.order_no, o.status, o.total, o.created_at{$deliveryGroup}
          ORDER BY o.created_at DESC, o.id DESC
          LIMIT 5"
     );
@@ -741,5 +761,5 @@ try {
     ]);
 } catch (Throwable $error) {
     error_log('Seller dashboard error: ' . $error->getMessage());
-    dashRespond(500, ['success' => false, 'message' => 'Dashboard data is temporarily unavailable.']);
+    dashRespond(500, ['success' => false, 'message' => 'Dashboard data is temporarily unavailable: ' . $error->getMessage()]);
 }
