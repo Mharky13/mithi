@@ -8,6 +8,23 @@ const cache = {
   barangaysByCity: new Map(),
 };
 
+function normalizeName(str = "") {
+  return String(str)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function findByName(items = [], name = "") {
+  const target = normalizeName(name);
+  if (!target) return null;
+  return (
+    items.find((item) => normalizeName(item?.name || item) === target) || null
+  );
+}
+
 async function fetchJson(paths) {
   for (const base of [PSGC_PRIMARY, PSGC_FALLBACK]) {
     for (const path of paths) {
