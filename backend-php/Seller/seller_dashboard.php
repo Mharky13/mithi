@@ -165,31 +165,6 @@ function dashResolveOrderStatus(PDO $db, array $candidates): string
     return $candidates[0];
 }
 
-function dashLockPendingSellerOrder(PDO $db, int $orderId): void
-{
-    $order = $db->prepare('SELECT `status` FROM `orders` WHERE `id` = :id LIMIT 1 FOR UPDATE');
-    $order->execute(['id' => $orderId]);
-    $current = strtolower(trim((string) $order->fetchColumn()));
-    if ($current !== 'pending') {
-        if ($db->inTransaction()) {
-            $db->rollBack();
-        }
-        dashRespond(409, ['success' => false, 'message' => 'This order is no longer waiting for a seller decision.']);
-    }
-
-    if (dashTableExists($db, 'deliveries')) {
-        $delivery = $db->prepare('SELECT `status` FROM `deliveries` WHERE `order_id` = :order_id LIMIT 1 FOR UPDATE');
-        $delivery->execute(['order_id' => $orderId]);
-        $deliveryStatus = strtolower(trim((string) $delivery->fetchColumn()));
-        if (in_array($deliveryStatus, ['preparing', 'shipped', 'in_transit', 'out_for_delivery', 'delivered'], true)) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-            dashRespond(409, ['success' => false, 'message' => 'This order has already entered delivery and can no longer be changed.']);
-        }
-    }
-}
-
 function dashUpsertDelivery(
     PDO $db,
     int $orderId,
@@ -474,7 +449,6 @@ if ($method === 'POST') {
             $orderStatus = dashResolveOrderStatus($db, ['to_ship', 'shipped', 'out_for_delivery', 'delivered']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
             $db->beginTransaction();
-            dashLockPendingSellerOrder($db, $orderId);
             $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             $deliveryInfo = dashUpsertDelivery($db, $orderId, 'preparing', $carrier, $trackingInput);
@@ -505,23 +479,6 @@ if ($method === 'POST') {
             $orderStatus = dashResolveOrderStatus($db, ['cancelled', 'not_approved']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
             $db->beginTransaction();
-            dashLockPendingSellerOrder($db, $orderId);
-            $items = $db->prepare('SELECT `product_id`, `variant_id`, `quantity` FROM `order_items` WHERE `order_id` = :order_id');
-            $items->execute(['order_id' => $orderId]);
-            $restock = $db->prepare(
-                'UPDATE `inventory`
-                 SET `quantity` = `quantity` + :quantity, `updated_at` = NOW()
-                 WHERE `product_id` = :product_id AND `variant_id` <=> :variant_id
-                 ORDER BY `quantity` DESC
-                 LIMIT 1'
-            );
-            foreach ($items->fetchAll() as $item) {
-                $restock->execute([
-                    'quantity' => (int) $item['quantity'],
-                    'product_id' => (int) $item['product_id'],
-                    'variant_id' => $item['variant_id'] === null ? null : (int) $item['variant_id'],
-                ]);
-            }
             $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             if (dashTableExists($db, 'deliveries')) {

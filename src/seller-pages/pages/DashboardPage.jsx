@@ -1234,7 +1234,7 @@ export default function DashboardPage() {
                     ].includes(st);
                   const canDecide =
                     !alreadyInDelivery &&
-                    st === "pending";
+                    ["pending", "not_approved"].includes(st);
                   const isRowBusy = decisionBusy.orderKey === orderKey;
                   const rowDisabled =
                     Boolean(decisionBusy.orderKey) ||

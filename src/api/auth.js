@@ -201,22 +201,9 @@ export const sellerApi = {
     images.forEach((image) => formData.append('images[]', image));
     return request('/Seller/seller_inventory.php', { method: 'POST', formData });
   },
-  orders: async (params = {}) => {
+  orders: (params = {}) => {
     const qs = new URLSearchParams({ action: 'orders', ...params }).toString();
-    return requireSellerSuccess(await request(`/Seller/seller_inventory.php?${qs}`, { method: 'GET' }));
-  },
-  decideOrder: async (orderRef, decision) => {
-    const isApprove = decision === 'approve';
-    return requireSellerSuccess(await request('/backend-php/Seller/seller_dashboard.php', {
-      method: 'POST',
-      body: {
-        action: isApprove ? 'approve_order' : 'reject_order',
-        order_no: String(orderRef),
-        note: isApprove
-          ? 'Seller approved order and sent it to deliveries'
-          : 'Seller declined the order',
-      },
-    }));
+    return request(`/Seller/seller_inventory.php?${qs}`, { method: 'GET' });
   },
   coupons: async () => requireSellerSuccess(await request('/Seller/seller_inventory.php?action=coupons', { method: 'GET' })),
   createCoupon: async (details) => {
