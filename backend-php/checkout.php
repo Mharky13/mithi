@@ -91,7 +91,9 @@ final class CheckoutProcessor
         $rows = $conn->query("
             SELECT id, code, type, value, min_subtotal, ends_at, usage_limit, used_count
             FROM coupons
-            WHERE is_active = 1 AND starts_at <= NOW() AND ends_at >= NOW()
+            WHERE is_active = 1
+              AND starts_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR)
+              AND ends_at >= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR)
             ORDER BY min_subtotal ASC, id ASC
         ")->fetchAll();
 
@@ -650,11 +652,21 @@ final class CheckoutProcessor
                 $couponStmt = $this->conn->prepare('SELECT * FROM coupons WHERE code = :code LIMIT 1 FOR UPDATE');
                 $couponStmt->execute(['code' => $couponCode]);
                 $coupon = $couponStmt->fetch();
+                $manilaTimeZone = new DateTimeZone('Asia/Manila');
+                $nowInManila = new DateTimeImmutable('now', $manilaTimeZone);
+                $startsAt = is_array($coupon)
+                    ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string) $coupon['starts_at'], $manilaTimeZone)
+                    : false;
+                $endsAt = is_array($coupon)
+                    ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string) $coupon['ends_at'], $manilaTimeZone)
+                    : false;
 
                 if (!$coupon
                     || (int) $coupon['is_active'] !== 1
-                    || strtotime((string) $coupon['starts_at']) > time()
-                    || strtotime((string) $coupon['ends_at']) < time()) {
+                    || !$startsAt
+                    || !$endsAt
+                    || $startsAt > $nowInManila
+                    || $endsAt < $nowInManila) {
                     throw new CheckoutRejected('This voucher is not available right now.');
                 }
                 if ($coupon['usage_limit'] !== null && (int) $coupon['used_count'] >= (int) $coupon['usage_limit']) {
