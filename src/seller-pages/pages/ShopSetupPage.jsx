@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import OnboardingShell from "../components/OnboardingShell";
 import Icon from "../components/Icon";
@@ -51,8 +51,6 @@ export default function ShopSetupPage() {
   const postalRef = useRef(null);
   const submittedRef = useRef(false);
 
-  const [manualPostal, setManualPostal] = useState(false);
-
   useEffect(() => {
     let cancelled = false;
     let locationSeq = 0;
@@ -94,17 +92,19 @@ export default function ShopSetupPage() {
       return v;
     };
 
-    const resetPostalState = (zipCode = "") => {
-      const hasZip = /^\d{4}$/.test(String(zipCode || "").trim());
-      if (hasZip) {
-        setManualPostal(false);
-        if (postal && postal.tagName === "SELECT") {
-          fillSelect(postal, [zipCode], "Select postal code");
-          postal.value = zipCode;
-          postal.disabled = false;
-        }
-      } else {
-        setManualPostal(true);
+    const setPostalField = (cityObj) => {
+      if (!postal) return;
+      if (!cityObj) {
+        postal.value = "";
+        postal.disabled = true;
+        return;
+      }
+      postal.disabled = false;
+      const zip = String(cityObj.postal || "").trim();
+      if (/^\d{4}$/.test(zip)) {
+        postal.value = zip;
+      } else if (!/^\d{4}$/.test(postal.value.trim())) {
+        postal.value = "";
       }
     };
 
@@ -151,7 +151,7 @@ export default function ShopSetupPage() {
         if (province) province.disabled = true;
         if (city) city.disabled = true;
         if (barangay) barangay.disabled = true;
-        resetPostalState("");
+        setPostalField(null);
 
         if (regObj) {
           provincesList = await fetchPsgcProvinces(regObj.code, regObj.name);
@@ -177,7 +177,7 @@ export default function ShopSetupPage() {
         setSelectPlaceholder(barangay, "Select barangay");
         if (city) city.disabled = true;
         if (barangay) barangay.disabled = true;
-        resetPostalState("");
+        setPostalField(null);
 
         if (regObj && provObj) {
           citiesList = await fetchPsgcCitiesMunicipalities(
@@ -203,15 +203,13 @@ export default function ShopSetupPage() {
           cityObj ? "Loading barangays..." : "Select barangay",
         );
         if (barangay) barangay.disabled = true;
+        setPostalField(cityObj);
 
         if (cityObj) {
-          resetPostalState(cityObj.postal);
           barangaysList = await fetchPsgcBarangays(cityObj.code);
           if (cancelled || seq !== locationSeq) return;
           fillSelect(barangay, barangaysList, "Select barangay");
           if (barangay) barangay.disabled = barangaysList.length === 0;
-        } else {
-          resetPostalState("");
         }
       }
     };
@@ -560,29 +558,17 @@ export default function ShopSetupPage() {
                   <label className="field-label" htmlFor="postal">
                     Postal code *
                   </label>
-                  {manualPostal ? (
-                    <input
-                      className="control"
-                      id="postal"
-                      name="postal"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      placeholder="Enter 4-digit postal code"
-                      ref={postalRef}
-                    />
-                  ) : (
-                    <div className="select-wrap">
-                      <select
-                        className="control"
-                        id="postal"
-                        name="postal"
-                        disabled
-                        ref={postalRef}
-                      />
-                      <Icon name="chevron-down" />
-                    </div>
-                  )}
+                  <input
+                    className="control"
+                    id="postal"
+                    name="postal"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="Enter 4-digit postal code"
+                    disabled
+                    ref={postalRef}
+                  />
                   <p className="field-error" id="postal-error" hidden></p>
                 </div>
               </div>
