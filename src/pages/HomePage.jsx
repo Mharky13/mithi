@@ -1,23 +1,24 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import Footer from "../components/shared/Footer";
 import Toast from "../components/shared/Toast";
 import { authApi, catalogApi } from "../api/auth";
 
-// Banner images
 import header1 from "../assets/home/HEADER1.png";
 import header2 from "../assets/home/HEADER2.png";
 import header3 from "../assets/home/HEADER3.png";
 
 import tarsisPng from "../assets/home/Tarsis.png";
 
-// Misc
 import leafDiscount from "../assets/home/Leaf Percent Discount.svg";
 
 const LAST_VIEWED_KEY = "mithi_last_viewed";
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  "/api";
 
-/* ── Section tabs (design only; products come from the API) ─────────── */
 const TOP_CATS = [
   { key: "popular", title: "Top Products", g: ["#e18d17", "#d98312"] },
   { key: "new", title: "New Arrivals", g: ["#ee8fa6", "#d9607e"] },
@@ -30,20 +31,6 @@ const peso = (n) => {
   const safe = Number.isFinite(value) ? value : 0;
   return "₱" + safe.toLocaleString("en-PH", { minimumFractionDigits: 2 });
 };
-
-function getEffectivePrice(item) {
-  if (!item) return 0;
-  const base = Number(item.base_price) || 0;
-  const sale = Number(item.sale_price);
-  return sale > 0 && sale < base ? sale : base;
-}
-
-function hasDiscount(item) {
-  if (!item) return false;
-  const base = Number(item.base_price) || 0;
-  const sale = Number(item.sale_price);
-  return sale > 0 && sale < base;
-}
 
 function formatSoldLabel(soldCount) {
   const sold = Number(soldCount) || 0;
@@ -68,7 +55,7 @@ function rememberViewed(item) {
     const entry = {
       id: item.id,
       name: item.name,
-      price: item.price ?? getEffectivePrice(item),
+      price: item.price ?? 0,
       image: item.image || null,
       at: Date.now(),
     };
@@ -78,11 +65,22 @@ function rememberViewed(item) {
     list.unshift(entry);
     localStorage.setItem(LAST_VIEWED_KEY, JSON.stringify(list.slice(0, 30)));
   } catch {
-    /* storage unavailable — ignore */
   }
 }
 
-/* ── Smooth floating hover details shown on mouse hover ────────────── */
+async function fetchActiveFlashSales() {
+  const base = String(API_BASE || "/api").replace(/\/+$/, "");
+  const res = await fetch(`${base}/flash_sales.php`, {
+    method: "GET",
+    credentials: "include",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.success === false) {
+    throw new Error(data.message || "Could not load flash sales.");
+  }
+  return Array.isArray(data.flash_sales) ? data.flash_sales : [];
+}
+
 function CardHoverDetails({ item, showRating = true }) {
   const region = item.region ? String(item.region).trim() : "";
   const categoryName =
@@ -92,7 +90,9 @@ function CardHoverDetails({ item, showRating = true }) {
     "";
   const rating = Number(item.rating) || 0;
   const reviewCount = Number(item.review_count) || 0;
-  const stock = Number(item.stock ?? item.stock_qty ?? item.quantity);
+  const stock = Number(
+    item.flash_stock ?? item.stock ?? item.stock_qty ?? item.quantity,
+  );
   const description = String(
     item.short_description || item.description || "",
   ).trim();
@@ -141,7 +141,6 @@ function CardHoverDetails({ item, showRating = true }) {
   );
 }
 
-/* ── Compact review line shared by product cards ────────────────────── */
 function CardReviews({ item }) {
   const count = Number(item.review_count) || 0;
   if (count <= 0) {
@@ -201,7 +200,6 @@ function TopCard({
   onWishlist,
   eager = false,
 }) {
-  const price = getEffectivePrice(item);
   return (
     <div className="top-card-wrap">
       <button
@@ -215,7 +213,7 @@ function TopCard({
           <span className="sales">{formatSoldLabel(item.sold_count)}</span>
         </span>
         <span className="card-name">{item.name}</span>
-        <span className="top-price">{peso(price)}</span>
+        <span className="top-price">{peso(item.price)}</span>
         <CardHoverDetails item={item} />
       </button>
       <WishlistButton
@@ -228,7 +226,6 @@ function TopCard({
   );
 }
 
-/* ── Product thumb (falls back to the item name when no image) ──────── */
 function Thumb({ item, className = "", eager = false }) {
   const [failed, setFailed] = useState(false);
 
@@ -267,7 +264,6 @@ function Thumb({ item, className = "", eager = false }) {
   );
 }
 
-/* ── FlashCard ─────────────────────────────────────────────────────── */
 function FlashCard({
   item,
   onOpen,
@@ -307,7 +303,6 @@ function FlashCard({
   );
 }
 
-/* ── DiscoverCard ──────────────────────────────────────────────────── */
 function DiscoverCard({
   item,
   onOpen,
@@ -346,7 +341,6 @@ function DiscoverCard({
   );
 }
 
-/* ── SearchCard (Shopee-style result tile) ─────────────────────────── */
 function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
   return (
     <div className="discover-card-wrap">
@@ -392,9 +386,6 @@ function SearchCard({ item, onOpen, isWishlisted, wishlistBusy, onWishlist }) {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════
-   HomePage
-   ═══════════════════════════════════════════════════════════════════ */
 export default function HomePage() {
   const [topIdx, setTopIdx] = useState(0);
   const [topPaused, setTopPaused] = useState(false);
@@ -403,8 +394,10 @@ export default function HomePage() {
   const [searchRegion, setSearchRegion] = useState("all");
   const [recentItems, setRecentItems] = useState(() => readRecentlyViewed());
   const [flashIdx, setFlashIdx] = useState(0);
+  const [timeLeft, setTimeLeft] = useState("");
   const [toast, setToast] = useState({ message: "", type: "info" });
   const [products, setProducts] = useState([]);
+  const [flashSales, setFlashSales] = useState([]);
   const [categories, setCategories] = useState([]);
   const [wishlistIds, setWishlistIds] = useState(() => new Set());
   const [wishlistBusyId, setWishlistBusyId] = useState(null);
@@ -420,15 +413,76 @@ export default function HomePage() {
     categories.find((category) => category.slug === categorySlug)?.name ||
     categorySlug;
 
+  const flashByProductId = useMemo(() => {
+    const map = new Map();
+    for (const sale of flashSales) {
+      const pid = Number(sale.product_id);
+      const flashPrice = Number(sale.flash_price);
+      if (Number.isSafeInteger(pid) && pid > 0 && flashPrice > 0) {
+        map.set(pid, {
+          flashSaleId: Number(sale.flash_sale_id),
+          flashPrice,
+          originalPrice: Number(sale.original_price) || 0,
+          discountPercent: Number(sale.discount_percent) || 0,
+          flashStock: Number(sale.flash_stock) || 0,
+          endsAt: sale.ends_at || null,
+        });
+      }
+    }
+    return map;
+  }, [flashSales]);
+
+  const getBasePrice = useCallback(
+    (item) => {
+      if (!item) return 0;
+      const flash = flashByProductId.get(Number(item.id));
+      const base = Number(item.base_price ?? item.price) || 0;
+      if (flash && flash.originalPrice > base) return flash.originalPrice;
+      return base;
+    },
+    [flashByProductId],
+  );
+
+  const getEffectivePrice = useCallback(
+    (item) => {
+      if (!item) return 0;
+      const flash = flashByProductId.get(Number(item.id));
+      const base = getBasePrice(item);
+      if (flash && flash.flashPrice > 0 && (base <= 0 || flash.flashPrice < base)) {
+        return flash.flashPrice;
+      }
+      const sale = Number(item.sale_price);
+      return sale > 0 && (base <= 0 || sale < base) ? sale : base;
+    },
+    [flashByProductId, getBasePrice],
+  );
+
+  const hasDiscount = useCallback(
+    (item) => {
+      if (!item) return false;
+      const flash = flashByProductId.get(Number(item.id));
+      if (flash && flash.flashPrice > 0) {
+        const base = getBasePrice(item);
+        return base <= 0 || flash.flashPrice < base;
+      }
+      const base = Number(item.base_price) || 0;
+      const sale = Number(item.sale_price);
+      return sale > 0 && sale < base;
+    },
+    [flashByProductId, getBasePrice],
+  );
+
   const availableTopIndices = useMemo(() => {
-    if (products.length === 0) return [0];
+    if (products.length === 0 && flashSales.length === 0) return [0];
     return [
       0,
       1,
       ...(products.some((product) => product.region) ? [2] : []),
-      ...(products.some((product) => hasDiscount(product)) ? [3] : []),
+      ...(products.some((product) => hasDiscount(product)) || flashSales.length > 0
+        ? [3]
+        : []),
     ];
-  }, [products]);
+  }, [products, flashSales, hasDiscount]);
 
   const availableTopKey = availableTopIndices.join(",");
   const activeTopIdx = availableTopIndices.includes(topIdx)
@@ -463,7 +517,6 @@ export default function HomePage() {
     }
   }, [availableRegions, selectedRegion, searchRegion]);
 
-  /* Load catalogue from the backend (filtered when searching or filtering by category) */
   useEffect(() => {
     let cancelled = false;
     setLoaded(false);
@@ -472,29 +525,35 @@ export default function HomePage() {
     setSearchRegion("all");
     setFlashIdx(0);
     if (q || categorySlug) setProducts([]);
-    catalogApi
-      .products({
+
+    Promise.all([
+      catalogApi.products({
         per_page: 60,
         sort: "popular",
         availability: "in_stock",
         ...(q ? { q } : {}),
         ...(categorySlug ? { category: categorySlug } : {}),
-      })
-      .then((res) => {
+      }),
+      fetchActiveFlashSales().catch(() => []),
+    ])
+      .then(([res, activeSales]) => {
         if (cancelled) return;
         setProducts(res.data || []);
         setCategories(res.categories || []);
+        setFlashSales(activeSales);
         setCatalogError("");
         setLoaded(true);
       })
       .catch((error) => {
         if (cancelled) return;
         setProducts([]);
+        setFlashSales([]);
         setCatalogError(
           error.message || "Products are temporarily unavailable.",
         );
         setLoaded(true);
       });
+
     return () => {
       cancelled = true;
     };
@@ -586,7 +645,6 @@ export default function HomePage() {
     }
   }
 
-  /* Keep the carousel on categories that have products to show; pause on hover/focus. */
   useEffect(() => {
     if (!loaded || topPaused) return undefined;
     const topIndices = availableTopKey.split(",").map(Number);
@@ -604,9 +662,29 @@ export default function HomePage() {
     return () => clearInterval(t);
   }, [loaded, topPaused, availableTopKey]);
 
+  const enrichedProducts = useMemo(
+    () =>
+      products.map((p) => {
+        const base = getBasePrice(p);
+        const price = getEffectivePrice(p);
+        const old = hasDiscount(p) && base > price ? base : 0;
+        const flash = flashByProductId.get(Number(p.id));
+        return {
+          ...p,
+          base_price: base,
+          price,
+          old,
+          flash_sale_id: flash?.flashSaleId ?? null,
+          flash_stock: flash?.flashStock ?? null,
+          ends_at: flash?.endsAt ?? null,
+        };
+      }),
+    [products, getBasePrice, getEffectivePrice, hasDiscount, flashByProductId],
+  );
+
   const sectionProducts = useMemo(() => {
-    if (products.length === 0) return [];
-    const list = [...products];
+    if (enrichedProducts.length === 0) return [];
+    const list = [...enrichedProducts];
     switch (activeCat.key) {
       case "new":
         return list
@@ -626,11 +704,7 @@ export default function HomePage() {
       case "sale":
         return list
           .filter((p) => hasDiscount(p))
-          .sort(
-            (a, b) =>
-              Number(a.sale_price) / Number(a.base_price) -
-              Number(b.sale_price) / Number(b.base_price),
-          )
+          .sort((a, b) => a.price - b.price)
           .slice(0, 6);
       default:
         return list
@@ -639,7 +713,7 @@ export default function HomePage() {
           )
           .slice(0, 6);
     }
-  }, [products, activeCat.key, selectedRegion]);
+  }, [enrichedProducts, activeCat.key, selectedRegion, hasDiscount]);
 
   function moveTopCategory(direction) {
     setSelectedRegion("all");
@@ -653,42 +727,94 @@ export default function HomePage() {
     });
   }
 
-  const flashItems = useMemo(
-    () =>
-      products
-        .filter((p) => hasDiscount(p))
-        .sort(
-          (a, b) =>
-            Number(a.sale_price) / Number(a.base_price) -
-            Number(b.sale_price) / Number(b.base_price),
-        )
-        .slice(0, 7)
-        .map((p) => ({
-          ...p,
-          price: Number(p.sale_price),
-          off: Math.round(
-            (1 - Number(p.sale_price) / Number(p.base_price)) * 100,
-          ),
-        })),
-    [products],
-  );
+  const flashItems = useMemo(() => {
+    const productMap = new Map(enrichedProducts.map((p) => [Number(p.id), p]));
+    const items = [];
 
-  const discoverItems = useMemo(
-    () =>
-      products.map((p) => ({
+    for (const sale of flashSales) {
+      const pid = Number(sale.product_id);
+      const existing = productMap.get(pid);
+      const flashPrice = Number(sale.flash_price) || 0;
+      if (flashPrice <= 0) continue;
+
+      const basePrice =
+        Number(existing?.base_price) ||
+        Number(sale.original_price) ||
+        flashPrice;
+      const off =
+        Number(sale.discount_percent) > 0
+          ? Number(sale.discount_percent)
+          : basePrice > flashPrice
+            ? Math.round((1 - flashPrice / basePrice) * 100)
+            : 0;
+
+      items.push({
+        ...(existing || {}),
+        id: pid,
+        name: existing?.name || sale.name || `Product #${pid}`,
+        image: existing?.image || sale.image_url || null,
+        base_price: basePrice,
+        price: flashPrice,
+        old: basePrice > flashPrice ? basePrice : 0,
+        off,
+        flash_sale_id: Number(sale.flash_sale_id),
+        flash_stock: Number(sale.flash_stock) || 0,
+        ends_at: sale.ends_at || null,
+        sold_count: Number(existing?.sold_count) || 0,
+      });
+    }
+
+    if (items.length > 0) return items.slice(0, 10);
+
+    return enrichedProducts
+      .filter((p) => hasDiscount(p))
+      .slice(0, 7)
+      .map((p) => ({
         ...p,
-        price: getEffectivePrice(p),
-        old: hasDiscount(p) ? Number(p.base_price) : 0,
-      })),
-    [products],
-  );
+        off:
+          p.base_price > p.price
+            ? Math.round((1 - p.price / p.base_price) * 100)
+            : 0,
+      }));
+  }, [enrichedProducts, flashSales, hasDiscount]);
 
-  const dailyPick = products[0] || null;
+  useEffect(() => {
+    const nearestEnd = flashItems
+      .map((item) => item.ends_at)
+      .filter(Boolean)
+      .map((d) => new Date(String(d).replace(" ", "T")).getTime())
+      .filter((ms) => Number.isFinite(ms) && ms > Date.now())
+      .sort((a, b) => a - b)[0];
+
+    if (!nearestEnd) {
+      setTimeLeft("");
+      return undefined;
+    }
+
+    const tick = () => {
+      const diff = Math.max(0, nearestEnd - Date.now());
+      const hrs = String(Math.floor(diff / 3600000)).padStart(2, "0");
+      const mins = String(Math.floor((diff % 3600000) / 60000)).padStart(
+        2,
+        "0",
+      );
+      const secs = String(Math.floor((diff % 60000) / 1000)).padStart(2, "0");
+      setTimeLeft(`${hrs}:${mins}:${secs}`);
+    };
+
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [flashItems]);
+
+  const discoverItems = enrichedProducts;
+
+  const dailyPick = enrichedProducts[0] || null;
   const dailySold = Number(dailyPick?.sold_count) || 0;
-  const dailyPrice = getEffectivePrice(dailyPick);
+  const dailyPrice = dailyPick ? dailyPick.price : 0;
 
   const searchResults = useMemo(() => {
-    const filtered = products.filter((p) => {
+    const filtered = enrichedProducts.filter((p) => {
       if (onlyDiscounted && !hasDiscount(p)) return false;
       if (
         searchRegion !== "all" &&
@@ -700,25 +826,19 @@ export default function HomePage() {
       return true;
     });
 
-    const list = filtered.map((p) => ({
-      ...p,
-      price: getEffectivePrice(p),
-      old: hasDiscount(p) ? Number(p.base_price) : 0,
-    }));
-
     switch (searchSort) {
       case "price_asc":
-        return list.sort((a, b) => a.price - b.price);
+        return [...filtered].sort((a, b) => a.price - b.price);
       case "price_desc":
-        return list.sort((a, b) => b.price - a.price);
+        return [...filtered].sort((a, b) => b.price - a.price);
       case "newest":
-        return list.sort(
+        return [...filtered].sort(
           (a, b) => new Date(b.created_at) - new Date(a.created_at),
         );
       default:
-        return list;
+        return filtered;
     }
-  }, [products, onlyDiscounted, searchRegion, searchSort]);
+  }, [enrichedProducts, onlyDiscounted, searchRegion, searchSort, hasDiscount]);
 
   function resetSearchFilters() {
     setOnlyDiscounted(false);
@@ -991,7 +1111,6 @@ export default function HomePage() {
           </section>
         ) : (
           <>
-            {/* ── Promo banners ── */}
             <section className="promos">
               <div className="promo-card">
                 <img src={header1} alt="Get that bag, sis! Mithi banner" />
@@ -1006,7 +1125,6 @@ export default function HomePage() {
               </div>
             </section>
 
-            {/* ── Top Products ── */}
             <section
               className="products-section"
               style={{ "--g1": activeCat.g[0], "--g2": activeCat.g[1] }}
@@ -1117,7 +1235,6 @@ export default function HomePage() {
               </div>
             </section>
 
-            {/* ── Flash Sale ── */}
             <div className="flash-wrap">
               <div
                 className={`flash${loaded && flashItems.length === 0 ? " is-empty" : ""}`}
@@ -1131,6 +1248,22 @@ export default function HomePage() {
                       <em>FLASH</em>
                       <span className="regular-sales"> SALES</span>
                     </span>
+                    {timeLeft && (
+                      <span
+                        className="flash-timer"
+                        style={{
+                          marginLeft: 6,
+                          padding: "2px 8px",
+                          borderRadius: 6,
+                          background: "var(--orange, #e18d17)",
+                          color: "#fff",
+                          fontSize: 12,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {timeLeft}
+                      </span>
+                    )}
                   </span>
                   <a href="#discover" className="see-all">
                     See All ›
@@ -1181,7 +1314,6 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* ── Daily Pick ── */}
             <div className="daily">
               <h2
                 className="daily-title"
@@ -1273,7 +1405,6 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* ── Recently Viewed ── */}
             {visibleRecent.length > 0 && (
               <section
                 className="recent-strip"
@@ -1288,7 +1419,6 @@ export default function HomePage() {
                       try {
                         localStorage.removeItem(LAST_VIEWED_KEY);
                       } catch {
-                        /* ignore */
                       }
                       setRecentItems([]);
                     }}
@@ -1317,7 +1447,6 @@ export default function HomePage() {
               </section>
             )}
 
-            {/* ── Daily Discover ── */}
             <h2 className="discover-title" id="discover">
               DAILY DISCOVER,<span className="sis"> SIS!</span>
             </h2>
