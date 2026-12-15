@@ -465,6 +465,42 @@ function couponLabel(c) {
     : `${amount} your order`;
 }
 
+function allocateStoreVoucherDiscount(items, coupon, discount) {
+  const storeId = Number(coupon?.store_id || 0);
+  if (storeId <= 0 || discount <= 0) return new Map();
+
+  const eligibleItems = items
+    .map((item, index) => ({
+      item,
+      index,
+      subtotalCents: Math.max(0, Math.round(Number(item.subtotal || 0) * 100)),
+    }))
+    .filter(({ item, subtotalCents }) =>
+      Number(item.store_id || 0) === storeId && subtotalCents > 0,
+    );
+  const subtotalCents = eligibleItems.reduce((sum, entry) => sum + entry.subtotalCents, 0);
+  const discountCents = Math.min(Math.round(discount * 100), subtotalCents);
+  if (subtotalCents <= 0 || discountCents <= 0) return new Map();
+
+  let allocatedCents = 0;
+  const shares = eligibleItems.map((entry) => {
+    const numerator = BigInt(discountCents) * BigInt(entry.subtotalCents);
+    const baseCents = Number(numerator / BigInt(subtotalCents));
+    allocatedCents += baseCents;
+    return { ...entry, cents: baseCents, remainder: numerator % BigInt(subtotalCents) };
+  });
+
+  shares.sort((left, right) => {
+    if (left.remainder === right.remainder) return left.index - right.index;
+    return left.remainder > right.remainder ? -1 : 1;
+  });
+  for (let centsLeft = discountCents - allocatedCents, index = 0; centsLeft > 0; centsLeft -= 1, index += 1) {
+    shares[index % shares.length].cents += 1;
+  }
+
+  return new Map(shares.map(({ item, cents }) => [Number(item.cart_item_id), cents / 100]));
+}
+
 export default function CheckoutPage() {
   const [items, setItems] = useState([]);
   const [activeCartName, setActiveCartName] = useState("");
@@ -477,7 +513,7 @@ export default function CheckoutPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [placed, setPlaced] = useState(null);
   const [toast, setToast] = useState({ message: "", type: "info" });
-  const [meta, setMeta] = useState({ regions: [], coupons: [] });
+  const [meta, setMeta] = useState({ regions: [], coupons: [], redeemed: [] });
   const [claimedCodes, setClaimedCodes] = useState(readClaimedCodes);
   const [voucherSearch, setVoucherSearch] = useState("");
   const [selectedCoupon, setSelectedCoupon] = useState(null);
@@ -730,7 +766,7 @@ export default function CheckoutPage() {
         if (cancelled) return;
         const data = res.data || {};
         const coupons = data.coupons || [];
-        setMeta({ regions: data.regions || [], coupons });
+        setMeta((current) => ({ ...current, regions: data.regions || [], coupons }));
         const list = Array.isArray(data.addresses)
           ? data.addresses
           : data.address
@@ -744,6 +780,19 @@ export default function CheckoutPage() {
       })
       .catch(() => {
         /* cart call already reports auth or server errors */
+      });
+
+    checkoutApi.vouchers()
+      .then((res) => {
+        if (cancelled) return;
+        const data = res?.data || {};
+        setMeta((current) => ({
+          ...current,
+          redeemed: Array.isArray(data.redeemed) ? data.redeemed : current.redeemed,
+        }));
+      })
+      .catch(() => {
+        /* Keep checkout usable when redemption history cannot be loaded. */
       });
 
     return () => {
@@ -861,6 +910,14 @@ export default function CheckoutPage() {
     totals[storeId] = (totals[storeId] || 0) + Number(item.subtotal || 0);
     return totals;
   }, {});
+  const storeSubtotalBreakdown = Object.values(items.reduce((groups, item) => {
+    const storeId = Number(item.store_id || 0);
+    const storeName = item.store_name || "Mithi Seller";
+    const key = storeId > 0 ? `store-${storeId}` : `unlinked-${storeName}`;
+    if (!groups[key]) groups[key] = { key, storeId, storeName, subtotal: 0 };
+    groups[key].subtotal += Number(item.subtotal || 0);
+    return groups;
+  }, {}));
   const subtotalForCoupon = (coupon) => {
     const storeId = Number(coupon?.store_id || 0);
     return storeId > 0 ? Number(storeSubtotalById[storeId] || 0) : subtotal;
@@ -873,10 +930,20 @@ export default function CheckoutPage() {
     couponMatchesOrder(coupon) && subtotalForCoupon(coupon) >= Number(coupon?.min_subtotal || 0);
 
   const search = voucherSearch.trim().toLowerCase();
-  const claimedCoupons = meta.coupons.filter((c) =>
+  const redeemedCodes = new Set(meta.redeemed.map((coupon) => String(coupon.code || '').toUpperCase()));
+  const unusedCoupons = meta.coupons.filter((coupon) => !redeemedCodes.has(String(coupon.code || '').toUpperCase()));
+  const claimedCoupons = unusedCoupons.filter((c) =>
     claimedCodes.includes(c.code),
   );
-  const orderCoupons = claimedCoupons.filter(couponMatchesOrder);
+  const matchingShopCoupons = unusedCoupons.filter(
+    (coupon) => Number(coupon.store_id || 0) > 0 && couponMatchesOrder(coupon),
+  );
+  const orderCoupons = [...new Map(
+    [...claimedCoupons, ...matchingShopCoupons].map((coupon) => [
+      String(coupon.code || '').toUpperCase(),
+      coupon,
+    ]),
+  ).values()].filter(couponMatchesOrder);
   const voucherList = orderCoupons.filter(
     (c) =>
       search === "" ||
@@ -1054,6 +1121,10 @@ export default function CheckoutPage() {
       ? Math.round(couponSubtotal * Number(selectedCoupon.value)) / 100
       : Math.min(Number(selectedCoupon.value), couponSubtotal)
     : 0;
+  const shopVoucherDiscountByItem = couponUsable
+    ? allocateStoreVoucherDiscount(items, selectedCoupon, discount)
+    : new Map();
+  const hasMatchingShopVoucher = orderCoupons.some((coupon) => Number(coupon.store_id || 0) > 0);
   const orderTotal = Math.max(0, subtotal - discount + shippingFee);
 
   if (loading) {
@@ -1665,6 +1736,14 @@ export default function CheckoutPage() {
                   .filter(Boolean)
                   .join(" · ");
                 const qty = Math.max(1, Number(item.quantity || 1));
+                const itemStoreId = Number(item.store_id || 0);
+                const itemVoucherDiscount = shopVoucherDiscountByItem.get(Number(item.cart_item_id)) || 0;
+                const shopCoupons = itemStoreId > 0
+                  ? orderCoupons.filter((coupon) => Number(coupon.store_id || 0) === itemStoreId)
+                  : [];
+                const appliedShopCoupon = couponUsable && itemStoreId > 0 &&
+                  Number(selectedCoupon.store_id || 0) === itemStoreId ? selectedCoupon : null;
+                const itemVoucher = appliedShopCoupon || shopCoupons.find(couponIsEligible) || shopCoupons[0];
                 const origSubtotal =
                   Number(item.original_price || 0) > Number(item.unit_price || 0)
                     ? Number(item.original_price) * qty
@@ -1724,33 +1803,56 @@ export default function CheckoutPage() {
                         {variantText ? ` · ${variantText}` : ""}
                         {item.store_name ? ` · ${item.store_name}` : ""}
                       </div>
+                      {itemVoucher && (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            marginTop: 4,
+                            padding: "2px 7px",
+                            borderRadius: 6,
+                            background: appliedShopCoupon ? "#e8f5ed" : "#fff2df",
+                            color: appliedShopCoupon ? "#28794f" : "var(--orange-d)",
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {appliedShopCoupon ? "Applied" : couponIsEligible(itemVoucher) ? "Shop voucher available" : "Shop voucher"}
+                          {` · ${itemVoucher.code} · ${itemVoucher.store_name || item.store_name || "Shop"}`}
+                        </span>
+                      )}
                     </div>
                     <div
                       style={{
-                        display: "inline-flex",
-                        alignItems: "baseline",
-                        gap: 6,
-                        whiteSpace: "nowrap",
+                        display: "grid",
+                        justifyItems: "end",
+                        gap: 3,
                       }}
                     >
-                      <span
-                        style={{
-                          fontWeight: 700,
-                          color:
-                            origSubtotal > 0 ? "var(--orange)" : "var(--slate)",
-                        }}
-                      >
-                        {peso(item.subtotal)}
-                      </span>
-                      {origSubtotal > 0 && (
+                      <div style={{ display: "inline-flex", alignItems: "baseline", gap: 6, whiteSpace: "nowrap" }}>
                         <span
                           style={{
-                            fontSize: 11,
-                            color: "var(--muted)",
-                            textDecoration: "line-through",
+                            fontWeight: 700,
+                            color:
+                              origSubtotal > 0 ? "var(--orange)" : "var(--slate)",
                           }}
                         >
-                          {peso(origSubtotal)}
+                          {peso(item.subtotal)}
+                        </span>
+                        {origSubtotal > 0 && (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: "var(--muted)",
+                              textDecoration: "line-through",
+                            }}
+                          >
+                            {peso(origSubtotal)}
+                          </span>
+                        )}
+                      </div>
+                      {itemVoucherDiscount > 0 && (
+                        <span style={{ color: "#2f8a68", fontSize: 10.5, fontWeight: 700, textAlign: "right", maxWidth: 170 }}>
+                          −{peso(itemVoucherDiscount)} voucher · net {peso(Math.max(0, Number(item.subtotal) - itemVoucherDiscount))}
                         </span>
                       )}
                     </div>
@@ -1865,9 +1967,9 @@ export default function CheckoutPage() {
                   overflow: "auto",
                 }}
               >
-                {claimedCoupons.length === 0 ? (
+                {claimedCoupons.length === 0 && orderCoupons.length === 0 ? (
                   <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
-                    No claimed vouchers yet.{" "}
+                    No voucher matches this order yet. Shop vouchers appear when the cart has an item from that shop. Browse{" "}
                     <Link
                       to="/vouchers"
                       style={{
@@ -1876,9 +1978,9 @@ export default function CheckoutPage() {
                         textDecoration: "none",
                       }}
                     >
-                      Claim one
+                      available vouchers
                     </Link>{" "}
-                    first.
+                    for other offers.
                   </p>
                 ) : voucherList.length === 0 && !voucherSearch.trim() && orderCoupons.length === 0 ? (
                   <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
@@ -1886,7 +1988,7 @@ export default function CheckoutPage() {
                   </p>
                 ) : voucherList.length === 0 ? (
                   <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
-                    No claimed voucher matches “{voucherSearch.trim()}”.
+                    No active voucher matches “{voucherSearch.trim()}”.
                   </p>
                 ) : (
                   voucherList.map((c) => {
@@ -1950,8 +2052,23 @@ export default function CheckoutPage() {
                           }}
                         >
                           {couponLabel(c)}
-                          {c.store_name ? ` · Shop: ${c.store_name}` : ''}
                         </span>
+                        {Number(c.store_id || 0) > 0 && (
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              marginTop: 6,
+                              padding: "3px 8px",
+                              borderRadius: 999,
+                              background: "#fff2df",
+                              color: "var(--orange-d)",
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                            }}
+                          >
+                            Shop voucher · {c.store_name || "Shop"}
+                          </span>
+                        )}
                       </button>
                     );
                   })
@@ -1974,12 +2091,40 @@ export default function CheckoutPage() {
                   {peso(subtotal)}
                 </span>
               </div>
+              {(storeSubtotalBreakdown.length > 1 || hasMatchingShopVoucher || (selectedCoupon && Number(selectedCoupon.store_id || 0) > 0)) && (
+                <div style={{ display: "grid", gap: 4, paddingLeft: 10 }}>
+                  <span style={{ fontSize: 10.5, color: "var(--muted)", fontWeight: 700 }}>
+                    Subtotal by shop
+                  </span>
+                  {storeSubtotalBreakdown.map((store) => {
+                    const storeVoucher = store.storeId > 0
+                      ? orderCoupons.find((coupon) => Number(coupon.store_id || 0) === store.storeId)
+                      : null;
+                    const voucherApplied = couponUsable && store.storeId > 0 &&
+                      Number(selectedCoupon.store_id || 0) === store.storeId;
+                    return (
+                      <div
+                        key={store.key}
+                        style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 11.5, color: "var(--muted)" }}
+                      >
+                        <span>
+                          {store.storeName}
+                          {voucherApplied
+                            ? ` · ${selectedCoupon.code} applied`
+                            : storeVoucher ? ` · ${storeVoucher.code} available` : ""}
+                        </span>
+                        <span>{peso(store.subtotal)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {discount > 0 && (
                 <div
                   style={{ display: "flex", justifyContent: "space-between" }}
                 >
                   <span style={{ color: "var(--muted)" }}>
-                    Voucher {selectedCoupon.code}
+                    Voucher {selectedCoupon.code}{selectedCoupon.store_name ? ` · ${selectedCoupon.store_name}` : ""}
                   </span>
                   <span style={{ fontWeight: 600, color: "#2f8a68" }}>
                     −{peso(discount)}
