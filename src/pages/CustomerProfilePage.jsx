@@ -10,6 +10,14 @@ function formatSince(value) {
   return date.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+function cloudinaryUrl(url, transformation = 'w_400,h_400,c_fill,g_face,q_auto,f_auto') {
+  if (!url || typeof url !== 'string') return '';
+  const marker = '/image/upload/';
+  const idx = url.indexOf(marker);
+  if (idx === -1 || !url.includes('res.cloudinary.com')) return url;
+  return `${url.slice(0, idx + marker.length)}${transformation}/${url.slice(idx + marker.length)}`;
+}
+
 const TABS = [
   { key: 'home', label: 'Home', icon: 'home.svg' },
   { key: 'delivery', label: 'Delivery Status', icon: 'truck.svg', to: '/delivery-status' },
@@ -419,6 +427,33 @@ function VerifyProfilePanel({ form, onChange, onSubmit, onCancel, saving }) {
   );
 }
 
+async function uploadPhotoToCloudinary(file) {
+  const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
+  const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+  const folder = import.meta.env.VITE_CLOUDINARY_PROFILE_FOLDER || 'mithi/customer-profile';
+
+  if (!cloudName || !uploadPreset) {
+    throw new Error('Missing VITE_CLOUDINARY_CLOUD_NAME or VITE_CLOUDINARY_UPLOAD_PRESET.');
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('upload_preset', uploadPreset);
+  if (folder) formData.append('folder', folder);
+
+  const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+    method: 'POST',
+    body: formData,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.secure_url) {
+    throw new Error(data.error?.message || 'Could not upload photo to Cloudinary.');
+  }
+
+  return data.secure_url;
+}
+
 export default function CustomerProfilePage() {
   const navigate = useNavigate();
   const [user, setUser] = useState(storedUser);
@@ -482,14 +517,32 @@ export default function CustomerProfilePage() {
     const photo = event.target.files?.[0];
     event.target.value = '';
     if (!photo || uploadingPhoto) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(photo.type)) {
+      setToast({ message: 'Use a valid JPEG, PNG, or WebP photo.', type: 'error' });
+      return;
+    }
+    if (photo.size <= 0 || photo.size > 5 * 1024 * 1024) {
+      setToast({ message: 'The photo must be 5 MB or smaller.', type: 'error' });
+      return;
+    }
+
     setUploadingPhoto(true);
     try {
-      const res = await authApi.updateProfilePhoto(photo);
-      const nextUser = { ...user, profile_image_url: res.user?.profile_image_url || '' };
+      const cloudUrl = await uploadPhotoToCloudinary(photo);
+
+      let savedUrl = cloudUrl;
+      if (typeof authApi.updateProfilePhoto === 'function') {
+        const res = await authApi.updateProfilePhoto(cloudUrl);
+        savedUrl = res?.user?.profile_image_url || res?.profile_image_url || cloudUrl;
+      }
+
+      const nextUser = { ...user, profile_image_url: savedUrl };
       setUser(nextUser);
       try {
         const saved = JSON.parse(localStorage.getItem('mithi_user') || '{}');
-        localStorage.setItem('mithi_user', JSON.stringify({ ...saved, profile_image_url: nextUser.profile_image_url }));
+        localStorage.setItem('mithi_user', JSON.stringify({ ...saved, profile_image_url: savedUrl }));
       } catch { /* storage unavailable */ }
       window.dispatchEvent(new CustomEvent('mithi:profile', { detail: nextUser }));
       setToast({ message: 'Profile photo updated successfully.', type: 'success' });
@@ -578,11 +631,31 @@ export default function CustomerProfilePage() {
     navigate('/login', { replace: true });
   }
 
+  const avatarSrc = cloudinaryUrl(user.profile_image_url);
+
   return (
     <>
       <Navbar username={user.name} />
 
       <main className="profile-page">
+        {toast.message && (
+          <div
+            role="status"
+            style={{
+              marginBottom: 14,
+              padding: '10px 16px',
+              borderRadius: 12,
+              fontSize: 13,
+              fontWeight: 600,
+              background: toast.type === 'error' ? '#fef3f2' : toast.type === 'success' ? '#ecfdf3' : '#f8f5ed',
+              color: toast.type === 'error' ? '#b42318' : toast.type === 'success' ? '#067647' : 'var(--slate-d)',
+              border: `1px solid ${toast.type === 'error' ? '#fecdca' : toast.type === 'success' ? '#abefc6' : '#f0eade'}`,
+            }}
+          >
+            {toast.message}
+          </div>
+        )}
+
         {/* Breadcrumbs */}
         <nav aria-label="Breadcrumb" style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
           <a href="/home" style={{ color: 'var(--slate)', textDecoration: 'none' }}>Home</a>
@@ -640,8 +713,8 @@ export default function CustomerProfilePage() {
                   marginBottom: 16,
                 }}
               >
-                {user.profile_image_url
-                  ? <img src={user.profile_image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                {avatarSrc
+                  ? <img src={avatarSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   : user.name.charAt(0)}
               </button>
               <span style={{ display: 'block', color: 'var(--muted)', fontSize: 12, marginTop: -10, marginBottom: 16 }}>
