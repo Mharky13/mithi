@@ -1065,7 +1065,12 @@
     .category-btn .lbl { display: none; }
   }
   @media (max-width: 600px) {
-    .promos { grid-template-columns: 1fr; height: auto; gap: 10px; margin: 32px auto 28px; }
+    .promos {
+      grid-template-columns: 1fr;
+      height: auto;
+      gap: 10px;
+      margin: 32px auto 28px;
+    }
     .promos > .promo-card { aspect-ratio: 2.4 / 1; }
     .side-promos { grid-template-columns: 1fr 1fr; gap: 10px; }
     .side-promos .promo-card { aspect-ratio: 1.8 / 1; }
@@ -2443,6 +2448,7 @@
   }
   .login-page .login-link-btn:hover { transform: translateY(-1px); }
 }
+
 /* ---- Smooth floating hover details on HomePage cards ---- */
 .top-card-wrap,
 .flash-item-wrap,
