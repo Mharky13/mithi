@@ -6,7 +6,21 @@ import { pill } from "../hooks/useSeller";
 import { sellerApi } from "../../api/auth";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
-const DASHBOARD_ENDPOINT = "/backend-php/Seller/seller_dashboard.php";
+
+function resolveDashboardEndpoint() {
+  const apiBase = (
+    import.meta?.env?.VITE_API_BASE_URL ||
+    import.meta?.env?.VITE_API_URL ||
+    sellerApi?.baseUrl ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  return `${apiBase}/backend-php/Seller/seller_dashboard.php`;
+}
+
+const DASHBOARD_ENDPOINT = resolveDashboardEndpoint();
 
 const RANGE_PRESETS = [
   { id: "7d", label: "Last 7 days", days: 7 },
@@ -71,9 +85,13 @@ function formatShortDate(dateKey) {
 }
 
 function isCancelledOrRejected(status) {
-  return ["cancelled", "canceled", "rejected", "refunded", "not_approved"].includes(
-    String(status || "").toLowerCase(),
-  );
+  return [
+    "cancelled",
+    "canceled",
+    "rejected",
+    "refunded",
+    "not_approved",
+  ].includes(String(status || "").toLowerCase());
 }
 
 export default function DashboardPage() {
@@ -84,7 +102,10 @@ export default function DashboardPage() {
 
   const [pushBanner, setPushBanner] = useState("");
   const [bannerError, setBannerError] = useState(false);
-  const [decisionBusy, setDecisionBusy] = useState({ orderKey: null, mode: null });
+  const [decisionBusy, setDecisionBusy] = useState({
+    orderKey: null,
+    mode: null,
+  });
   const [verification, setVerification] = useState(() =>
     readVerificationState(),
   );
@@ -178,7 +199,6 @@ export default function DashboardPage() {
 
       setReportSummary(reportData);
       setAllOrders((prev) => {
-        // Avoid overwriting a just-updated order while its request is in-flight
         if (!busyOrderRef.current) return orders;
         const busyKey = String(busyOrderRef.current);
         return orders.map((nextOrd) => {
@@ -372,7 +392,8 @@ export default function DashboardPage() {
         (isApprove ? "to_ship" : "cancelled");
       const nextDeliveryStatus =
         json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
-      const nextTrackingNo = json?.data?.tracking_no ?? order?.tracking_no ?? null;
+      const nextTrackingNo =
+        json?.data?.tracking_no ?? order?.tracking_no ?? null;
 
       setAllOrders((prev) =>
         prev.map((item) => {
@@ -583,7 +604,10 @@ export default function DashboardPage() {
           revenue: 0,
           orders: 0,
         };
-        current.units += Math.max(1, Number(order.quantity ?? order.items_count ?? 1));
+        current.units += Math.max(
+          1,
+          Number(order.quantity ?? order.items_count ?? 1),
+        );
         current.revenue += orderTotal;
         current.orders += 1;
         productSalesMap.set(key, current);

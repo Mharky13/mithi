@@ -131,6 +131,13 @@ function dashRecordPriceHistory(
     ]);
 }
 
+function dashNextId(PDO $db, string $table): int
+{
+    $stmt = $db->query("SELECT COALESCE(MAX(`id`), 0) + 1 FROM `{$table}`");
+    $val = $stmt ? (int) $stmt->fetchColumn() : 1;
+    return max(1, $val);
+}
+
 function dashGenerateTrackingNo(): string
 {
     return 'TRK-' . strtoupper(bin2hex(random_bytes(5)));
@@ -138,7 +145,7 @@ function dashGenerateTrackingNo(): string
 
 function dashResolveOrderStatus(PDO $db, array $candidates): string
 {
-    $col = $db->query("SHOW COLUMNS FROM orders LIKE 'status'")->fetch();
+    $col = $db->query("SHOW COLUMNS FROM `orders` LIKE 'status'")->fetch();
     $type = (string) ($col['Type'] ?? '');
 
     if (stripos($type, 'enum(') === 0) {
@@ -172,7 +179,7 @@ function dashUpsertDelivery(
     $cleanCarrier = ($carrier !== null && trim($carrier) !== '') ? trim($carrier) : null;
     $cleanTracking = ($trackingNo !== null && trim($trackingNo) !== '') ? trim($trackingNo) : null;
 
-    $check = $db->prepare('SELECT id, tracking_no FROM deliveries WHERE order_id = :order_id LIMIT 1');
+    $check = $db->prepare('SELECT `id`, `tracking_no` FROM `deliveries` WHERE `order_id` = :order_id LIMIT 1');
     $check->execute(['order_id' => $orderId]);
     $existing = $check->fetch();
     $existingId = (int) ($existing['id'] ?? 0);
@@ -192,22 +199,22 @@ function dashUpsertDelivery(
     $hasUpdatedAt = in_array('updated_at', $delCols, true);
 
     if ($existingId > 0) {
-        $updatedSql = $hasUpdatedAt ? ', updated_at = NOW()' : '';
+        $updatedSql = $hasUpdatedAt ? ', `updated_at` = CURRENT_TIMESTAMP' : '';
         $stmt = $db->prepare("
-            UPDATE deliveries
-            SET status = :status,
-                carrier = COALESCE(:carrier, carrier),
-                tracking_no = COALESCE(:tracking_no, tracking_no),
-                shipped_at = CASE
-                    WHEN :status_ship IN ('shipped', 'in_transit', 'out_for_delivery') AND shipped_at IS NULL THEN NOW()
-                    ELSE shipped_at
+            UPDATE `deliveries`
+            SET `status` = :status,
+                `carrier` = COALESCE(:carrier, `carrier`),
+                `tracking_no` = COALESCE(:tracking_no, `tracking_no`),
+                `shipped_at` = CASE
+                    WHEN :status_ship IN ('shipped', 'in_transit', 'out_for_delivery') AND `shipped_at` IS NULL THEN CURRENT_TIMESTAMP
+                    ELSE `shipped_at`
                 END,
-                delivered_at = CASE
-                    WHEN :status_del = 'delivered' AND delivered_at IS NULL THEN NOW()
-                    ELSE delivered_at
+                `delivered_at` = CASE
+                    WHEN :status_del = 'delivered' AND `delivered_at` IS NULL THEN CURRENT_TIMESTAMP
+                    ELSE `delivered_at`
                 END
                 {$updatedSql}
-            WHERE id = :id
+            WHERE `id` = :id
         ");
         $stmt->execute([
             'status'      => $deliveryStatus,
@@ -220,30 +227,41 @@ function dashUpsertDelivery(
         return ['delivery_id' => $existingId, 'tracking_no' => $resolvedTracking];
     }
 
-    $updatedCol = $hasUpdatedAt ? ', updated_at' : '';
-    $updatedVal = $hasUpdatedAt ? ', NOW()' : '';
-    $updatedDup = $hasUpdatedAt ? ', updated_at = NOW()' : '';
+    $nextId = dashNextId($db, 'deliveries');
+    $updatedCol = $hasUpdatedAt ? ', `updated_at`' : '';
+    $updatedVal = $hasUpdatedAt ? ', CURRENT_TIMESTAMP' : '';
+    $updatedDup = $hasUpdatedAt ? ', `updated_at` = CURRENT_TIMESTAMP' : '';
 
     $insert = $db->prepare("
-        INSERT INTO deliveries (order_id, carrier, tracking_no, status, shipped_at, delivered_at{$updatedCol})
+        INSERT INTO `deliveries` (
+            `id`,
+            `order_id`,
+            `carrier`,
+            `tracking_no`,
+            `status`,
+            `shipped_at`,
+            `delivered_at`{$updatedCol}
+        )
         VALUES (
+            :id,
             :order_id,
             :carrier,
             :tracking_no,
             :status,
-            CASE WHEN :status_ship IN ('shipped', 'in_transit', 'out_for_delivery') THEN NOW() ELSE NULL END,
-            CASE WHEN :status_del = 'delivered' THEN NOW() ELSE NULL END
+            CASE WHEN :status_ship IN ('shipped', 'in_transit', 'out_for_delivery') THEN CURRENT_TIMESTAMP ELSE NULL END,
+            CASE WHEN :status_del = 'delivered' THEN CURRENT_TIMESTAMP ELSE NULL END
             {$updatedVal}
         )
         ON DUPLICATE KEY UPDATE
-            status = VALUES(status),
-            carrier = COALESCE(VALUES(carrier), carrier),
-            tracking_no = COALESCE(VALUES(tracking_no), tracking_no),
-            shipped_at = COALESCE(shipped_at, VALUES(shipped_at)),
-            delivered_at = COALESCE(delivered_at, VALUES(delivered_at))
+            `status` = VALUES(`status`),
+            `carrier` = COALESCE(VALUES(`carrier`), `carrier`),
+            `tracking_no` = COALESCE(VALUES(`tracking_no`), `tracking_no`),
+            `shipped_at` = COALESCE(`shipped_at`, VALUES(`shipped_at`)),
+            `delivered_at` = COALESCE(`delivered_at`, VALUES(`delivered_at`))
             {$updatedDup}
     ");
     $insert->execute([
+        'id'          => $nextId,
         'order_id'    => $orderId,
         'carrier'     => $cleanCarrier,
         'tracking_no' => $resolvedTracking,
@@ -252,12 +270,12 @@ function dashUpsertDelivery(
         'status_del'  => $deliveryStatus,
     ]);
 
-    $fetchId = $db->prepare('SELECT id, tracking_no FROM deliveries WHERE order_id = :order_id LIMIT 1');
+    $fetchId = $db->prepare('SELECT `id`, `tracking_no` FROM `deliveries` WHERE `order_id` = :order_id LIMIT 1');
     $fetchId->execute(['order_id' => $orderId]);
     $savedRow = $fetchId->fetch() ?: [];
 
     return [
-        'delivery_id' => isset($savedRow['id']) ? (int) $savedRow['id'] : null,
+        'delivery_id' => isset($savedRow['id']) ? (int) $savedRow['id'] : $nextId,
         'tracking_no' => isset($savedRow['tracking_no']) && trim((string) $savedRow['tracking_no']) !== ''
             ? (string) $savedRow['tracking_no']
             : $resolvedTracking,
@@ -271,13 +289,22 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
     }
 
     $cols = dashTableColumns($db, 'order_status_history');
+    $hasId = in_array('id', $cols, true);
     $noteCol = in_array('note', $cols, true) ? 'note' : (in_array('notes', $cols, true) ? 'notes' : null);
     $hasCreatedAt = in_array('created_at', $cols, true);
 
-    $columns = ['order_id', 'status'];
-    $placeholders = [':order_id', ':status'];
+    $columns = [];
+    $placeholders = [];
     $params = ['order_id' => $orderId, 'status' => $status];
-
+    if ($hasId) {
+        $columns[] = 'id';
+        $placeholders[] = ':id';
+        $params['id'] = dashNextId($db, 'order_status_history');
+    }
+    $columns[] = 'order_id';
+    $placeholders[] = ':order_id';
+    $columns[] = 'status';
+    $placeholders[] = ':status';
     if ($noteCol !== null) {
         $columns[] = $noteCol;
         $placeholders[] = ':note_val';
@@ -288,7 +315,7 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
         $placeholders[] = 'NOW()';
     }
     $stmt = $db->prepare(
-        'INSERT INTO order_status_history (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')'
+        'INSERT INTO `order_status_history` (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')'
     );
     $stmt->execute($params);
 }
@@ -333,7 +360,7 @@ if ($method === 'POST') {
         $db = Database::connect();
         dashAssertSellerNotBanned($db, $userId);
         $storeStmt = $db->prepare(
-            'SELECT id FROM stores WHERE owner_id = :owner_id ORDER BY id ASC LIMIT 1'
+            'SELECT `id` FROM `stores` WHERE `owner_id` = :owner_id ORDER BY `id` ASC LIMIT 1'
         );
         $storeStmt->execute(['owner_id' => $userId]);
         $storeId = (int) $storeStmt->fetchColumn();
@@ -350,7 +377,7 @@ if ($method === 'POST') {
             $prodCols = dashTableColumns($db, 'products');
             $priceCol = dashResolveProductPriceColumn($prodCols);
             $db->beginTransaction();
-            $existingStmt = $db->prepare("SELECT id, name, {$priceCol} AS current_price FROM products WHERE id = :id AND store_id = :store_id LIMIT 1");
+            $existingStmt = $db->prepare("SELECT `id`, `name`, `{$priceCol}` AS current_price FROM `products` WHERE `id` = :id AND `store_id` = :store_id LIMIT 1");
             $existingStmt->execute(['id' => $productId, 'store_id' => $storeId]);
             $existing = $existingStmt->fetch();
             if (!$existing) {
@@ -359,12 +386,12 @@ if ($method === 'POST') {
             }
             $oldPrice = (float) ($existing['current_price'] ?? 0.0);
             $newPrice = round($price, 2);
-            $sets = ["{$priceCol} = :price"];
+            $sets = ["`{$priceCol}` = :price"];
             $params = ['price' => $newPrice, 'id' => $productId, 'store_id' => $storeId];
             if (in_array('updated_at', $prodCols, true)) {
-                $sets[] = 'updated_at = NOW()';
+                $sets[] = '`updated_at` = NOW()';
             }
-            $db->prepare('UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = :id AND store_id = :store_id')
+            $db->prepare('UPDATE `products` SET ' . implode(', ', $sets) . ' WHERE `id` = :id AND `store_id` = :store_id')
                 ->execute($params);
             dashRecordPriceHistory($db, $productId, $storeId, $oldPrice, $newPrice, $userId, $reason);
             $db->commit();
@@ -391,12 +418,12 @@ if ($method === 'POST') {
             dashRespond(422, ['success' => false, 'message' => 'Order number or ID is required.']);
         }
         $orderStmt = $db->prepare("
-            SELECT DISTINCT o.id, o.order_no
-            FROM orders o
-            INNER JOIN order_items oi ON oi.order_id = o.id
-            INNER JOIN products p ON p.id = oi.product_id
-            WHERE (o.order_no = :order_no OR CAST(o.id AS CHAR) = :order_id_str)
-            AND p.store_id = :store_id
+            SELECT DISTINCT o.`id`, o.`order_no`
+            FROM `orders` o
+            INNER JOIN `order_items` oi ON oi.`order_id` = o.`id`
+            INNER JOIN `products` p ON p.`id` = oi.`product_id`
+            WHERE (o.`order_no` = :order_no OR CAST(o.`id` AS CHAR) = :order_id_str)
+            AND p.`store_id` = :store_id
             LIMIT 1
         ");
         $orderStmt->execute([
@@ -416,19 +443,19 @@ if ($method === 'POST') {
             ? trim((string) $input['tracking_no'])
             : null;
         $orderCols = dashTableColumns($db, 'orders');
-        $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
+        $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', `updated_at` = NOW()' : '';
 
         if ($action === 'approve_order') {
             $orderStatus = dashResolveOrderStatus($db, ['to_ship', 'shipped', 'out_for_delivery', 'delivered']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
             $db->beginTransaction();
-            $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
+            $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             $deliveryInfo = dashUpsertDelivery($db, $orderId, 'preparing', $carrier, $trackingInput);
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
 
-            $verifyStmt = $db->prepare('SELECT status FROM orders WHERE id = :id LIMIT 1');
+            $verifyStmt = $db->prepare('SELECT `status` FROM `orders` WHERE `id` = :id LIMIT 1');
             $verifyStmt->execute(['id' => $orderId]);
             $persistedStatus = (string) ($verifyStmt->fetchColumn() ?: $orderStatus);
 
@@ -452,18 +479,18 @@ if ($method === 'POST') {
             $orderStatus = dashResolveOrderStatus($db, ['cancelled', 'not_approved']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
             $db->beginTransaction();
-            $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
+            $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             if (dashTableExists($db, 'deliveries')) {
-                $delStmt = $db->prepare('SELECT id, status FROM deliveries WHERE order_id = :order_id LIMIT 1');
+                $delStmt = $db->prepare('SELECT `id`, `status` FROM `deliveries` WHERE `order_id` = :order_id LIMIT 1');
                 $delStmt->execute(['order_id' => $orderId]);
                 $delivery = $delStmt->fetch();
                 if ($delivery) {
                     if (strtolower((string) $delivery['status']) === 'preparing') {
-                        $db->prepare('DELETE FROM deliveries WHERE id = :id')
+                        $db->prepare('DELETE FROM `deliveries` WHERE `id` = :id')
                             ->execute(['id' => (int) $delivery['id']]);
                     } else {
-                        $db->prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = :id")
+                        $db->prepare("UPDATE `deliveries` SET `status` = 'cancelled', `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id")
                             ->execute(['id' => (int) $delivery['id']]);
                     }
                 }
@@ -471,7 +498,7 @@ if ($method === 'POST') {
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
 
-            $verifyStmt = $db->prepare('SELECT status FROM orders WHERE id = :id LIMIT 1');
+            $verifyStmt = $db->prepare('SELECT `status` FROM `orders` WHERE `id` = :id LIMIT 1');
             $verifyStmt->execute(['id' => $orderId]);
             $persistedStatus = (string) ($verifyStmt->fetchColumn() ?: $orderStatus);
 
@@ -510,7 +537,7 @@ if ($method === 'POST') {
                 $carrier,
                 $trackingInput
             );
-            $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
+            $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $mappedOrderStatus, 'id' => $orderId]);
             dashLogHistory(
                 $db,
@@ -552,7 +579,7 @@ try {
     $db = Database::connect();
     dashAssertSellerNotBanned($db, $userId);
     $storeStmt = $db->prepare(
-        'SELECT id, name, description, region, logo_url, status FROM stores WHERE owner_id = :id ORDER BY id ASC LIMIT 1'
+        'SELECT `id`, `name`, `description`, `region`, `logo_url`, `status` FROM `stores` WHERE `owner_id` = :id ORDER BY `id` ASC LIMIT 1'
     );
     $storeStmt->execute(['id' => $userId]);
     $store = $storeStmt->fetch();
@@ -581,54 +608,54 @@ try {
         }
         if ($pid > 0) {
             $hStmt = $db->prepare(
-                'SELECT h.*, p.name AS product_name
-                 FROM product_price_history h
-                 LEFT JOIN products p ON p.id = h.product_id
-                 WHERE h.store_id = :store_id AND h.product_id = :pid
-                 ORDER BY h.changed_at DESC, h.id DESC
+                'SELECT h.*, p.`name` AS product_name
+                 FROM `product_price_history` h
+                 LEFT JOIN `products` p ON p.`id` = h.`product_id`
+                 WHERE h.`store_id` = :store_id AND h.`product_id` = :pid
+                 ORDER BY h.`changed_at` DESC, h.`id` DESC
                  LIMIT 50'
             );
             $hStmt->execute(['store_id' => $storeId, 'pid' => $pid]);
         } else {
             $hStmt = $db->prepare(
-                'SELECT h.*, p.name AS product_name
-                 FROM product_price_history h
-                 LEFT JOIN products p ON p.id = h.product_id
-                 WHERE h.store_id = :store_id
-                 ORDER BY h.changed_at DESC, h.id DESC
+                'SELECT h.*, p.`name` AS product_name
+                 FROM `product_price_history` h
+                 LEFT JOIN `products` p ON p.`id` = h.`product_id`
+                 WHERE h.`store_id` = :store_id
+                 ORDER BY h.`changed_at` DESC, h.`id` DESC
                  LIMIT 50'
             );
             $hStmt->execute(['store_id' => $storeId]);
         }
         dashRespond(200, ['success' => true, 'data' => $hStmt->fetchAll()]);
     }
-    $productStmt = $db->prepare("SELECT COUNT(*) FROM products WHERE store_id = :s AND status <> 'inactive'");
+    $productStmt = $db->prepare("SELECT COUNT(*) FROM `products` WHERE `store_id` = :s AND `status` <> 'inactive'");
     $productStmt->execute(['s' => $storeId]);
     $productCount = (int) $productStmt->fetchColumn();
     $prodCols = dashTableColumns($db, 'products');
     $priceCol = dashResolveProductPriceColumn($prodCols);
     $hasInv = dashTableExists($db, 'inventory');
     $prodSql = $hasInv
-        ? "SELECT p.id, p.name, p.{$priceCol} AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ",
-           COALESCE(SUM(i.quantity), 0) AS quantity
-           FROM products p
-           LEFT JOIN inventory i ON i.product_id = p.id
-           WHERE p.store_id = :s
-           GROUP BY p.id, p.name, p.{$priceCol}" . (in_array('status', $prodCols, true) ? ', p.status' : '') . "
-           ORDER BY p.id DESC LIMIT 50"
-        : "SELECT p.id, p.name, p.{$priceCol} AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ", 0 AS quantity
-           FROM products p WHERE p.store_id = :s ORDER BY p.id DESC LIMIT 50";
+        ? "SELECT p.`id`, p.`name`, p.`{$priceCol}` AS price, " . (in_array('status', $prodCols, true) ? 'p.`status`' : "'active' AS status") . ",
+           COALESCE(SUM(i.`quantity`), 0) AS quantity
+           FROM `products` p
+           LEFT JOIN `inventory` i ON i.`product_id` = p.`id`
+           WHERE p.`store_id` = :s
+           GROUP BY p.`id`, p.`name`, p.`{$priceCol}`" . (in_array('status', $prodCols, true) ? ', p.`status`' : '') . "
+           ORDER BY p.`id` DESC LIMIT 50"
+        : "SELECT p.`id`, p.`name`, p.`{$priceCol}` AS price, " . (in_array('status', $prodCols, true) ? 'p.`status`' : "'active' AS status") . ", 0 AS quantity
+           FROM `products` p WHERE p.`store_id` = :s ORDER BY p.`id` DESC LIMIT 50";
     $prodListStmt = $db->prepare($prodSql);
     $prodListStmt->execute(['s' => $storeId]);
     $productsList = $prodListStmt->fetchAll();
     $priceHistory = [];
     if (dashTableExists($db, 'product_price_history')) {
         $phStmt = $db->prepare(
-            'SELECT h.id, h.product_id, p.name AS product_name, h.old_price, h.new_price, h.reason, h.changed_at
-             FROM product_price_history h
-             LEFT JOIN products p ON p.id = h.product_id
-             WHERE h.store_id = :store_id
-             ORDER BY h.changed_at DESC, h.id DESC
+            'SELECT h.`id`, h.`product_id`, p.`name` AS product_name, h.`old_price`, h.`new_price`, h.`reason`, h.`changed_at`
+             FROM `product_price_history` h
+             LEFT JOIN `products` p ON p.`id` = h.`product_id`
+             WHERE h.`store_id` = :store_id
+             ORDER BY h.`changed_at` DESC, h.`id` DESC
              LIMIT 25'
         );
         $phStmt->execute(['store_id' => $storeId]);
@@ -636,19 +663,19 @@ try {
     }
     $hasOrderItems = dashTableExists($db, 'order_items');
     $orderFromJoins = $hasOrderItems
-        ? " FROM orders o
-            INNER JOIN order_items oi ON oi.order_id = o.id
-            INNER JOIN products p ON p.id = oi.product_id "
-        : " FROM orders o ";
+        ? " FROM `orders` o
+            INNER JOIN `order_items` oi ON oi.`order_id` = o.`id`
+            INNER JOIN `products` p ON p.`id` = oi.`product_id` "
+        : " FROM `orders` o ";
     $orderWhere = $hasOrderItems
-        ? " WHERE p.store_id = :store_id "
+        ? " WHERE p.`store_id` = :store_id "
         : " WHERE 1 = 0 ";
     $revenueExpr = $hasOrderItems
-        ? "COALESCE(SUM(CASE WHEN o.status IN ('delivered', 'completed') THEN oi.subtotal ELSE 0 END), 0)"
+        ? "COALESCE(SUM(CASE WHEN o.`status` IN ('delivered', 'completed') THEN oi.`subtotal` ELSE 0 END), 0)"
         : "0";
     $totalsStmt = $db->prepare(
-        "SELECT COUNT(DISTINCT o.id) AS order_count,
-                COUNT(DISTINCT CASE WHEN o.status = 'pending' THEN o.id END) AS pending_orders,
+        "SELECT COUNT(DISTINCT o.`id`) AS order_count,
+                COUNT(DISTINCT CASE WHEN o.`status` = 'pending' THEN o.`id` END) AS pending_orders,
                 {$revenueExpr} AS revenue
          {$orderFromJoins}
          {$orderWhere}"
@@ -657,22 +684,22 @@ try {
     $totals = $totalsStmt->fetch() ?: ['order_count' => 0, 'pending_orders' => 0, 'revenue' => 0];
     $hasDeliveries = dashTableExists($db, 'deliveries');
     $deliverySelect = $hasDeliveries
-        ? 'd.status AS delivery_status, d.carrier, d.tracking_no'
+        ? 'd.`status` AS delivery_status, d.`carrier`, d.`tracking_no`'
         : 'NULL AS delivery_status, NULL AS carrier, NULL AS tracking_no';
     $deliveryJoin = $hasDeliveries
-        ? ' LEFT JOIN deliveries d ON d.order_id = o.id '
+        ? ' LEFT JOIN `deliveries` d ON d.`order_id` = o.`id` '
         : ' ';
     $deliveryGroup = $hasDeliveries
-        ? ', d.status, d.carrier, d.tracking_no'
+        ? ', d.`status`, d.`carrier`, d.`tracking_no`'
         : '';
     $recentStmt = $db->prepare(
-        "SELECT o.id, o.order_no, o.status, o.total, o.created_at,
+        "SELECT o.`id`, o.`order_no`, o.`status`, o.`total`, o.`created_at`,
                 {$deliverySelect}
          {$orderFromJoins}
          {$deliveryJoin}
          {$orderWhere}
-         GROUP BY o.id, o.order_no, o.status, o.total, o.created_at{$deliveryGroup}
-         ORDER BY o.created_at DESC, o.id DESC
+         GROUP BY o.`id`, o.`order_no`, o.`status`, o.`total`, o.`created_at`{$deliveryGroup}
+         ORDER BY o.`created_at` DESC, o.`id` DESC
          LIMIT 20"
     );
     $recentStmt->execute(['store_id' => $storeId]);
@@ -692,14 +719,14 @@ try {
     $low = [];
     if ($hasInv) {
         $lowStmt = $db->prepare(
-            "SELECT p.id, p.name,
-                    COALESCE(SUM(i.quantity), 0) AS quantity,
-                    COALESCE(MAX(i.low_stock_threshold), 5) AS threshold
-             FROM products p
-             LEFT JOIN inventory i ON i.product_id = p.id
-             WHERE p.store_id = :s AND p.status = 'active'
-             GROUP BY p.id, p.name
-             HAVING COALESCE(SUM(i.quantity), 0) <= COALESCE(MAX(i.low_stock_threshold), 5)
+            "SELECT p.`id`, p.`name`,
+                    COALESCE(SUM(i.`quantity`), 0) AS quantity,
+                    COALESCE(MAX(i.`low_stock_threshold`), 5) AS threshold
+             FROM `products` p
+             LEFT JOIN `inventory` i ON i.`product_id` = p.`id`
+             WHERE p.`store_id` = :s AND p.`status` = 'active'
+             GROUP BY p.`id`, p.`name`
+             HAVING COALESCE(SUM(i.`quantity`), 0) <= COALESCE(MAX(i.`low_stock_threshold`), 5)
              ORDER BY quantity ASC
              LIMIT 5"
         );
