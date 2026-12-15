@@ -142,11 +142,36 @@ export default function DashboardPage() {
         .then(([reports, orderResponse, productResponse, dashExtra]) => {
           if (cancelled) return;
           const reportData = reports?.data || {};
-          const orders = Array.isArray(orderResponse?.data?.items)
+          const dashRecentOrders = Array.isArray(dashExtra?.data?.recent_orders)
+            ? dashExtra.data.recent_orders
+            : [];
+          const dashByOrderNo = new Map();
+          const dashById = new Map();
+          for (const dOrd of dashRecentOrders) {
+            if (dOrd?.order_no) dashByOrderNo.set(String(dOrd.order_no), dOrd);
+            if (dOrd?.id != null) dashById.set(String(dOrd.id), dOrd);
+          }
+
+          const rawOrders = Array.isArray(orderResponse?.data?.items)
             ? orderResponse.data.items
             : Array.isArray(orderResponse?.data)
               ? orderResponse.data
               : [];
+
+          const orders = rawOrders.map((ord) => {
+            const matched =
+              (ord?.order_no && dashByOrderNo.get(String(ord.order_no))) ||
+              (ord?.id != null && dashById.get(String(ord.id))) ||
+              null;
+            if (!matched) return ord;
+            return {
+              ...ord,
+              status: matched.status || ord.status,
+              delivery_status: matched.delivery_status ?? ord.delivery_status,
+              tracking_no: matched.tracking_no ?? ord.tracking_no,
+            };
+          });
+
           const products = Array.isArray(productResponse?.data?.items)
             ? productResponse.data.items
             : Array.isArray(dashExtra?.data?.products)
@@ -204,6 +229,9 @@ export default function DashboardPage() {
                 "cancelled",
                 "canceled",
                 "not_approved",
+                "to_ship",
+                "shipped",
+                "out_for_delivery",
               ].includes(String(order.status || "").toLowerCase()),
           ).length;
 
@@ -240,8 +268,24 @@ export default function DashboardPage() {
               .slice(0, 8)
               .map((order) => {
                 const st = String(order.status || "").toLowerCase();
+                const delSt = String(order.delivery_status || "").toLowerCase();
                 const orderKey = order.order_no || order.id;
-                const canDecide = ["pending", "not_approved"].includes(st);
+                const alreadyInDelivery =
+                  [
+                    "preparing",
+                    "shipped",
+                    "in_transit",
+                    "out_for_delivery",
+                    "delivered",
+                  ].includes(delSt) ||
+                  [
+                    "to_ship",
+                    "shipped",
+                    "out_for_delivery",
+                    "delivered",
+                  ].includes(st);
+                const canDecide =
+                  !alreadyInDelivery && ["pending", "not_approved"].includes(st);
 
                 let actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`;
                 if (canDecide) {
@@ -346,13 +390,45 @@ export default function DashboardPage() {
           );
         }
 
+        const nextStatus =
+          json?.data?.order_status ||
+          json?.data?.status ||
+          (isApprove ? "to_ship" : "cancelled");
+        const nextDeliveryStatus =
+          json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
+
+        setAllOrders((prev) =>
+          prev.map((item) => {
+            const key = item.order_no || item.id;
+            if (String(key) !== String(orderNo)) return item;
+            return {
+              ...item,
+              status: nextStatus,
+              delivery_status: nextDeliveryStatus,
+            };
+          }),
+        );
+
+        const rowEl = btn.closest("tr");
+        if (rowEl) {
+          const cells = rowEl.querySelectorAll("td");
+          if (cells[3]) {
+            cells[3].innerHTML = pill(nextStatus);
+          }
+          if (cells[4]) {
+            cells[4].innerHTML = isApprove
+              ? `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`
+              : `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
+          }
+        }
+
         const trk = json?.data?.tracking_no
           ? ` · Tracking: ${json.data.tracking_no}`
           : "";
         setPushBanner(
           isApprove
-            ? `Order ${orderNo}: Approved and sent to Deliveries${trk}.`
-            : `Order ${orderNo}: Marked as Not Approved in Orders.`,
+            ? `Order ${orderNo}: Approved (${nextStatus}) and sent to Deliveries${trk}.`
+            : `Order ${orderNo}: Marked as Not Approved (${nextStatus}).`,
         );
         setRefreshKey((k) => k + 1);
       } catch (err) {
@@ -569,7 +645,6 @@ export default function DashboardPage() {
       }
     }
 
-    // If orders lack item lines, blend in catalog products as baseline breakdown when zero sales exist
     if (productSalesMap.size === 0 && productsList.length > 0) {
       for (const prod of productsList.slice(0, 5)) {
         const key = String(prod.name || prod.id).toLowerCase();
