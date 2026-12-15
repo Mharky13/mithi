@@ -165,6 +165,21 @@ function dashResolveOrderStatus(PDO $db, array $candidates): string
     return $candidates[0];
 }
 
+function dashBeginPendingOrder(PDO $db, int $orderId): void
+{
+    $db->beginTransaction();
+    $stmt = $db->prepare('SELECT `status` FROM `orders` WHERE `id` = :id FOR UPDATE');
+    $stmt->execute(['id' => $orderId]);
+    $status = strtolower(trim((string) ($stmt->fetchColumn() ?: '')));
+    if ($status !== 'pending') {
+        $db->rollBack();
+        dashRespond(409, [
+            'success' => false,
+            'message' => 'This order has already been processed and cannot be approved or declined again.',
+        ]);
+    }
+}
+
 function dashUpsertDelivery(
     PDO $db,
     int $orderId,
@@ -448,7 +463,7 @@ if ($method === 'POST') {
         if ($action === 'approve_order') {
             $orderStatus = dashResolveOrderStatus($db, ['to_ship', 'shipped', 'out_for_delivery', 'delivered']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
-            $db->beginTransaction();
+            dashBeginPendingOrder($db, $orderId);
             $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             $deliveryInfo = dashUpsertDelivery($db, $orderId, 'preparing', $carrier, $trackingInput);
@@ -478,7 +493,7 @@ if ($method === 'POST') {
         if ($action === 'reject_order') {
             $orderStatus = dashResolveOrderStatus($db, ['cancelled', 'not_approved']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
-            $db->beginTransaction();
+            dashBeginPendingOrder($db, $orderId);
             $db->prepare("UPDATE `orders` SET `status` = :status{$orderUpdatedSql} WHERE `id` = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             if (dashTableExists($db, 'deliveries')) {
