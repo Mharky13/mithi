@@ -3,6 +3,89 @@ import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import { cartApi, authApi } from "../api/auth";
 
+const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  "https://mithi-kgae.onrender.com"
+).replace(/\/+$/, "");
+
+async function fetchActiveFlashSalesMap() {
+  try {
+    const res = await fetch(`${API_BASE}/flash_sales.php`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "list" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false || !Array.isArray(data.flash_sales)) {
+      return new Map();
+    }
+    const map = new Map();
+    for (const sale of data.flash_sales) {
+      const pid = Number(sale.product_id);
+      const flashPrice = Number(sale.flash_price);
+      if (Number.isSafeInteger(pid) && pid > 0 && flashPrice > 0) {
+        map.set(pid, {
+          flashPrice,
+          originalPrice: Number(sale.original_price) || 0,
+          flashStock: Number(sale.flash_stock) || 0,
+          endsAt: sale.ends_at || null,
+        });
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+function resolveItemPricing(item, flashMap) {
+  const pid = Number(item.product_id ?? item.id);
+  const flash = flashMap?.get(pid);
+  const qty = Math.max(1, Number(item.quantity || 1));
+  const backendSubtotal = Number(item.subtotal);
+  const backendUnit =
+    Number(item.unit_price ?? item.price) ||
+    (Number.isFinite(backendSubtotal) && backendSubtotal > 0
+      ? backendSubtotal / qty
+      : 0);
+
+  const flashActive =
+    flash &&
+    Number(flash.flashPrice) > 0 &&
+    (!flash.endsAt ||
+      new Date(String(flash.endsAt).replace(" ", "T")).getTime() > Date.now());
+
+  if (flashActive) {
+    const unit =
+      backendUnit > 0
+        ? Math.min(backendUnit, Number(flash.flashPrice))
+        : Number(flash.flashPrice);
+    const originalUnit =
+      Number(item.original_price) > unit
+        ? Number(item.original_price)
+        : Number(flash.originalPrice) > unit
+          ? Number(flash.originalPrice)
+          : backendUnit > unit
+            ? backendUnit
+            : 0;
+    return {
+      unitPrice: unit,
+      originalUnitPrice: originalUnit,
+      subtotal: Math.round(unit * qty * 100) / 100,
+      isFlashSale: true,
+    };
+  }
+
+  return {
+    unitPrice: backendUnit,
+    originalUnitPrice: Number(item.original_price) > backendUnit ? Number(item.original_price) : 0,
+    subtotal: Number.isFinite(backendSubtotal) ? backendSubtotal : backendUnit * qty,
+    isFlashSale: false,
+  };
+}
+
 function CartItem({
   item,
   carts,
@@ -27,6 +110,11 @@ function CartItem({
   const stockCount = Number(item.stock ?? 0);
   const isOutOfStock = stockCount <= 0;
   const reachedMaxStock = item.quantity >= stockCount;
+  const displaySubtotal = Number(item.effective_subtotal ?? item.subtotal ?? 0);
+  const originalSubtotal =
+    Number(item.original_unit_price || 0) > Number(item.unit_price || 0)
+      ? Number(item.original_unit_price) * Math.max(1, Number(item.quantity || 1))
+      : 0;
 
   function handleIncrementClick() {
     if (busy) return;
@@ -327,10 +415,22 @@ function CartItem({
           }}
         >
           ₱
-          {Number(item.subtotal || 0).toLocaleString("en-PH", {
+          {displaySubtotal.toLocaleString("en-PH", {
             minimumFractionDigits: 2,
           })}
         </div>
+        {originalSubtotal > displaySubtotal && (
+          <div
+            style={{
+              fontSize: 12,
+              color: "var(--muted)",
+              textDecoration: "line-through",
+              marginBottom: 4,
+            }}
+          >
+            {peso(originalSubtotal)}
+          </div>
+        )}
         <button
           type="button"
           onClick={() => onRemove(item.cart_item_id)}
@@ -681,6 +781,7 @@ export default function CartPage() {
   const [carts, setCarts] = useState([]);
   const [activeCartId, setActiveCartId] = useState(null);
   const [items, setItems] = useState([]);
+  const [flashMap, setFlashMap] = useState(() => new Map());
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [budgetLimit, setBudgetLimit] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -692,9 +793,20 @@ export default function CartPage() {
   const [toast, setToast] = useState({ message: "", type: "info" });
   const navigate = useNavigate();
 
-  function applyCart(data, selectAll = false) {
+  function applyCart(data, selectAll = false, overrideFlashMap = null) {
+    const mapToUse = overrideFlashMap || flashMap;
     const safeData = data || {};
-    const cartItems = Array.isArray(safeData.items) ? safeData.items : [];
+    const rawItems = Array.isArray(safeData.items) ? safeData.items : [];
+    const cartItems = rawItems.map((item) => {
+      const pricing = resolveItemPricing(item, mapToUse);
+      return {
+        ...item,
+        unit_price: pricing.unitPrice,
+        original_unit_price: pricing.originalUnitPrice,
+        effective_subtotal: pricing.subtotal,
+        is_flash_sale: pricing.isFlashSale,
+      };
+    });
     const userCarts = Array.isArray(safeData.carts) ? safeData.carts : [];
     const currentId =
       safeData.active_cart_id != null
@@ -811,10 +923,11 @@ export default function CartPage() {
 
   useEffect(() => {
     let cancelled = false;
-    callCartEndpoint("get")
-      .then((res) => {
+    Promise.all([callCartEndpoint("get"), fetchActiveFlashSalesMap()])
+      .then(([res, salesMap]) => {
         if (cancelled) return;
-        applyCart(res.data, true);
+        setFlashMap(salesMap);
+        applyCart(res.data, true, salesMap);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -1006,13 +1119,15 @@ export default function CartPage() {
     if (!hasBudget || selectedItems.length === 0 || busy) return;
 
     const sorted = [...selectedItems].sort(
-      (a, b) => Number(a.subtotal) - Number(b.subtotal),
+      (a, b) =>
+        Number(a.effective_subtotal ?? a.subtotal) -
+        Number(b.effective_subtotal ?? b.subtotal),
     );
     let running = 0;
     const overflowIds = [];
 
     for (const item of sorted) {
-      const sub = Number(item.subtotal || 0);
+      const sub = Number(item.effective_subtotal ?? item.subtotal ?? 0);
       if (running + sub <= parsedBudget) {
         running += sub;
       } else {
@@ -1254,7 +1369,7 @@ export default function CartPage() {
   }
 
   const selectedTotal = selectedItems.reduce(
-    (sum, item) => sum + Number(item.subtotal || 0),
+    (sum, item) => sum + Number(item.effective_subtotal ?? item.subtotal ?? 0),
     0,
   );
   const allSelected = items.length > 0 && selectedItems.length === items.length;

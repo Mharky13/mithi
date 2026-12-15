@@ -233,6 +233,24 @@ function resolveMediaUrl(url) {
   return `${API_BASE}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
 }
 
+async function fetchFlashSaleForProduct(productId) {
+  const numId = Number(productId);
+  if (!Number.isSafeInteger(numId) || numId <= 0) return null;
+  try {
+    const res = await fetch(`${API_BASE}/flash_sales.php`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'list' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false || !Array.isArray(data.flash_sales)) return null;
+    return data.flash_sales.find(sale => Number(sale.product_id) === numId) || null;
+  } catch {
+    return null;
+  }
+}
+
 async function postAuthReview(payload, file = null) {
   const token = (getAuthToken() || '').trim();
   const headers = {};
@@ -299,7 +317,10 @@ function ProductDetailPage() {
   const [creatingCart, setCreatingCart] = useState(false);
 
   async function refreshProductAndReviews(productId) {
-    const res = await catalogApi.product(productId);
+    const [res, flashSale] = await Promise.all([
+      catalogApi.product(productId),
+      fetchFlashSaleForProduct(productId),
+    ]);
     const found = res.data?.[0];
     if (!found) return null;
 
@@ -352,12 +373,28 @@ function ProductDetailPage() {
       // Keep product endpoint reviews if review_list is unavailable
     }
 
+    const activeFlashSale =
+      flashSale ||
+      (found.flash_price != null && Number(found.flash_price) > 0
+        ? {
+            flash_sale_id: Number(found.flash_sale_id) || null,
+            flash_price: Number(found.flash_price),
+            original_price: Number(found.original_price ?? found.base_price ?? found.price) || 0,
+            flash_stock: Number(found.flash_stock) || 0,
+            ends_at: found.ends_at || null,
+          }
+        : null);
+
     const updatedProduct = {
       ...found,
       rating: summary.average,
       review_count: summary.count,
       reviews: mergedReviews,
       review_summary: summary,
+      active_flash_sale: activeFlashSale,
+      flash_price: activeFlashSale ? Number(activeFlashSale.flash_price) : null,
+      flash_stock: activeFlashSale ? Number(activeFlashSale.flash_stock) : null,
+      ends_at: activeFlashSale ? activeFlashSale.ends_at : null,
     };
     setProduct(updatedProduct);
     setRelated(res.related || []);
@@ -418,11 +455,44 @@ function ProductDetailPage() {
 
   const variants = product?.variants || [];
   const selectedVariant = variants.find(v => v.id === variantId) || null;
-  const unitPrice = selectedVariant ? selectedVariant.price : (product?.price ?? 0);
-  const available = selectedVariant ? selectedVariant.stock : (product?.stock ?? 0);
-  const comparePrice = !selectedVariant
-    ? (product?.sale_price && product.sale_price < product.base_price ? product.base_price : 0)
-    : (selectedVariant.price < (product?.price ?? 0) ? (product?.price ?? 0) : 0);
+  const activeFlash =
+    product?.active_flash_sale ||
+    (product?.flash_price != null && Number(product.flash_price) > 0
+      ? {
+          flash_price: Number(product.flash_price),
+          original_price: Number(product.original_price ?? product.base_price ?? product.price) || 0,
+          flash_stock: Number(product.flash_stock) || 0,
+          ends_at: product.ends_at || null,
+        }
+      : null);
+  const hasFlashSale =
+    activeFlash &&
+    Number(activeFlash.flash_price) > 0 &&
+    (!activeFlash.ends_at || new Date(String(activeFlash.ends_at).replace(' ', 'T')).getTime() > Date.now());
+
+  const baseUnitPrice = selectedVariant
+    ? Number(selectedVariant.price)
+    : Number(product?.price ?? 0);
+  const unitPrice = hasFlashSale
+    ? Math.min(baseUnitPrice > 0 ? baseUnitPrice : Number(activeFlash.flash_price), Number(activeFlash.flash_price))
+    : baseUnitPrice;
+
+  const baseAvailable = selectedVariant ? Number(selectedVariant.stock) : Number(product?.stock ?? 0);
+  const available =
+    hasFlashSale && Number(activeFlash.flash_stock) > 0
+      ? Math.min(baseAvailable > 0 ? baseAvailable : Number(activeFlash.flash_stock), Number(activeFlash.flash_stock))
+      : baseAvailable;
+
+  const comparePrice = hasFlashSale
+    ? Number(
+        activeFlash.original_price ||
+          product?.original_price ||
+          product?.base_price ||
+          baseUnitPrice,
+      )
+    : !selectedVariant
+      ? (product?.sale_price && product.sale_price < product.base_price ? product.base_price : 0)
+      : (selectedVariant.price < (product?.price ?? 0) ? (product?.price ?? 0) : 0);
   const discount = comparePrice > 0 && unitPrice < comparePrice
     ? Math.round((1 - unitPrice / comparePrice) * 100)
     : 0;
