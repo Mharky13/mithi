@@ -1,9 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import Toast from "../components/shared/Toast";
 import { cartApi, checkoutApi } from "../api/auth";
-import { REGIONS } from "../seller-pages/hooks/sellerData";
+import {
+  fetchPsgcRegions,
+  fetchPsgcProvinces,
+  fetchPsgcCitiesMunicipalities,
+  fetchPsgcBarangays,
+  findByName,
+} from "../seller-pages/hooks/psgcLocations";
 
 const API_BASE = (
   import.meta.env.VITE_API_BASE_URL ||
@@ -139,7 +145,6 @@ function joinFullName(firstName = "", lastName = "") {
 }
 
 const CLAIM_KEY = "mithi_claimed_vouchers";
-const CENTRAL_LUZON = "Region III (Central Luzon)";
 const CENTRAL_LUZON_PROVINCES = [
   "Aurora",
   "Bataan",
@@ -150,153 +155,295 @@ const CENTRAL_LUZON_PROVINCES = [
   "Zambales",
 ];
 
-const FALLBACK_REGIONS_AND_PROVINCES = {
-  "National Capital Region (NCR)": ["Metro Manila"],
-  "Cordillera Administrative Region (CAR)": [
-    "Abra",
-    "Apayao",
-    "Benguet",
-    "Ifugao",
-    "Kalinga",
-    "Mountain Province",
-  ],
-  "Region I (Ilocos Region)": [
-    "Ilocos Norte",
-    "Ilocos Sur",
-    "La Union",
-    "Pangasinan",
-  ],
-  "Region II (Cagayan Valley)": [
-    "Batanes",
-    "Cagayan",
-    "Isabela",
-    "Nueva Vizcaya",
-    "Quirino",
-  ],
-  "Region III (Central Luzon)": CENTRAL_LUZON_PROVINCES,
-  "Region IV-A (CALABARZON)": [
-    "Batangas",
-    "Cavite",
-    "Laguna",
-    "Quezon",
-    "Rizal",
-  ],
-  "MIMAROPA Region": [
-    "Marinduque",
-    "Occidental Mindoro",
-    "Oriental Mindoro",
-    "Palawan",
-    "Romblon",
-  ],
-  "Region V (Bicol Region)": [
-    "Albay",
-    "Camarines Norte",
-    "Camarines Sur",
-    "Catanduanes",
-    "Masbate",
-    "Sorsogon",
-  ],
-  "Region VI (Western Visayas)": [
-    "Aklan",
-    "Antique",
-    "Capiz",
-    "Guimaras",
-    "Iloilo",
-    "Negros Occidental",
-  ],
-  "Negros Island Region (NIR)": [
-    "Negros Occidental",
-    "Negros Oriental",
-    "Siquijor",
-  ],
-  "Region VII (Central Visayas)": [
-    "Bohol",
-    "Cebu",
-    "Negros Oriental",
-    "Siquijor",
-  ],
-  "Region VIII (Eastern Visayas)": [
-    "Biliran",
-    "Eastern Samar",
-    "Leyte",
-    "Northern Samar",
-    "Samar",
-    "Southern Leyte",
-  ],
-  "Region IX (Zamboanga Peninsula)": [
-    "Zamboanga del Norte",
-    "Zamboanga del Sur",
-    "Zamboanga Sibugay",
-  ],
-  "Region X (Northern Mindanao)": [
-    "Bukidnon",
-    "Camiguin",
-    "Lanao del Norte",
-    "Misamis Occidental",
-    "Misamis Oriental",
-  ],
-  "Region XI (Davao Region)": [
-    "Davao de Oro",
-    "Davao del Norte",
-    "Davao del Sur",
-    "Davao Occidental",
-    "Davao Oriental",
-  ],
-  "Region XII (SOCCSKSARGEN)": [
-    "Cotabato",
-    "Sarangani",
-    "South Cotabato",
-    "Sultan Kudarat",
-  ],
-  "Region XIII (Caraga)": [
-    "Agusan del Norte",
-    "Agusan del Sur",
-    "Dinagat Islands",
-    "Surigao del Norte",
-    "Surigao del Sur",
-  ],
-  "Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)": [
-    "Basilan",
-    "Lanao del Sur",
-    "Maguindanao del Norte",
-    "Maguindanao del Sur",
-    "Sulu",
-    "Tawi-Tawi",
-  ],
-};
+// Shopee-style PH Standard Local shipping zone classification & rate matrix
+const GMA_PROVINCES = new Set([
+  "metro manila",
+  "bulacan",
+  "cavite",
+  "laguna",
+  "rizal",
+]);
 
-function buildRegionMap(regionsList = []) {
-  const map = new Map();
+const VISAYAS_PROVINCES = new Set([
+  "aklan",
+  "antique",
+  "biliran",
+  "bohol",
+  "capiz",
+  "cebu",
+  "eastern samar",
+  "guimaras",
+  "iloilo",
+  "leyte",
+  "negros occidental",
+  "negros oriental",
+  "northern samar",
+  "samar",
+  "siquijor",
+  "southern leyte",
+]);
 
-  for (const [regName, provList] of Object.entries(
-    FALLBACK_REGIONS_AND_PROVINCES,
-  )) {
-    map.set(regName, [...provList]);
+const MINDANAO_PROVINCES = new Set([
+  "agusan del norte",
+  "agusan del sur",
+  "basilan",
+  "bukidnon",
+  "camiguin",
+  "cotabato",
+  "davao de oro",
+  "davao del norte",
+  "davao del sur",
+  "davao occidental",
+  "davao oriental",
+  "dinagat islands",
+  "lanao del norte",
+  "lanao del sur",
+  "maguindanao",
+  "maguindanao del norte",
+  "maguindanao del sur",
+  "misamis occidental",
+  "misamis oriental",
+  "sarangani",
+  "south cotabato",
+  "sultan kudarat",
+  "sulu",
+  "surigao del norte",
+  "surigao del sur",
+  "tawi-tawi",
+  "zamboanga del norte",
+  "zamboanga del sur",
+  "zamboanga sibugay",
+]);
+
+function getShippingZone(province = "", region = "") {
+  const p = String(province || "").trim().toLowerCase();
+  const r = String(region || "").trim().toLowerCase();
+
+  if (GMA_PROVINCES.has(p) || /ncr|national capital/.test(r)) {
+    return "GMA";
   }
-
-  for (const region of Array.isArray(regionsList) ? regionsList : []) {
-    const regName = String(region?.name || "").trim();
-    if (!regName) continue;
-    const existing = map.get(regName) || [];
-    const fromData = Array.isArray(region?.provinces)
-      ? region.provinces
-          .map((p) => (typeof p === "string" ? p : p?.name))
-          .filter(Boolean)
-      : [];
-    map.set(regName, [...new Set([...existing, ...fromData])]);
+  if (
+    VISAYAS_PROVINCES.has(p) ||
+    /region vi\b|region vii\b|region viii\b|visayas|negros island|nir/.test(r)
+  ) {
+    return "VISAYAS";
   }
-
-  const centralProvs = map.get(CENTRAL_LUZON) || [];
-  map.set(CENTRAL_LUZON, [
-    ...new Set([...centralProvs, ...CENTRAL_LUZON_PROVINCES]),
-  ]);
-
-  return map;
+  if (
+    MINDANAO_PROVINCES.has(p) ||
+    /region ix\b|region x\b|region xi\b|region xii\b|region xiii\b|caraga|davao|soccsksargen|zamboanga|barmm|bangsamoro|mindanao/.test(
+      r,
+    )
+  ) {
+    return "MINDANAO";
+  }
+  return "LUZON";
 }
 
-const REGION_MAP = buildRegionMap(REGIONS);
-const REGION_NAMES = Array.from(REGION_MAP.keys());
-const PROVINCES_BY_REGION = Object.fromEntries(REGION_MAP.entries());
+// Shopee Standard Local base rates (up to 1kg / base parcel) + per-kg/item increment
+const SHOPEE_RATE_MATRIX = {
+  SAME_CITY: {
+    label: "Same City / Metro",
+    baseFee: 36,
+    perExtraUnit: 10,
+    freeOver: 249,
+    etaMin: 1,
+    etaMax: 3,
+  },
+  SAME_PROVINCE: {
+    label: "Within Province",
+    baseFee: 45,
+    perExtraUnit: 15,
+    freeOver: 499,
+    etaMin: 2,
+    etaMax: 4,
+  },
+  "GMA->GMA": {
+    label: "Metro Manila / GMA",
+    baseFee: 45,
+    perExtraUnit: 15,
+    freeOver: 499,
+    etaMin: 2,
+    etaMax: 4,
+  },
+  "GMA->LUZON": {
+    label: "GMA → Luzon",
+    baseFee: 65,
+    perExtraUnit: 20,
+    freeOver: 799,
+    etaMin: 2,
+    etaMax: 5,
+  },
+  "GMA->VISAYAS": {
+    label: "GMA → Visayas",
+    baseFee: 100,
+    perExtraUnit: 30,
+    freeOver: 1299,
+    etaMin: 4,
+    etaMax: 7,
+  },
+  "GMA->MINDANAO": {
+    label: "GMA → Mindanao",
+    baseFee: 115,
+    perExtraUnit: 35,
+    freeOver: 1499,
+    etaMin: 5,
+    etaMax: 8,
+  },
+  "LUZON->GMA": {
+    label: "Luzon → GMA",
+    baseFee: 65,
+    perExtraUnit: 20,
+    freeOver: 799,
+    etaMin: 2,
+    etaMax: 5,
+  },
+  "LUZON->LUZON": {
+    label: "Within Luzon",
+    baseFee: 65,
+    perExtraUnit: 20,
+    freeOver: 799,
+    etaMin: 2,
+    etaMax: 5,
+  },
+  "LUZON->VISAYAS": {
+    label: "Luzon → Visayas",
+    baseFee: 105,
+    perExtraUnit: 30,
+    freeOver: 1299,
+    etaMin: 4,
+    etaMax: 7,
+  },
+  "LUZON->MINDANAO": {
+    label: "Luzon → Mindanao",
+    baseFee: 120,
+    perExtraUnit: 35,
+    freeOver: 1499,
+    etaMin: 5,
+    etaMax: 8,
+  },
+  "VISAYAS->GMA": {
+    label: "Visayas → GMA",
+    baseFee: 100,
+    perExtraUnit: 30,
+    freeOver: 1299,
+    etaMin: 4,
+    etaMax: 7,
+  },
+  "VISAYAS->LUZON": {
+    label: "Visayas → Luzon",
+    baseFee: 105,
+    perExtraUnit: 30,
+    freeOver: 1299,
+    etaMin: 4,
+    etaMax: 7,
+  },
+  "VISAYAS->VISAYAS": {
+    label: "Within Visayas",
+    baseFee: 65,
+    perExtraUnit: 20,
+    freeOver: 799,
+    etaMin: 2,
+    etaMax: 5,
+  },
+  "VISAYAS->MINDANAO": {
+    label: "Visayas → Mindanao",
+    baseFee: 95,
+    perExtraUnit: 25,
+    freeOver: 1199,
+    etaMin: 3,
+    etaMax: 6,
+  },
+  "MINDANAO->GMA": {
+    label: "Mindanao → GMA",
+    baseFee: 115,
+    perExtraUnit: 35,
+    freeOver: 1499,
+    etaMin: 5,
+    etaMax: 8,
+  },
+  "MINDANAO->LUZON": {
+    label: "Mindanao → Luzon",
+    baseFee: 120,
+    perExtraUnit: 35,
+    freeOver: 1499,
+    etaMin: 5,
+    etaMax: 8,
+  },
+  "MINDANAO->VISAYAS": {
+    label: "Mindanao → Visayas",
+    baseFee: 95,
+    perExtraUnit: 25,
+    freeOver: 1199,
+    etaMin: 3,
+    etaMax: 6,
+  },
+  "MINDANAO->MINDANAO": {
+    label: "Within Mindanao",
+    baseFee: 65,
+    perExtraUnit: 20,
+    freeOver: 799,
+    etaMin: 2,
+    etaMax: 5,
+  },
+};
+
+function calculateShopeeStyleShipping({
+  storeProvince,
+  storeRegion,
+  storeCity = "",
+  buyerProvince,
+  buyerRegion,
+  buyerCity = "",
+  subtotal,
+  totalWeightKg = 0.5,
+  itemQty = 1,
+}) {
+  const sProv = String(storeProvince || "").trim().toLowerCase();
+  const bProv = String(buyerProvince || "").trim().toLowerCase();
+  const sCity = String(storeCity || "").trim().toLowerCase();
+  const bCity = String(buyerCity || "").trim().toLowerCase();
+
+  let tier;
+  if (sProv && bProv && sProv === bProv) {
+    if (sCity && bCity && sCity === bCity) {
+      tier = SHOPEE_RATE_MATRIX.SAME_CITY;
+    } else {
+      tier = SHOPEE_RATE_MATRIX.SAME_PROVINCE;
+    }
+  } else {
+    const originZone = getShippingZone(storeProvince, storeRegion);
+    const destZone = getShippingZone(buyerProvince, buyerRegion);
+    tier =
+      SHOPEE_RATE_MATRIX[`${originZone}->${destZone}`] ||
+      SHOPEE_RATE_MATRIX["LUZON->LUZON"];
+  }
+
+  // Shopee charges base rate for first 1kg (or up to 2 items), then steps per extra kg/bundle
+  const effectiveUnits = Math.max(
+    1,
+    Math.ceil(Math.max(Number(totalWeightKg) || 0.5, itemQty * 0.45)),
+  );
+  const extraUnits = Math.max(0, effectiveUnits - 1);
+  const extraWeightFee = extraUnits * tier.perExtraUnit;
+
+  const qualifiesFree = tier.freeOver > 0 && subtotal >= tier.freeOver;
+  const fee =
+    !buyerProvince || qualifiesFree
+      ? 0
+      : Math.round((tier.baseFee + extraWeightFee) * 100) / 100;
+
+  return {
+    routeLabel: tier.label,
+    baseFee: tier.baseFee,
+    extraWeightFee,
+    freeOver: tier.freeOver,
+    qualifiesFree,
+    fee,
+    etaMin: tier.etaMin,
+    etaMax: tier.etaMax,
+    eta: `${tier.etaMin}–${tier.etaMax} days`,
+  };
+}
 
 function readClaimedCodes() {
   try {
@@ -337,6 +484,20 @@ export default function CheckoutPage() {
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState("new");
 
+  // PSGC Dropdown states
+  const [psgcRegions, setPsgcRegions] = useState([]);
+  const [psgcProvinces, setPsgcProvinces] = useState([]);
+  const [psgcCities, setPsgcCities] = useState([]);
+  const [psgcBarangays, setPsgcBarangays] = useState([]);
+  const [loadingLoc, setLoadingLoc] = useState({
+    regions: false,
+    provinces: false,
+    cities: false,
+    barangays: false,
+  });
+
+  const pendingHydrationRef = useRef(null);
+
   const [form, setForm] = useState(() => {
     let user = {};
     try {
@@ -349,7 +510,7 @@ export default function CheckoutPage() {
       first_name: user.first_name || parsed.first_name,
       last_name: user.last_name || parsed.last_name,
       phone: "",
-      region: CENTRAL_LUZON,
+      region: "",
       province: "",
       city: "",
       barangay: "",
@@ -361,6 +522,7 @@ export default function CheckoutPage() {
       paymentMethod: "cod",
     };
   });
+
   const location = useLocation();
   const requestedCartItemIds = Array.isArray(location.state?.cartItemIds)
     ? location.state.cartItemIds
@@ -370,6 +532,139 @@ export default function CheckoutPage() {
 
   const navigate = useNavigate();
 
+  // 1. Load PSGC Regions on mount
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingLoc((prev) => ({ ...prev, regions: true }));
+    fetchPsgcRegions()
+      .then((list) => {
+        if (cancelled) return;
+        setPsgcRegions(list);
+
+        const pending = pendingHydrationRef.current;
+        if (!pending) {
+          // Default to Region III (Central Luzon) if nothing is pending
+          const defaultReg =
+            list.find((r) => /region iii|central luzon/i.test(r.name)) ||
+            list[0];
+          if (defaultReg) {
+            setForm((f) => (f.region ? f : { ...f, region: defaultReg.name }));
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLoc((prev) => ({ ...prev, regions: false }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 2. Load PSGC Provinces whenever form.region or psgcRegions changes
+  useEffect(() => {
+    let cancelled = false;
+    const regObj = findByName(psgcRegions, form.region);
+    if (!regObj) {
+      setPsgcProvinces([]);
+      return;
+    }
+
+    setLoadingLoc((prev) => ({ ...prev, provinces: true }));
+    fetchPsgcProvinces(regObj.code, regObj.name)
+      .then((list) => {
+        if (cancelled) return;
+        setPsgcProvinces(list);
+
+        const pending = pendingHydrationRef.current;
+        if (pending?.province) {
+          const matchedProv = findByName(list, pending.province);
+          if (matchedProv) {
+            setForm((f) => ({ ...f, province: matchedProv.name }));
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled)
+          setLoadingLoc((prev) => ({ ...prev, provinces: false }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [form.region, psgcRegions]);
+
+  // 3. Load PSGC Cities / Municipalities whenever form.province changes
+  useEffect(() => {
+    let cancelled = false;
+    const regObj = findByName(psgcRegions, form.region);
+    const provObj = findByName(psgcProvinces, form.province);
+    if (!regObj || !provObj) {
+      setPsgcCities([]);
+      return;
+    }
+
+    setLoadingLoc((prev) => ({ ...prev, cities: true }));
+    fetchPsgcCitiesMunicipalities(provObj, regObj.code)
+      .then((list) => {
+        if (cancelled) return;
+        setPsgcCities(list);
+
+        const pending = pendingHydrationRef.current;
+        if (pending?.city) {
+          const matchedCity = findByName(list, pending.city);
+          if (matchedCity) {
+            setForm((f) => ({
+              ...f,
+              city: matchedCity.name,
+              postalCode: f.postalCode || matchedCity.postal || "",
+            }));
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLoc((prev) => ({ ...prev, cities: false }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [form.province, form.region, psgcProvinces, psgcRegions]);
+
+  // 4. Load PSGC Barangays whenever form.city changes
+  useEffect(() => {
+    let cancelled = false;
+    const cityObj = findByName(psgcCities, form.city);
+    if (!cityObj) {
+      setPsgcBarangays([]);
+      return;
+    }
+
+    setLoadingLoc((prev) => ({ ...prev, barangays: true }));
+    fetchPsgcBarangays(cityObj.code)
+      .then((list) => {
+        if (cancelled) return;
+        setPsgcBarangays(list);
+
+        const pending = pendingHydrationRef.current;
+        if (pending?.barangay) {
+          const matchedBrgy = findByName(list, pending.barangay);
+          if (matchedBrgy) {
+            setForm((f) => ({ ...f, barangay: matchedBrgy }));
+          }
+          pendingHydrationRef.current = null;
+        }
+      })
+      .finally(() => {
+        if (!cancelled)
+          setLoadingLoc((prev) => ({ ...prev, barangays: false }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [form.city, psgcCities]);
+
+  // 5. Load Cart & Checkout Info
   useEffect(() => {
     let cancelled = false;
 
@@ -460,22 +755,52 @@ export default function CheckoutPage() {
     setForm((f) => ({ ...f, [key]: value }));
   }
 
-  function setRegion(region) {
-    setForm((f) => {
-      const nextProvinces = PROVINCES_BY_REGION[region] || [];
-      const keepProvince =
-        f.region === region && nextProvinces.includes(f.province);
-      return {
-        ...f,
-        region,
-        province: keepProvince ? f.province : "",
-      };
-    });
+  function handleRegionSelect(regionName) {
+    pendingHydrationRef.current = null;
+    setPsgcProvinces([]);
+    setPsgcCities([]);
+    setPsgcBarangays([]);
+    setForm((f) => ({
+      ...f,
+      region: regionName,
+      province: "",
+      city: "",
+      barangay: "",
+      postalCode: "",
+    }));
+  }
+
+  function handleProvinceSelect(provinceName) {
+    pendingHydrationRef.current = null;
+    setPsgcCities([]);
+    setPsgcBarangays([]);
+    setForm((f) => ({
+      ...f,
+      province: provinceName,
+      city: "",
+      barangay: "",
+      postalCode: "",
+    }));
+  }
+
+  function handleCitySelect(cityName) {
+    pendingHydrationRef.current = null;
+    setPsgcBarangays([]);
+    const cityObj = findByName(psgcCities, cityName);
+    setForm((f) => ({
+      ...f,
+      city: cityName,
+      barangay: "",
+      postalCode: cityObj?.postal || "",
+    }));
   }
 
   function applySavedAddress(addr) {
     if (!addr) {
+      pendingHydrationRef.current = null;
       setSelectedAddressId("new");
+      setPsgcCities([]);
+      setPsgcBarangays([]);
       setForm((f) => ({
         ...f,
         addressLabel: "Home",
@@ -491,19 +816,26 @@ export default function CheckoutPage() {
       }));
       return;
     }
+
     setSelectedAddressId(addr.id ? String(addr.id) : "new");
     const legacyProvince = CENTRAL_LUZON_PROVINCES.includes(addr.region)
       ? addr.region
       : "";
-    const savedRegion = REGION_NAMES.includes(addr.region)
-      ? addr.region
-      : legacyProvince
-        ? CENTRAL_LUZON
-        : CENTRAL_LUZON;
-    const provinces = PROVINCES_BY_REGION[savedRegion] || [];
-    const savedProvince = addr.province || legacyProvince || "";
+    const targetRegion = legacyProvince
+      ? "Region III"
+      : String(addr.region || "Region III").trim();
+    const targetProvince = addr.province || legacyProvince || "";
     const prefPay = addr.preferred_payment === "cod" ? "cod" : "cod";
     const parsedAddrName = splitFullName(addr.full_name || "");
+
+    // Match against loaded regions if available, or queue for cascade hydration
+    const matchedRegion = findByName(psgcRegions, targetRegion);
+    pendingHydrationRef.current = {
+      region: matchedRegion ? matchedRegion.name : targetRegion,
+      province: targetProvince,
+      city: addr.city || "",
+      barangay: addr.barangay || "",
+    };
 
     setForm((f) => ({
       ...f,
@@ -511,8 +843,8 @@ export default function CheckoutPage() {
       first_name: addr.first_name || parsedAddrName.first_name || f.first_name,
       last_name: addr.last_name || parsedAddrName.last_name || f.last_name,
       phone: digitsOnly(addr.phone || f.phone),
-      region: savedRegion,
-      province: provinces.includes(savedProvince) ? savedProvince : "",
+      region: matchedRegion ? matchedRegion.name : targetRegion,
+      province: targetProvince,
       city: addr.city || "",
       barangay: addr.barangay || "",
       houseNo: addr.house_no || "",
@@ -628,25 +960,7 @@ export default function CheckoutPage() {
     marginBottom: 6,
   };
 
-  const defaultRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "default",
-  ) || {
-    base_fee: 85,
-    free_over: 1500,
-    eta_min_days: 3,
-    eta_max_days: 7,
-  };
-
-  const findDbRate = (province, region) => {
-    const provKey = String(province || "").trim().toLowerCase();
-    const regKey = String(region || "").trim().toLowerCase();
-    return (
-      meta.regions.find((r) => r.region.trim().toLowerCase() === provKey) ||
-      meta.regions.find((r) => r.region.trim().toLowerCase() === regKey) ||
-      defaultRate
-    );
-  };
-
+  // Shopee-style multi-seller shipment breakdown
   const storeShippingBreakdown = Object.values(
     items.reduce((acc, item) => {
       const sid = Number(item.store_id || 0);
@@ -654,55 +968,39 @@ export default function CheckoutPage() {
         acc[sid] = {
           storeId: sid,
           storeName: item.store_name || "Mithi Seller",
+          storeCity: item.store_city || "",
           storeProvince: item.store_province || "Zambales",
-          storeRegion: item.store_region || CENTRAL_LUZON,
+          storeRegion: item.store_region || "Region III",
           subtotal: 0,
           itemQty: 0,
+          totalWeightKg: 0,
         };
       }
+      const qty = Math.max(1, Number(item.quantity || 1));
+      const unitWeightKg = Number(item.weight_kg || item.weight || 0.45);
       acc[sid].subtotal += Number(item.subtotal || 0);
-      acc[sid].itemQty += Math.max(1, Number(item.quantity || 1));
+      acc[sid].itemQty += qty;
+      acc[sid].totalWeightKg += unitWeightKg * qty;
       return acc;
     }, {}),
   ).map((group) => {
-    const bProv = form.province.trim().toLowerCase();
-    const sProv = group.storeProvince.trim().toLowerCase();
-    const tier = findDbRate(form.province, form.region);
-
-    const isSameProvince = Boolean(bProv && sProv && bProv === sProv);
-    const routeLabel = isSameProvince
-      ? `Same province (${group.storeProvince})`
-      : `${group.storeProvince} → ${form.province || form.region || "Destination"}`;
-
-    const baseFee = isSameProvince
-      ? Math.min(Number(tier.base_fee) || 38, 38)
-      : Number(tier.base_fee) || 85;
-    const freeOver = isSameProvince
-      ? Math.min(Number(tier.free_over) || 500, 500)
-      : Number(tier.free_over) || 0;
-    const extraQtyFee = Math.max(0, group.itemQty - 1) * 5;
-    const qualifiesFree = freeOver > 0 && group.subtotal >= freeOver;
-    const fee =
-      !form.province || qualifiesFree
-        ? 0
-        : Math.round((baseFee + extraQtyFee) * 100) / 100;
+    const calc = calculateShopeeStyleShipping({
+      storeProvince: group.storeProvince,
+      storeRegion: group.storeRegion,
+      storeCity: group.storeCity,
+      buyerProvince: form.province,
+      buyerRegion: form.region,
+      buyerCity: form.city,
+      subtotal: group.subtotal,
+      totalWeightKg: group.totalWeightKg,
+      itemQty: group.itemQty,
+    });
 
     return {
       ...group,
-      routeLabel,
-      baseFee,
-      insuranceFee: 0,
-      extraQtyFee,
-      freeOver,
-      qualifiesFree,
-      fee,
-      etaMin: Number(tier.eta_min_days) || 2,
-      etaMax: Number(tier.eta_max_days) || 5,
-      eta: `${tier.eta_min_days}–${tier.eta_max_days} days`,
+      ...calc,
     };
   });
-
-  const availableProvinces = PROVINCES_BY_REGION[form.region] || [];
 
   const shippingFee = !form.province
     ? 0
@@ -724,7 +1022,7 @@ export default function CheckoutPage() {
       : null;
 
   const shippingNote = !form.province
-    ? "Select province to compute seller shipping"
+    ? "Select province to compute Shopee-style Standard Local rate"
     : shippingFee === 0
       ? "Free shipping unlocked"
       : storeShippingBreakdown.length > 1
@@ -942,6 +1240,7 @@ export default function CheckoutPage() {
       </>
     );
   }
+
   return (
     <>
       <Navbar cartCount={items.length} />
@@ -1008,7 +1307,7 @@ export default function CheckoutPage() {
                 Shipping details
               </h2>
 
-              {/* 1. Saved Addresses & Label Row (above co-grid) */}
+              {/* 1. Saved Addresses & Label Row */}
               <div
                 style={{
                   display: "grid",
@@ -1065,7 +1364,7 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* 2. Compact 2-Column Shipping Form */}
+              {/* 2. Compact 2-Column Shipping Form with PSGC Dropdowns */}
               <div className="co-grid" style={{ gap: "12px 14px" }}>
                 <div>
                   <label style={label} htmlFor="co-first-name">
@@ -1117,13 +1416,18 @@ export default function CheckoutPage() {
                     id="co-region"
                     style={input}
                     value={form.region}
+                    disabled={loadingLoc.regions}
                     required
-                    onChange={(e) => setRegion(e.target.value)}
+                    onChange={(e) => handleRegionSelect(e.target.value)}
                   >
-                    <option value="">Select region</option>
-                    {REGION_NAMES.map((region) => (
-                      <option key={region} value={region}>
-                        {region}
+                    <option value="">
+                      {loadingLoc.regions
+                        ? "Loading regions..."
+                        : "Select region"}
+                    </option>
+                    {psgcRegions.map((reg) => (
+                      <option key={reg.code} value={reg.name}>
+                        {reg.name}
                       </option>
                     ))}
                   </select>
@@ -1136,13 +1440,18 @@ export default function CheckoutPage() {
                     id="co-province"
                     style={input}
                     value={form.province}
+                    disabled={!form.region || loadingLoc.provinces}
                     required
-                    onChange={(e) => setField("province", e.target.value)}
+                    onChange={(e) => handleProvinceSelect(e.target.value)}
                   >
-                    <option value="">Select province</option>
-                    {availableProvinces.map((province) => (
-                      <option key={province} value={province}>
-                        {province}
+                    <option value="">
+                      {loadingLoc.provinces
+                        ? "Loading provinces..."
+                        : "Select province"}
+                    </option>
+                    {psgcProvinces.map((prov) => (
+                      <option key={prov.code} value={prov.name}>
+                        {prov.name}
                       </option>
                     ))}
                   </select>
@@ -1151,24 +1460,49 @@ export default function CheckoutPage() {
                   <label style={label} htmlFor="co-city">
                     City / Municipality
                   </label>
-                  <input
+                  <select
                     id="co-city"
                     style={input}
                     value={form.city}
+                    disabled={!form.province || loadingLoc.cities}
                     required
-                    onChange={(e) => setField("city", e.target.value)}
-                  />
+                    onChange={(e) => handleCitySelect(e.target.value)}
+                  >
+                    <option value="">
+                      {loadingLoc.cities
+                        ? "Loading cities..."
+                        : "Select city / municipality"}
+                    </option>
+                    {psgcCities.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label style={label} htmlFor="co-brgy">
                     Barangay
                   </label>
-                  <input
+                  <select
                     id="co-brgy"
                     style={input}
                     value={form.barangay}
+                    disabled={!form.city || loadingLoc.barangays}
+                    required
                     onChange={(e) => setField("barangay", e.target.value)}
-                  />
+                  >
+                    <option value="">
+                      {loadingLoc.barangays
+                        ? "Loading barangays..."
+                        : "Select barangay"}
+                    </option>
+                    {psgcBarangays.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label style={label} htmlFor="co-postal">
@@ -1177,9 +1511,18 @@ export default function CheckoutPage() {
                   <input
                     id="co-postal"
                     style={input}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="4-digit postal code"
                     value={form.postalCode}
                     required
-                    onChange={(e) => setField("postalCode", e.target.value)}
+                    onChange={(e) =>
+                      setField(
+                        "postalCode",
+                        e.target.value.replace(/\D/g, "").slice(0, 4),
+                      )
+                    }
                   />
                 </div>
                 <div>
@@ -1237,7 +1580,7 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* 3. Full-Width Delivery ETA Banner (below co-grid) */}
+              {/* 3. Full-Width Shopee-Style Delivery ETA Banner */}
               {form.province && rate && (
                 <div
                   style={{
@@ -1259,7 +1602,8 @@ export default function CheckoutPage() {
                     <strong>
                       {rate.eta_min_days}–{rate.eta_max_days} days
                     </strong>{" "}
-                    to {form.province}
+                    to {form.city ? `${form.city}, ` : ""}
+                    {form.province}
                   </span>
                   <span style={{ fontWeight: 800, color: "var(--orange-d)" }}>
                     {shippingFee > 0 ? peso(shippingFee) : "Free"}
@@ -1376,7 +1720,8 @@ export default function CheckoutPage() {
                       <span
                         style={{
                           fontWeight: 700,
-                          color: origSubtotal > 0 ? "var(--orange)" : "var(--slate)",
+                          color:
+                            origSubtotal > 0 ? "var(--orange)" : "var(--slate)",
                         }}
                       >
                         {peso(item.subtotal)}
@@ -1398,7 +1743,7 @@ export default function CheckoutPage() {
               })}
             </div>
 
-            {/* Payment Method (cleanly above Vouchers) */}
+            {/* Payment Method */}
             <div
               style={{
                 borderTop: "1px solid #f0eade",
@@ -1664,24 +2009,18 @@ export default function CheckoutPage() {
                           {s.fee > 0 ? peso(s.fee) : "Free"}
                         </span>
                       </div>
-                      {!s.qualifiesFree &&
-                        (s.insuranceFee > 0 || s.extraQtyFee > 0) && (
-                          <div
-                            style={{
-                              fontSize: 10.5,
-                              color: "var(--muted)",
-                              paddingLeft: 16,
-                            }}
-                          >
-                            Base {peso(s.baseFee)}
-                            {s.insuranceFee > 0
-                              ? ` + ${peso(s.insuranceFee)} parcel insurance`
-                              : ""}
-                            {s.extraQtyFee > 0
-                              ? ` + ${peso(s.extraQtyFee)} extra item handling`
-                              : ""}
-                          </div>
-                        )}
+                      {!s.qualifiesFree && s.extraWeightFee > 0 && (
+                        <div
+                          style={{
+                            fontSize: 10.5,
+                            color: "var(--muted)",
+                            paddingLeft: 16,
+                          }}
+                        >
+                          Base {peso(s.baseFee)} + {peso(s.extraWeightFee)}{" "}
+                          additional parcel weight/items
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
