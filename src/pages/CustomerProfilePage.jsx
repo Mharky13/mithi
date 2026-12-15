@@ -580,8 +580,14 @@ export default function CustomerProfilePage() {
     setSavingName(true);
     try {
       const res = await authApi.updateName(name);
+      if (!res?.success) {
+        if (res?.status === 401) navigate('/login');
+        else setToast({ message: res?.message || 'Could not update name.', type: 'error' });
+        return;
+      }
       const savedName = res.user?.name || name;
-      setUser(prev => ({ ...prev, name: savedName }));
+      const nextUser = { ...user, name: savedName };
+      setUser(nextUser);
       setNameInput(savedName);
       setEditingName(false);
       setToast({ message: 'Name updated successfully', type: 'success' });
@@ -589,9 +595,10 @@ export default function CustomerProfilePage() {
         const saved = JSON.parse(localStorage.getItem('mithi_user') || '{}');
         localStorage.setItem('mithi_user', JSON.stringify({ ...saved, name: savedName }));
       } catch { /* storage unavailable */ }
+      window.dispatchEvent(new CustomEvent('mithi:profile', { detail: nextUser }));
     } catch (err) {
       if (err.status === 401) navigate('/login');
-      else setToast({ message: err.message, type: 'error' });
+      else setToast({ message: err.message || 'Could not update name.', type: 'error' });
     } finally {
       setSavingName(false);
     }
