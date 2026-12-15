@@ -23,6 +23,7 @@
     "@vitejs/devtools-vite": "^0.8.3",
     "@vitejs/plugin-react": "^6.3.0",
     "autoprefixer": "^10.4.19",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.94.0",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.4",
