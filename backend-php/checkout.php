@@ -25,6 +25,22 @@ final class CheckoutProcessor
         return (int) ($stmt ? $stmt->fetchColumn() : 1);
     }
 
+    private static function effectiveItemPrice(float $basePrice, mixed $salePrice, mixed $variantOverride = null): float
+    {
+        $productPrice = ($salePrice !== null && $salePrice !== '' && (float) $salePrice > 0 && (float) $salePrice < $basePrice)
+            ? (float) $salePrice
+            : $basePrice;
+
+        if ($variantOverride !== null && $variantOverride !== '') {
+            $override = (float) $variantOverride;
+            if ($override > 0) {
+                return round(min($productPrice, $override), 2);
+            }
+        }
+
+        return round(max(0.0, $productPrice), 2);
+    }
+
     public static function activeCoupons(PDO $conn): array
     {
         $rows = $conn->query("
@@ -189,11 +205,19 @@ final class CheckoutProcessor
 
         $subtotal = 0.0;
         if ($cartId !== false) {
-            $sumStmt = $this->conn->prepare(
-                'SELECT COALESCE(SUM(unit_price * quantity), 0) FROM cart_items WHERE cart_id = :cart_id'
-            );
+            $sumStmt = $this->conn->prepare("
+                SELECT ci.quantity, p.base_price, p.sale_price, v.price_override
+                FROM cart_items ci
+                INNER JOIN products p ON p.id = ci.product_id
+                LEFT JOIN product_variants v ON v.id = ci.variant_id
+                WHERE ci.cart_id = :cart_id
+            ");
             $sumStmt->execute(['cart_id' => $cartId]);
-            $subtotal = round((float) $sumStmt->fetchColumn(), 2);
+            foreach ($sumStmt->fetchAll() as $row) {
+                $unit = self::effectiveItemPrice((float) $row['base_price'], $row['sale_price'], $row['price_override']);
+                $subtotal += round($unit * max(0, (int) $row['quantity']), 2);
+            }
+            $subtotal = round($subtotal, 2);
         }
 
         $rates = array_values($this->loadShippingRateMap());
@@ -472,9 +496,10 @@ final class CheckoutProcessor
                 SELECT
                     ci.id AS cart_item_id,
                     ci.quantity,
-                    ci.unit_price,
                     p.id AS product_id,
                     p.name AS product_name,
+                    p.base_price,
+                    p.sale_price,
                     p.status AS product_status,
                     p.store_id,
                     COALESCE(s.name, 'Mithi Seller') AS store_name,
@@ -482,6 +507,7 @@ final class CheckoutProcessor
                     {$sRegCol} AS store_region,
                     v.size,
                     v.color,
+                    v.price_override,
                     (
                         SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0)
                         FROM inventory i
@@ -541,10 +567,11 @@ final class CheckoutProcessor
                 if ($quantity <= 0 || $quantity > (int) $item['stock']) {
                     throw new CheckoutRejected('Insufficient stock for ' . $item['product_name'] . '. Please review your cart.');
                 }
-                $price = (float) $item['unit_price'];
+                $price = self::effectiveItemPrice((float) $item['base_price'], $item['sale_price'], $item['price_override']);
                 if (!is_finite($price) || $price < 0) {
                     throw new CheckoutRejected('Invalid price for ' . $item['product_name'] . '.');
                 }
+                $item['unit_price'] = $price;
                 $item['subtotal'] = round($price * $quantity, 2);
                 $subtotal += $item['subtotal'];
             }

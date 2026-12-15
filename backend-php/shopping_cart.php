@@ -27,24 +27,72 @@ final class CartRepository
     {
     }
 
-    private function ensureBudgetColumn(): void
+    public static function effectiveUnitPrice(float $basePrice, mixed $salePrice, mixed $variantPriceOverride = null): float
     {
-        $check = $this->database->query("SHOW COLUMNS FROM carts LIKE 'budget_limit'");
-        if ($check && $check->fetch() === false) {
-            $this->database->exec('ALTER TABLE carts ADD COLUMN budget_limit DECIMAL(10,2) NULL DEFAULT NULL AFTER name');
+        $productPrice = ($salePrice !== null && $salePrice !== '' && (float) $salePrice > 0 && (float) $salePrice < $basePrice)
+            ? (float) $salePrice
+            : $basePrice;
+
+        if ($variantPriceOverride !== null && $variantPriceOverride !== '') {
+            $override = (float) $variantPriceOverride;
+            if ($override > 0) {
+                return round(min($productPrice, $override), 2);
+            }
         }
+
+        return round(max(0.0, $productPrice), 2);
+    }
+
+    private function hasBudgetColumn(): bool
+    {
+        static $hasCol = null;
+        if ($hasCol !== null) {
+            return $hasCol;
+        }
+        $check = $this->database->query("SHOW COLUMNS FROM carts LIKE 'budget_limit'");
+        $hasCol = ($check && $check->fetch() !== false);
+        return $hasCol;
+    }
+
+    private function computeLiveCartTotals(int $cartId): array
+    {
+        $stmt = $this->database->prepare("
+            SELECT
+                ci.id AS cart_item_id,
+                ci.quantity,
+                p.base_price,
+                p.sale_price,
+                v.price_override
+            FROM cart_items ci
+            INNER JOIN products p ON p.id = ci.product_id
+            LEFT JOIN product_variants v ON v.id = ci.variant_id
+            WHERE ci.cart_id = :cart_id
+        ");
+        $stmt->execute(['cart_id' => $cartId]);
+        $rows = $stmt->fetchAll();
+
+        $itemCount = 0;
+        $total = 0.0;
+        foreach ($rows as $row) {
+            $qty = max(0, (int) $row['quantity']);
+            $unit = self::effectiveUnitPrice((float) $row['base_price'], $row['sale_price'], $row['price_override']);
+            $itemCount++;
+            $total += round($unit * $qty, 2);
+        }
+
+        return [
+            'item_count' => $itemCount,
+            'total' => round($total, 2),
+        ];
     }
 
     public function getUserActiveCarts(int $userId): array
     {
-        $this->ensureBudgetColumn();
+        $budgetSelect = $this->hasBudgetColumn() ? 'c.budget_limit' : 'NULL AS budget_limit';
         $query = $this->database->prepare("
-            SELECT c.id, c.name, c.budget_limit, COUNT(ci.id) AS item_count,
-                   COALESCE(SUM(ci.unit_price * ci.quantity), 0) AS total
+            SELECT c.id, c.name, {$budgetSelect}
             FROM carts c
-            LEFT JOIN cart_items ci ON ci.cart_id = c.id
             WHERE c.user_id = :user_id AND c.status = 'active'
-            GROUP BY c.id, c.name, c.budget_limit
             ORDER BY c.id ASC
         ");
         $query->execute(['user_id' => $userId]);
@@ -66,8 +114,9 @@ final class CartRepository
         foreach ($carts as &$c) {
             $c['id'] = (int) $c['id'];
             $c['budget_limit'] = $c['budget_limit'] === null ? null : round((float) $c['budget_limit'], 2);
-            $c['item_count'] = (int) $c['item_count'];
-            $c['total'] = round((float) $c['total'], 2);
+            $live = $this->computeLiveCartTotals($c['id']);
+            $c['item_count'] = $live['item_count'];
+            $c['total'] = $live['total'];
         }
         unset($c);
 
@@ -133,7 +182,9 @@ final class CartRepository
 
     public function setCartBudget(int $userId, int $cartId, ?float $budgetLimit): void
     {
-        $this->ensureBudgetColumn();
+        if (!$this->hasBudgetColumn()) {
+            throw new CartApiException(422, 'Cart budget is not enabled on this database.');
+        }
         if ($budgetLimit !== null && (!is_finite($budgetLimit) || $budgetLimit < 0 || $budgetLimit > 1000000)) {
             throw new CartApiException(422, 'Budget limit must be between ₱1 and ₱1,000,000.');
         }
@@ -290,7 +341,10 @@ final class CartRepository
                 ci.variant_id,
                 v.size,
                 v.color,
+                v.price_override,
                 p.name AS product_name,
+                p.base_price,
+                p.sale_price,
                 {$categorySelect}
                 p.store_id,
                 COALESCE(s.name, 'Mithi Seller') AS store_name,
@@ -303,7 +357,7 @@ final class CartRepository
                     ORDER BY pi.sort_order ASC, pi.id ASC
                     LIMIT 1
                 ) AS image_url,
-                ci.unit_price AS price,
+                ci.unit_price AS stored_unit_price,
                 (
                     SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0)
                     FROM inventory i
@@ -328,7 +382,14 @@ final class CartRepository
             $item['cart_item_id'] = (int) $item['cart_item_id'];
             $item['product_id'] = (int) $item['product_id'];
             $item['variant_id'] = $item['variant_id'] === null ? null : (int) $item['variant_id'];
-            $item['price'] = (float) $item['price'];
+            $effectivePrice = self::effectiveUnitPrice(
+                (float) $item['base_price'],
+                $item['sale_price'],
+                $item['price_override']
+            );
+            $item['price'] = $effectivePrice;
+            $item['unit_price'] = $effectivePrice;
+            $item['original_price'] = (float) $item['base_price'];
             $item['quantity'] = (int) $item['quantity'];
             $item['stock'] = (int) $item['stock'];
             $item['size'] = $item['size'] === null ? null : (string) $item['size'];
@@ -341,6 +402,7 @@ final class CartRepository
             $item['store_province'] = trim((string) ($item['store_province'] ?? ''));
             $item['store_region'] = trim((string) ($item['store_region'] ?? ''));
             $item['store_city'] = trim((string) ($item['store_city'] ?? ''));
+            unset($item['base_price'], $item['sale_price'], $item['price_override'], $item['stored_unit_price']);
         }
         unset($item);
 
@@ -396,11 +458,11 @@ final class CartRepository
         $this->database->beginTransaction();
         try {
             $product = $this->database->prepare(
-                'SELECT p.id, ' . self::PRICE_SQL . " AS price, p.status,
+                'SELECT p.id, p.base_price, p.sale_price, p.status,
                     (SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0)
                      FROM inventory i
                      WHERE i.product_id = p.id AND (:variant_check IS NULL OR i.variant_id = :variant_match)) AS stock
-                 FROM products p WHERE p.id = :product_id LIMIT 1"
+                 FROM products p WHERE p.id = :product_id LIMIT 1'
             );
             $product->execute([
                 'product_id' => $productId,
@@ -412,20 +474,20 @@ final class CartRepository
                 throw new CartApiException(404, 'That product is not available.');
             }
 
-            $unitPrice = (float) $row['price'];
+            $override = null;
             if ($variantId !== null) {
                 $variant = $this->database->prepare(
                     'SELECT price_override FROM product_variants WHERE id = :id AND product_id = :product_id AND is_active = 1'
                 );
                 $variant->execute(['id' => $variantId, 'product_id' => $productId]);
-                $override = $variant->fetchColumn();
-                if ($override === false) {
+                $foundOverride = $variant->fetchColumn();
+                if ($foundOverride === false) {
                     throw new CartApiException(404, 'That product option is not available.');
                 }
-                if ($override !== null) {
-                    $unitPrice = (float) $override;
-                }
+                $override = $foundOverride;
             }
+
+            $unitPrice = self::effectiveUnitPrice((float) $row['base_price'], $row['sale_price'], $override);
 
             $stock = (int) $row['stock'];
             $existing = $this->database->prepare(
@@ -480,12 +542,14 @@ final class CartRepository
         $this->database->beginTransaction();
         try {
             $query = $this->database->prepare("
-                SELECT ci.id, ci.product_id, ci.variant_id, ci.unit_price,
+                SELECT ci.id, ci.product_id, ci.variant_id, p.base_price, p.sale_price, v.price_override,
                     (SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0)
                      FROM inventory i
                      WHERE i.product_id = ci.product_id
                        AND (ci.variant_id IS NULL OR i.variant_id = ci.variant_id)) AS stock
                 FROM cart_items ci
+                INNER JOIN products p ON p.id = ci.product_id
+                LEFT JOIN product_variants v ON v.id = ci.variant_id
                 WHERE ci.id = :cart_item_id AND ci.cart_id = :cart_id
                 FOR UPDATE
             ");
@@ -499,10 +563,11 @@ final class CartRepository
                 throw new CartApiException(409, 'Not enough stock available.', ['available_stock' => $stock]);
             }
 
+            $unitPrice = self::effectiveUnitPrice((float) $item['base_price'], $item['sale_price'], $item['price_override']);
             $update = $this->database->prepare(
-                'UPDATE cart_items SET quantity = :quantity, updated_at = NOW() WHERE id = :id'
+                'UPDATE cart_items SET quantity = :quantity, unit_price = :price, updated_at = NOW() WHERE id = :id'
             );
-            $update->execute(['quantity' => $quantity, 'id' => $cartItemId]);
+            $update->execute(['quantity' => $quantity, 'price' => $unitPrice, 'id' => $cartItemId]);
             $this->database->commit();
         } catch (Throwable $error) {
             if ($this->database->inTransaction()) {
@@ -533,7 +598,7 @@ final class CartRepository
             $targetQuantity = $quantity ?? (int) $item['quantity'];
 
             $variant = $this->database->prepare(
-                'SELECT v.id, COALESCE(v.price_override, ' . self::PRICE_SQL . ') AS price,
+                'SELECT v.id, p.base_price, p.sale_price, v.price_override,
                     (SELECT COALESCE(SUM(GREATEST(i.quantity - i.reserved, 0)), 0)
                      FROM inventory i
                      WHERE i.product_id = v.product_id AND i.variant_id = v.id) AS stock
@@ -549,6 +614,7 @@ final class CartRepository
             }
 
             $stock = (int) $option['stock'];
+            $effectivePrice = self::effectiveUnitPrice((float) $option['base_price'], $option['sale_price'], $option['price_override']);
             $sibling = $this->database->prepare(
                 'SELECT id, quantity FROM cart_items
                  WHERE cart_id = :cart_id AND product_id = :product_id
@@ -570,7 +636,7 @@ final class CartRepository
                 }
                 $this->database->prepare(
                     'UPDATE cart_items SET quantity = :quantity, unit_price = :price, updated_at = NOW() WHERE id = :id'
-                )->execute(['quantity' => $merged, 'price' => (float) $option['price'], 'id' => $other['id']]);
+                )->execute(['quantity' => $merged, 'price' => $effectivePrice, 'id' => $other['id']]);
                 $this->database->prepare('DELETE FROM cart_items WHERE id = :id')->execute(['id' => $cartItemId]);
             } else {
                 if ($targetQuantity > $stock) {
@@ -581,7 +647,7 @@ final class CartRepository
                 )->execute([
                     'variant_id' => $variantId,
                     'quantity' => $targetQuantity,
-                    'price' => (float) $option['price'],
+                    'price' => $effectivePrice,
                     'id' => $cartItemId,
                 ]);
             }

@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/database.php';
 
-
 function normalizeBackendImages(mixed $data): mixed
 {
     $baseUrl = 'https://mithi-kgae.onrender.com/';
@@ -21,7 +20,6 @@ function normalizeBackendImages(mixed $data): mixed
     }
     return $data;
 }
-
 
 function productListingParam(string $key, string $default = ''): string
 {
@@ -64,6 +62,17 @@ function reviewOptionalColumns(PDO $pdo): array
         'image_url' => $hasImageUrl,
     ];
     return $cache;
+}
+
+function resolveEffectivePrice(float $basePrice, mixed $salePrice): float
+{
+    if ($salePrice !== null && $salePrice !== '') {
+        $sale = (float) $salePrice;
+        if ($sale > 0 && ($basePrice <= 0 || $sale < $basePrice)) {
+            return round($sale, 2);
+        }
+    }
+    return round(max(0.0, $basePrice), 2);
 }
 
 $keyword = productListingParam('q');
@@ -189,12 +198,7 @@ if (!$queryFailed && $storeIdParam !== '') {
 
         $productsStmt = $pdo->prepare("
             SELECT
-                p.id, p.name,
-                CASE
-                    WHEN p.sale_price IS NOT NULL AND p.sale_price > 0 AND p.sale_price < p.base_price
-                    THEN p.sale_price
-                    ELSE p.base_price
-                END AS price,
+                p.id, p.name, p.base_price, p.sale_price,
                 COALESCE(rv.average_rating, 0) AS rating,
                 COALESCE(rv.review_count, 0) AS review_count,
                 (SELECT pi.url FROM product_images pi
@@ -214,7 +218,9 @@ if (!$queryFailed && $storeIdParam !== '') {
         $products = array_map(static fn(array $row): array => [
             'id' => (int) $row['id'],
             'name' => $row['name'],
-            'price' => (float) $row['price'],
+            'base_price' => (float) $row['base_price'],
+            'sale_price' => $row['sale_price'] === null ? null : (float) $row['sale_price'],
+            'price' => resolveEffectivePrice((float) $row['base_price'], $row['sale_price']),
             'rating' => (float) $row['rating'],
             'review_count' => (int) $row['review_count'],
             'image' => $row['image'],
@@ -389,7 +395,7 @@ if (!$queryFailed && $productIdParam !== '') {
 
         $relatedStmt = $pdo->prepare("
             SELECT
-                p.id, p.name,
+                p.id, p.name, p.base_price, p.sale_price,
                 COALESCE(rv.live_rating, 0) AS rating,
                 COALESCE(rv.live_review_count, 0) AS review_count,
                 {$detailPriceSql} AS price,
@@ -411,6 +417,8 @@ if (!$queryFailed && $productIdParam !== '') {
         $related = array_map(static fn(array $row): array => [
             'id' => (int) $row['id'],
             'name' => $row['name'],
+            'base_price' => (float) $row['base_price'],
+            'sale_price' => $row['sale_price'] === null ? null : (float) $row['sale_price'],
             'price' => (float) $row['price'],
             'rating' => (float) $row['rating'],
             'review_count' => (int) $row['review_count'],
