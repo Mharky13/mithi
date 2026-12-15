@@ -894,7 +894,7 @@ final class LoginController extends ApiController
             if ($userId === false || $userId === null || $userId <= 0) {
                 throw new ApiException(401, 'Please log in first.');
             }
-            return $this->saveProfilePhoto(Database::connect(), (int) $userId);
+            return $this->saveProfilePhoto(Database::connect(), (int) $userId, $request);
         }
         if (in_array($action, ['store_follow_status', 'store_follow', 'store_message'], true)) {
             return $this->storeEngagement($action, $request);
@@ -1106,9 +1106,25 @@ final class LoginController extends ApiController
         }
     }
 
-    private function saveProfilePhoto(PDO $database, int $userId): ApiResult
+    private function saveProfilePhoto(PDO $database, int $userId, array $request = []): ApiResult
     {
         Database::ensureProfileImage($database);
+
+        $cloudUrl = trim((string) ($request['profile_image_url'] ?? ''));
+        if ($cloudUrl !== '') {
+            $cloudName = trim((string) (getenv('CLOUDINARY_CLOUD_NAME') ?: ($_ENV['CLOUDINARY_CLOUD_NAME'] ?? '')));
+            $validHost = preg_match('#^https://res\.cloudinary\.com/[A-Za-z0-9_-]+/image/upload/.+#', $cloudUrl) === 1;
+            $matchesCloud = $cloudName === '' || str_contains($cloudUrl, "res.cloudinary.com/{$cloudName}/");
+            if (!$validHost || !$matchesCloud) {
+                throw new ApiException(422, 'Invalid Cloudinary image URL.');
+            }
+
+            $database->prepare('UPDATE users SET profile_image_url = :url WHERE id = :id')
+                ->execute(['url' => $cloudUrl, 'id' => $userId]);
+
+            return new ApiResult(200, $this->profilePayload($database, $userId));
+        }
+
         $file = $_FILES['photo'] ?? null;
         if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             throw new ApiException(422, 'Choose a photo to upload.');

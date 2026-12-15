@@ -123,10 +123,16 @@ export const authApi = {
   updateName: (name) =>
     request('/login.php', { method: 'POST', body: { action: 'update_profile', name } }),
 
-  updateProfilePhoto: (photo) => {
+  updateProfilePhoto: (photoOrUrl) => {
+    if (typeof photoOrUrl === 'string') {
+      return request('/login.php', {
+        method: 'POST',
+        body: { action: 'profile_photo', profile_image_url: photoOrUrl },
+      });
+    }
     const formData = new FormData();
     formData.append('action', 'profile_photo');
-    formData.append('photo', photo);
+    formData.append('photo', photoOrUrl);
     return request('/login.php', { method: 'POST', formData });
   },
 
