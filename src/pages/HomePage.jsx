@@ -71,8 +71,10 @@ function rememberViewed(item) {
 async function fetchActiveFlashSales() {
   const base = String(API_BASE || "/api").replace(/\/+$/, "");
   const res = await fetch(`${base}/flash_sales.php`, {
-    method: "GET",
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     credentials: "include",
+    body: JSON.stringify({ action: "list" }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.success === false) {
@@ -287,6 +289,7 @@ function FlashCard({
         <span className="name">{item.name}</span>
         <span className="price">
           <strong>{peso(item.price)}</strong>
+          {item.old > 0 && <del className="flash-old-price">{peso(item.old)}</del>}
         </span>
         <CardHoverDetails item={item} />
         <span className="sold">

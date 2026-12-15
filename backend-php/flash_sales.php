@@ -1,7 +1,6 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/Auth.php';
 
 final class FlashSalesService
@@ -223,15 +222,14 @@ final class FlashSalesController extends ApiController
 {
     protected function process(array $request): ApiResult
     {
-        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'POST'));
+        $service = new FlashSalesService(Database::connect());
+
         if ($method === 'GET') {
-            $service = new FlashSalesService(Database::connect());
             return new ApiResult(200, $service->listActive());
         }
 
         $action = (string) ($request['action'] ?? 'list');
-        $service = new FlashSalesService(Database::connect());
-
         if ($action === 'list') {
             return new ApiResult(200, $service->listActive());
         }
