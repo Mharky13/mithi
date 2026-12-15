@@ -713,7 +713,7 @@ final class SellerProductApi
         $query = $this->db->prepare("
             SELECT o.id, o.order_no, o.status, o.payment_status, o.total, o.created_at,
                    o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
-                   d.carrier, d.tracking_no,
+                   d.status AS delivery_status, d.carrier, d.tracking_no,
                    COUNT(oi.id) AS item_count, COALESCE(SUM(oi.subtotal), 0) AS seller_total
             FROM orders o
             INNER JOIN order_items oi ON oi.order_id = o.id
@@ -721,7 +721,8 @@ final class SellerProductApi
             LEFT JOIN deliveries d ON d.order_id = o.id
             WHERE p.store_id = :store_id
             GROUP BY o.id, o.order_no, o.status, o.payment_status, o.total, o.created_at,
-                     o.ship_name, o.ship_phone, o.ship_city, o.ship_province, d.carrier, d.tracking_no
+                     o.ship_name, o.ship_phone, o.ship_city, o.ship_province,
+                     d.status, d.carrier, d.tracking_no
             ORDER BY o.created_at DESC, o.id DESC
             LIMIT 100
         ");
@@ -736,6 +737,7 @@ final class SellerProductApi
             'total' => (float) $row['seller_total'],
             'payment_status' => $row['payment_status'],
             'status' => $row['status'],
+            'delivery_status' => $row['delivery_status'] ?? null,
             'carrier' => $row['carrier'] ?? '',
             'tracking_no' => $row['tracking_no'] ?? '',
         ], $query->fetchAll())]);
