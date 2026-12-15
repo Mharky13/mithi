@@ -25,11 +25,56 @@ final class CheckoutProcessor
         return (int) ($stmt ? $stmt->fetchColumn() : 1);
     }
 
-    private static function effectiveItemPrice(float $basePrice, mixed $salePrice, mixed $variantOverride = null): float
+    private function hasFlashSalesTable(): bool
     {
+        static $hasTable = null;
+        if ($hasTable !== null) {
+            return $hasTable;
+        }
+
+        try {
+            $stmt = $this->conn->query("SHOW TABLES LIKE 'flash_sales'");
+            $hasTable = ($stmt !== false && $stmt->fetchColumn() !== false);
+        } catch (Throwable) {
+            $hasTable = false;
+        }
+
+        return $hasTable;
+    }
+
+    private function activeFlashPriceSql(string $productAlias = 'p'): string
+    {
+        if (!$this->hasFlashSalesTable()) {
+            return 'NULL';
+        }
+
+        return "(SELECT fs.flash_price
+            FROM flash_sales fs
+            WHERE fs.product_id = {$productAlias}.id
+              AND fs.status = 'active'
+              AND fs.flash_stock > 0
+              AND fs.starts_at <= NOW()
+              AND fs.ends_at >= NOW()
+            ORDER BY fs.flash_price ASC, fs.id DESC
+            LIMIT 1)";
+    }
+
+    private static function effectiveItemPrice(
+        float $basePrice,
+        mixed $salePrice,
+        mixed $variantOverride = null,
+        mixed $flashPrice = null
+    ): float {
         $productPrice = ($salePrice !== null && $salePrice !== '' && (float) $salePrice > 0 && (float) $salePrice < $basePrice)
             ? (float) $salePrice
             : $basePrice;
+
+        if ($flashPrice !== null && $flashPrice !== '') {
+            $flash = (float) $flashPrice;
+            if ($flash > 0 && ($productPrice <= 0 || $flash < $productPrice)) {
+                $productPrice = $flash;
+            }
+        }
 
         if ($variantOverride !== null && $variantOverride !== '') {
             $override = (float) $variantOverride;
@@ -205,8 +250,9 @@ final class CheckoutProcessor
 
         $subtotal = 0.0;
         if ($cartId !== false) {
+            $flashSql = $this->activeFlashPriceSql('p');
             $sumStmt = $this->conn->prepare("
-                SELECT ci.quantity, p.base_price, p.sale_price, v.price_override
+                SELECT ci.quantity, p.base_price, p.sale_price, {$flashSql} AS flash_price, v.price_override
                 FROM cart_items ci
                 INNER JOIN products p ON p.id = ci.product_id
                 LEFT JOIN product_variants v ON v.id = ci.variant_id
@@ -214,7 +260,12 @@ final class CheckoutProcessor
             ");
             $sumStmt->execute(['cart_id' => $cartId]);
             foreach ($sumStmt->fetchAll() as $row) {
-                $unit = self::effectiveItemPrice((float) $row['base_price'], $row['sale_price'], $row['price_override']);
+                $unit = self::effectiveItemPrice(
+                    (float) $row['base_price'],
+                    $row['sale_price'],
+                    $row['price_override'],
+                    $row['flash_price']
+                );
                 $subtotal += round($unit * max(0, (int) $row['quantity']), 2);
             }
             $subtotal = round($subtotal, 2);
@@ -491,6 +542,7 @@ final class CheckoutProcessor
             $storeCols = $this->conn->query('SHOW COLUMNS FROM stores')->fetchAll(PDO::FETCH_COLUMN);
             $sProvCol = in_array('province', $storeCols, true) ? "COALESCE(s.province, 'Zambales')" : "'Zambales'";
             $sRegCol = in_array('region', $storeCols, true) ? "COALESCE(s.region, 'Region III (Central Luzon)')" : "'Region III (Central Luzon)'";
+            $flashSql = $this->activeFlashPriceSql('p');
 
             $itemsStmt = $this->conn->prepare("
                 SELECT
@@ -500,6 +552,7 @@ final class CheckoutProcessor
                     p.name AS product_name,
                     p.base_price,
                     p.sale_price,
+                    {$flashSql} AS flash_price,
                     p.status AS product_status,
                     p.store_id,
                     COALESCE(s.name, 'Mithi Seller') AS store_name,
@@ -567,7 +620,12 @@ final class CheckoutProcessor
                 if ($quantity <= 0 || $quantity > (int) $item['stock']) {
                     throw new CheckoutRejected('Insufficient stock for ' . $item['product_name'] . '. Please review your cart.');
                 }
-                $price = self::effectiveItemPrice((float) $item['base_price'], $item['sale_price'], $item['price_override']);
+                $price = self::effectiveItemPrice(
+                    (float) $item['base_price'],
+                    $item['sale_price'],
+                    $item['price_override'],
+                    $item['flash_price']
+                );
                 if (!is_finite($price) || $price < 0) {
                     throw new CheckoutRejected('Invalid price for ' . $item['product_name'] . '.');
                 }

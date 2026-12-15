@@ -64,15 +64,84 @@ function reviewOptionalColumns(PDO $pdo): array
     return $cache;
 }
 
-function resolveEffectivePrice(float $basePrice, mixed $salePrice): float
+function hasFlashSalesTable(PDO $pdo): bool
 {
+    static $hasTable = null;
+    if ($hasTable !== null) {
+        return $hasTable;
+    }
+
+    try {
+        $stmt = $pdo->query("SHOW TABLES LIKE 'flash_sales'");
+        $hasTable = ($stmt !== false && $stmt->fetchColumn() !== false);
+    } catch (Throwable) {
+        $hasTable = false;
+    }
+
+    return $hasTable;
+}
+
+function productBaseOrSaleSql(PDO $pdo, string $alias = 'p'): string
+{
+    return "(CASE
+        WHEN {$alias}.sale_price IS NOT NULL
+            AND {$alias}.sale_price > 0
+            AND {$alias}.sale_price < {$alias}.base_price
+        THEN {$alias}.sale_price
+        ELSE {$alias}.base_price
+    END)";
+}
+
+function activeFlashPriceSubquerySql(PDO $pdo, string $productAlias = 'p'): string
+{
+    if (!hasFlashSalesTable($pdo)) {
+        return 'NULL';
+    }
+
+    return "(SELECT fs.flash_price
+        FROM flash_sales fs
+        WHERE fs.product_id = {$productAlias}.id
+          AND fs.status = 'active'
+          AND fs.flash_stock > 0
+          AND fs.starts_at <= NOW()
+          AND fs.ends_at >= NOW()
+        ORDER BY fs.flash_price ASC, fs.id DESC
+        LIMIT 1)";
+}
+
+function effectiveProductPriceSql(PDO $pdo, string $alias = 'p'): string
+{
+    $baseOrSale = productBaseOrSaleSql($pdo, $alias);
+    $flashSubquery = activeFlashPriceSubquerySql($pdo, $alias);
+    if ($flashSubquery === 'NULL') {
+        return $baseOrSale;
+    }
+
+    return "(CASE
+        WHEN {$flashSubquery} IS NOT NULL
+            AND {$flashSubquery} > 0
+            AND {$flashSubquery} < {$baseOrSale}
+        THEN {$flashSubquery}
+        ELSE {$baseOrSale}
+    END)";
+}
+
+function resolveEffectivePrice(float $basePrice, mixed $salePrice, mixed $flashPrice = null): float
+{
+    $price = max(0.0, $basePrice);
     if ($salePrice !== null && $salePrice !== '') {
         $sale = (float) $salePrice;
-        if ($sale > 0 && ($basePrice <= 0 || $sale < $basePrice)) {
-            return round($sale, 2);
+        if ($sale > 0 && ($price <= 0 || $sale < $price)) {
+            $price = $sale;
         }
     }
-    return round(max(0.0, $basePrice), 2);
+    if ($flashPrice !== null && $flashPrice !== '') {
+        $flash = (float) $flashPrice;
+        if ($flash > 0 && ($price <= 0 || $flash < $price)) {
+            $price = $flash;
+        }
+    }
+    return round($price, 2);
 }
 
 $keyword = productListingParam('q');
@@ -196,9 +265,11 @@ if (!$queryFailed && $storeIdParam !== '') {
         $productCountStmt->execute(['store_id' => $storeId]);
         $productCount = (int) $productCountStmt->fetchColumn();
 
+        $flashSubquery = activeFlashPriceSubquerySql($pdo, 'p');
         $productsStmt = $pdo->prepare("
             SELECT
                 p.id, p.name, p.base_price, p.sale_price,
+                {$flashSubquery} AS flash_price,
                 COALESCE(rv.average_rating, 0) AS rating,
                 COALESCE(rv.review_count, 0) AS review_count,
                 (SELECT pi.url FROM product_images pi
@@ -220,7 +291,8 @@ if (!$queryFailed && $storeIdParam !== '') {
             'name' => $row['name'],
             'base_price' => (float) $row['base_price'],
             'sale_price' => $row['sale_price'] === null ? null : (float) $row['sale_price'],
-            'price' => resolveEffectivePrice((float) $row['base_price'], $row['sale_price']),
+            'flash_price' => $row['flash_price'] === null ? null : (float) $row['flash_price'],
+            'price' => resolveEffectivePrice((float) $row['base_price'], $row['sale_price'], $row['flash_price']),
             'rating' => (float) $row['rating'],
             'review_count' => (int) $row['review_count'],
             'image' => $row['image'],
@@ -292,18 +364,14 @@ if (!$queryFailed && $productIdParam !== '') {
         exit;
     }
     $detailId = (int) $productIdParam;
-    $detailPriceSql = '(CASE
-        WHEN p.sale_price IS NOT NULL
-            AND p.sale_price > 0
-            AND p.sale_price < p.base_price
-        THEN p.sale_price
-        ELSE p.base_price
-    END)';
+    $detailPriceSql = effectiveProductPriceSql($pdo, 'p');
+    $flashSubquery = activeFlashPriceSubquerySql($pdo, 'p');
     try {
         $detailStmt = $pdo->prepare("
             SELECT
                 p.id, p.name, p.slug, p.description, p.brand,
                 p.base_price, p.sale_price,
+                {$flashSubquery} AS flash_price,
                 p.created_at,
                 p.category_id,
                 c.name AS category, c.slug AS category_slug,
@@ -396,6 +464,7 @@ if (!$queryFailed && $productIdParam !== '') {
         $relatedStmt = $pdo->prepare("
             SELECT
                 p.id, p.name, p.base_price, p.sale_price,
+                {$flashSubquery} AS flash_price,
                 COALESCE(rv.live_rating, 0) AS rating,
                 COALESCE(rv.live_review_count, 0) AS review_count,
                 {$detailPriceSql} AS price,
@@ -419,6 +488,7 @@ if (!$queryFailed && $productIdParam !== '') {
             'name' => $row['name'],
             'base_price' => (float) $row['base_price'],
             'sale_price' => $row['sale_price'] === null ? null : (float) $row['sale_price'],
+            'flash_price' => $row['flash_price'] === null ? null : (float) $row['flash_price'],
             'price' => (float) $row['price'],
             'rating' => (float) $row['rating'],
             'review_count' => (int) $row['review_count'],
@@ -433,6 +503,7 @@ if (!$queryFailed && $productIdParam !== '') {
             'brand' => $detail['brand'],
             'base_price' => (float) $detail['base_price'],
             'sale_price' => $detail['sale_price'] === null ? null : (float) $detail['sale_price'],
+            'flash_price' => $detail['flash_price'] === null ? null : (float) $detail['flash_price'],
             'price' => (float) $detail['effective_price'],
             'rating' => round((float) $reviewSummary['average'], 1),
             'review_count' => (int) $reviewSummary['total'],
@@ -562,13 +633,8 @@ if (!$queryFailed) {
         $where[] = 'p.is_featured = 1';
     }
 
-    $effectivePriceSql = '(CASE
-        WHEN p.sale_price IS NOT NULL
-            AND p.sale_price > 0
-            AND p.sale_price < p.base_price
-        THEN p.sale_price
-        ELSE p.base_price
-    END)';
+    $effectivePriceSql = effectiveProductPriceSql($pdo, 'p');
+    $flashSubquery = activeFlashPriceSubquerySql($pdo, 'p');
     if ($minPrice !== null) {
         $where[] = $effectivePriceSql . ' >= :min_price';
         $params['min_price'] = $minPrice;
@@ -623,6 +689,7 @@ if (!$queryFailed) {
                 p.brand,
                 p.base_price,
                 p.sale_price,
+                {$flashSubquery} AS flash_price,
                 p.status,
                 p.is_featured,
                 COALESCE(rv.live_rating, 0) AS rating,
@@ -662,6 +729,7 @@ if (!$queryFailed) {
                 'brand' => $row['brand'],
                 'base_price' => (float) $row['base_price'],
                 'sale_price' => $row['sale_price'] === null ? null : (float) $row['sale_price'],
+                'flash_price' => $row['flash_price'] === null ? null : (float) $row['flash_price'],
                 'price' => (float) $row['effective_price'],
                 'is_featured' => (bool) $row['is_featured'],
                 'rating' => round((float) $row['rating'], 1),
