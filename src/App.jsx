@@ -27,6 +27,7 @@ import InventoryPage from './seller-pages/pages/InventoryPage';
 import AddProductPage from './seller-pages/pages/AddProductPage';
 import OrdersPage from './seller-pages/pages/OrdersPage';
 import SellerNotificationsPage from './seller-pages/pages/NotificationsPage';
+import SellerVouchersPage from './seller-pages/pages/VouchersPage';
 import ReportsPage from './seller-pages/pages/ReportsPage';
 
 const POLICIES = [
@@ -1590,6 +1591,7 @@ export default function App() {
       <Route path="/seller/products" element={<InventoryPage />} />
       <Route path="/seller/products/add" element={<AddProductPage />} />
       <Route path="/seller/orders" element={<OrdersPage />} />
+      <Route path="/seller/vouchers" element={<SellerVouchersPage />} />
       <Route path="/seller/notifications" element={<SellerNotificationsPage />} />
       <Route path="/seller/reports" element={<ReportsPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />

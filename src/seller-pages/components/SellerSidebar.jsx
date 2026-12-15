@@ -6,6 +6,7 @@ const NAV = [
   { key: 'store', to: '/seller/store', label: 'Store Setting', icon: 'store' },
   { key: 'products', to: '/seller/products', label: 'Inventory', icon: 'box' },
   { key: 'orders', to: '/seller/orders', label: 'Orders', icon: 'receipt-text' },
+  { key: 'vouchers', to: '/seller/vouchers', label: 'Vouchers', icon: 'ticket' },
   { key: 'notifications', to: '/seller/notifications', label: 'Notifications', icon: 'circle' },
   { key: 'reports', to: '/seller/reports', label: 'Reports', icon: 'layout-grid' },
 ];

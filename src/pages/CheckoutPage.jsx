@@ -856,6 +856,17 @@ export default function CheckoutPage() {
     }));
   }
 
+  const storeSubtotalById = items.reduce((totals, item) => {
+    const storeId = Number(item.store_id || 0);
+    totals[storeId] = (totals[storeId] || 0) + Number(item.subtotal || 0);
+    return totals;
+  }, {});
+  const subtotalForCoupon = (coupon) => {
+    const storeId = Number(coupon?.store_id || 0);
+    return storeId > 0 ? Number(storeSubtotalById[storeId] || 0) : subtotal;
+  };
+  const couponIsEligible = (coupon) => subtotalForCoupon(coupon) >= Number(coupon?.min_subtotal || 0);
+
   const search = voucherSearch.trim().toLowerCase();
   const claimedCoupons = meta.coupons.filter((c) =>
     claimedCodes.includes(c.code),
@@ -864,23 +875,22 @@ export default function CheckoutPage() {
     (c) =>
       search === "" ||
       c.code.toLowerCase().includes(search) ||
+      String(c.store_name || '').toLowerCase().includes(search) ||
       couponLabel(c).toLowerCase().includes(search),
   );
 
   function applyBestVoucher() {
-    const eligibleList = claimedCoupons.filter(
-      (c) => subtotal >= Number(c.min_subtotal),
-    );
+    const eligibleList = claimedCoupons.filter(couponIsEligible);
     if (eligibleList.length === 0) return;
     const best = eligibleList.reduce((top, curr) => {
       const topDisc =
         top.type === "percent"
-          ? (subtotal * Number(top.value)) / 100
-          : Number(top.value);
+          ? (subtotalForCoupon(top) * Number(top.value)) / 100
+          : Math.min(Number(top.value), subtotalForCoupon(top));
       const currDisc =
         curr.type === "percent"
-          ? (subtotal * Number(curr.value)) / 100
-          : Number(curr.value);
+          ? (subtotalForCoupon(curr) * Number(curr.value)) / 100
+          : Math.min(Number(curr.value), subtotalForCoupon(curr));
       return currDisc > topDisc ? curr : top;
     }, eligibleList[0]);
     setSelectedCoupon(best);
@@ -1031,12 +1041,12 @@ export default function CheckoutPage() {
           ? `Add ${peso(Math.max(0, storeShippingBreakdown[0].freeOver - storeShippingBreakdown[0].subtotal))} more for free shipping`
           : storeShippingBreakdown[0]?.routeLabel || "";
 
-  const couponUsable =
-    selectedCoupon && subtotal >= Number(selectedCoupon.min_subtotal);
+  const couponUsable = selectedCoupon && couponIsEligible(selectedCoupon);
+  const couponSubtotal = couponUsable ? subtotalForCoupon(selectedCoupon) : 0;
   const discount = couponUsable
     ? selectedCoupon.type === "percent"
-      ? Math.round(subtotal * Number(selectedCoupon.value)) / 100
-      : Math.min(Number(selectedCoupon.value), subtotal)
+      ? Math.round(couponSubtotal * Number(selectedCoupon.value)) / 100
+      : Math.min(Number(selectedCoupon.value), couponSubtotal)
     : 0;
   const orderTotal = Math.max(0, subtotal - discount + shippingFee);
 
@@ -1872,7 +1882,8 @@ export default function CheckoutPage() {
                   </p>
                 ) : (
                   voucherList.map((c) => {
-                    const eligible = subtotal >= Number(c.min_subtotal);
+                    const eligible = couponIsEligible(c);
+                    const eligibleSubtotal = subtotalForCoupon(c);
                     const active = selectedCoupon?.code === c.code;
                     return (
                       <button
@@ -1919,7 +1930,7 @@ export default function CheckoutPage() {
                               ? "Applied"
                               : eligible
                                 ? "Apply"
-                                : `Spend ${peso(Number(c.min_subtotal) - subtotal)} more`}
+                                : `Spend ${peso(Number(c.min_subtotal) - eligibleSubtotal)} more`}
                           </span>
                         </span>
                         <span
@@ -1931,6 +1942,7 @@ export default function CheckoutPage() {
                           }}
                         >
                           {couponLabel(c)}
+                          {c.store_name ? ` · Shop: ${c.store_name}` : ''}
                         </span>
                       </button>
                     );

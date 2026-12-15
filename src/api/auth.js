@@ -67,6 +67,15 @@ async function request(path, { method = 'GET', body, formData, headers } = {}) {
   return data;
 }
 
+function requireSellerSuccess(result) {
+  if (!result?.success) {
+    const error = new Error(result?.message || 'Seller Center request failed.');
+    error.status = result?.status;
+    throw error;
+  }
+  return result;
+}
+
 /* Remember a product a logged-out shopper tried to add, so login can finish the job. */
 export function stagePendingCart(product) {
   try {
@@ -195,6 +204,21 @@ export const sellerApi = {
   orders: (params = {}) => {
     const qs = new URLSearchParams({ action: 'orders', ...params }).toString();
     return request(`/Seller/seller_inventory.php?${qs}`, { method: 'GET' });
+  },
+  coupons: async () => requireSellerSuccess(await request('/Seller/seller_inventory.php?action=coupons', { method: 'GET' })),
+  createCoupon: async (details) => {
+    const csrfToken = await getCsrfToken();
+    return requireSellerSuccess(await request('/Seller/seller_inventory.php', {
+      method: 'POST',
+      body: { action: 'create_coupon', csrf_token: csrfToken, ...details },
+    }));
+  },
+  setCouponActive: async (id, isActive) => {
+    const csrfToken = await getCsrfToken();
+    return requireSellerSuccess(await request('/Seller/seller_inventory.php', {
+      method: 'POST',
+      body: { action: 'set_coupon_active', id, is_active: isActive ? 1 : 0, csrf_token: csrfToken },
+    }));
   },
   reports: () => request('/Seller/seller_inventory.php?action=reports', { method: 'GET' }),
   notifications: () => request('/Seller/seller_inventory.php?action=notifications', { method: 'GET' }),

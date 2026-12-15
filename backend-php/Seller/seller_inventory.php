@@ -289,6 +289,197 @@ final class SellerProductApi
         return $this->store;
     }
 
+    private function ensureCouponScope(): void
+    {
+        try {
+            Database::ensureCouponStoreScope($this->db);
+        } catch (Throwable) {
+            $this->fail(503, 'The voucher database update is not available yet. Please try again later.');
+        }
+    }
+
+    private function sellerCoupons(): never
+    {
+        $store = $this->requireStore();
+        $this->ensureCouponScope();
+
+        $stmt = $this->db->prepare(
+            'SELECT id, store_id, code, type, value, min_subtotal, starts_at, ends_at,
+                    usage_limit, used_count, is_active
+             FROM coupons
+             WHERE store_id = :store_id
+             ORDER BY id DESC'
+        );
+        $stmt->execute(['store_id' => (int) $store['id']]);
+        $rows = $stmt->fetchAll();
+        $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+
+        foreach ($rows as &$row) {
+            $startsAt = new DateTimeImmutable((string) $row['starts_at'], new DateTimeZone('Asia/Manila'));
+            $endsAt = new DateTimeImmutable((string) $row['ends_at'], new DateTimeZone('Asia/Manila'));
+            if ($endsAt < $now) {
+                $status = 'ended';
+            } elseif ($row['usage_limit'] !== null && (int) $row['used_count'] >= (int) $row['usage_limit']) {
+                $status = 'used_up';
+            } elseif ((int) $row['is_active'] !== 1) {
+                $status = 'paused';
+            } elseif ($startsAt > $now) {
+                $status = 'scheduled';
+            } else {
+                $status = 'active';
+            }
+            $row['id'] = (int) $row['id'];
+            $row['store_id'] = (int) $row['store_id'];
+            $row['value'] = (float) $row['value'];
+            $row['min_subtotal'] = (float) $row['min_subtotal'];
+            $row['used_count'] = (int) $row['used_count'];
+            $row['usage_limit'] = $row['usage_limit'] === null ? null : (int) $row['usage_limit'];
+            $row['is_active'] = (int) $row['is_active'];
+            $row['store_name'] = (string) $store['name'];
+            $row['status'] = $status;
+        }
+        unset($row);
+
+        $this->ok(['store' => $store, 'coupons' => $rows]);
+    }
+
+    private function createCoupon(array $input): never
+    {
+        $store = $this->requireStore();
+        $this->ensureCouponScope();
+
+        $code = strtoupper(trim((string) ($input['code'] ?? '')));
+        if (!preg_match('/^[A-Z0-9][A-Z0-9_-]{2,39}$/', $code)) {
+            $this->fail(422, 'Voucher codes must be 3–40 characters using letters, numbers, hyphens, or underscores.');
+        }
+
+        $type = strtolower(trim((string) ($input['type'] ?? '')));
+        if (!in_array($type, ['percent', 'fixed'], true)) {
+            $this->fail(422, 'Choose a percentage or fixed amount discount.');
+        }
+        $value = filter_var($input['value'] ?? null, FILTER_VALIDATE_FLOAT);
+        if ($value === false || !is_finite((float) $value) || round((float) $value, 2) <= 0 || (float) $value > 99999999.99
+            || ($type === 'percent' && (float) $value > 100)) {
+            $this->fail(422, $type === 'percent' ? 'Percentage discounts must be greater than 0 and no more than 100.' : 'Enter a fixed discount greater than 0.');
+        }
+
+        $minSubtotal = filter_var($input['min_subtotal'] ?? 0, FILTER_VALIDATE_FLOAT);
+        if ($minSubtotal === false || !is_finite((float) $minSubtotal) || (float) $minSubtotal < 0 || (float) $minSubtotal > 99999999.99) {
+            $this->fail(422, 'Minimum spend must be a valid amount of ₱0 or more.');
+        }
+
+        $timezone = new DateTimeZone('Asia/Manila');
+        $startDate = trim((string) ($input['start_date'] ?? ''));
+        $endDate = trim((string) ($input['end_date'] ?? ''));
+        $start = DateTimeImmutable::createFromFormat('!Y-m-d', $startDate, $timezone);
+        $end = DateTimeImmutable::createFromFormat('!Y-m-d', $endDate, $timezone);
+        if (!$start || !$end || $start->format('Y-m-d') !== $startDate || $end->format('Y-m-d') !== $endDate) {
+            $this->fail(422, 'Choose valid start and end dates.');
+        }
+        $startsAt = $start->setTime(0, 0, 0);
+        $endsAt = $end->setTime(23, 59, 59);
+        if ($endsAt <= $startsAt) {
+            $this->fail(422, 'The end date must be on or after the start date.');
+        }
+
+        $usageLimitRaw = trim((string) ($input['usage_limit'] ?? ''));
+        $usageLimit = null;
+        if ($usageLimitRaw !== '') {
+            $usageLimit = filter_var($usageLimitRaw, FILTER_VALIDATE_INT);
+            if ($usageLimit === false || $usageLimit < 1 || $usageLimit > 1000000000) {
+                $this->fail(422, 'Usage limit must be a whole number greater than 0.');
+            }
+        }
+
+        try {
+            $this->db->beginTransaction();
+            $existing = $this->db->prepare('SELECT id FROM coupons WHERE UPPER(code) = :code LIMIT 1 FOR UPDATE');
+            $existing->execute(['code' => $code]);
+            if ($existing->fetchColumn() !== false) {
+                $this->db->rollBack();
+                $this->fail(409, 'That voucher code is already in use. Choose another code.');
+            }
+
+            $couponId = $this->nextId('coupons');
+            $insert = $this->db->prepare(
+                'INSERT INTO coupons
+                    (id, store_id, code, type, value, min_subtotal, starts_at, ends_at,
+                     usage_limit, created_by, used_count, is_active)
+                 VALUES
+                    (:id, :store_id, :code, :type, :value, :min_subtotal, :starts_at, :ends_at,
+                     :usage_limit, :created_by, 0, 1)'
+            );
+            $insert->execute([
+                'id' => $couponId,
+                'store_id' => (int) $store['id'],
+                'code' => $code,
+                'type' => $type,
+                'value' => round((float) $value, 2),
+                'min_subtotal' => round((float) $minSubtotal, 2),
+                'starts_at' => $startsAt->format('Y-m-d H:i:s'),
+                'ends_at' => $endsAt->format('Y-m-d H:i:s'),
+                'usage_limit' => $usageLimit,
+                'created_by' => $this->userId,
+            ]);
+            $this->db->commit();
+            $this->ok(['id' => $couponId, 'code' => $code, 'store_id' => (int) $store['id']]);
+        } catch (PDOException $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            if ((string) $error->getCode() === '23000') {
+                $this->fail(409, 'That voucher code is already in use. Choose another code.');
+            }
+            error_log('Seller voucher creation failed: ' . $error->getMessage());
+            $this->fail(500, 'Could not create the voucher. Please try again.');
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            error_log('Seller voucher creation failed: ' . $error->getMessage());
+            $this->fail(500, 'Could not create the voucher. Please try again.');
+        }
+    }
+
+    private function setCouponActive(array $input): never
+    {
+        $store = $this->requireStore();
+        $this->ensureCouponScope();
+        $id = filter_var($input['id'] ?? null, FILTER_VALIDATE_INT);
+        $isActive = filter_var($input['is_active'] ?? null, FILTER_VALIDATE_INT);
+        if ($id === false || $id <= 0 || !in_array($isActive, [0, 1], true)) {
+            $this->fail(422, 'Choose a valid voucher and status.');
+        }
+
+        $stmt = $this->db->prepare(
+            'SELECT usage_limit, used_count, ends_at FROM coupons WHERE id = :id AND store_id = :store_id LIMIT 1'
+        );
+        $stmt->execute(['id' => $id, 'store_id' => (int) $store['id']]);
+        $coupon = $stmt->fetch();
+        if (!$coupon) {
+            $this->fail(404, 'Voucher not found in your shop.');
+        }
+        if ($isActive === 1) {
+            $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+            $endsAt = new DateTimeImmutable((string) $coupon['ends_at'], new DateTimeZone('Asia/Manila'));
+            if ($endsAt < $now) {
+                $this->fail(422, 'An ended voucher cannot be activated.');
+            }
+            if ($coupon['usage_limit'] !== null && (int) $coupon['used_count'] >= (int) $coupon['usage_limit']) {
+                $this->fail(422, 'A voucher that has reached its usage limit cannot be activated.');
+            }
+        }
+
+        $this->db->prepare(
+            'UPDATE coupons SET is_active = :is_active WHERE id = :id AND store_id = :store_id'
+        )->execute([
+            'is_active' => $isActive,
+            'id' => $id,
+            'store_id' => (int) $store['id'],
+        ]);
+        $this->ok(['id' => $id, 'is_active' => $isActive]);
+    }
+
     private function csrfKey(): string
     {
         $secret = getenv('APP_KEY')
@@ -706,6 +897,9 @@ final class SellerProductApi
             if ($action === 'store') {
                 $this->ok($this->storePayload());
             }
+            if ($action === 'coupons') {
+                $this->sellerCoupons();
+            }
             if ($action === 'categories') {
                 $rows = $this->db->query(
                     'SELECT id, name FROM categories WHERE is_active = 1 ORDER BY sort_order ASC, name ASC'
@@ -747,6 +941,12 @@ final class SellerProductApi
             $this->saveStore($input);
         }
         $this->requireSeller();
+        if ($action === 'create_coupon') {
+            $this->createCoupon($input);
+        }
+        if ($action === 'set_coupon_active') {
+            $this->setCouponActive($input);
+        }
         if ($action === 'create') {
             $this->createProduct($input);
         }
