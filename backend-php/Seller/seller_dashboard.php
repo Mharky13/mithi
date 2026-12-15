@@ -20,11 +20,18 @@ register_shutdown_function(static function (): void {
     }
 });
 
-require_once __DIR__ . '/../database.php';
-require_once __DIR__ . '/../Auth.php';
-
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
+
+if (strtoupper($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+    http_response_code(204);
+    exit;
+}
+
+require_once __DIR__ . '/../database.php';
+require_once __DIR__ . '/../Auth.php';
 
 function dashRespond(int $status, array $body): never
 {
@@ -280,29 +287,24 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
     $columns = [];
     $placeholders = [];
     $params = ['order_id' => $orderId, 'status' => $status];
-
     if ($hasId) {
         $columns[] = 'id';
         $placeholders[] = ':id';
         $params['id'] = dashNextId($db, 'order_status_history');
     }
-
     $columns[] = 'order_id';
     $placeholders[] = ':order_id';
     $columns[] = 'status';
     $placeholders[] = ':status';
-
     if ($noteCol !== null) {
         $columns[] = $noteCol;
         $placeholders[] = ':note_val';
         $params['note_val'] = $notes;
     }
-
     if ($hasCreatedAt) {
         $columns[] = 'created_at';
         $placeholders[] = 'NOW()';
     }
-
     $stmt = $db->prepare(
         'INSERT INTO order_status_history (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')'
     );
@@ -311,7 +313,6 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
 
 $sessions = new SessionManager();
 $sessions->start();
-
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $rawBody = file_get_contents('php://input');
 $decodedBody = json_decode($rawBody ?: '', true);
@@ -336,7 +337,6 @@ if ($userId === false || $userId === null || $userId <= 0) {
 if ($method === 'POST') {
     $input = $requestBody;
     $rawAction = strtolower(trim((string) ($input['action'] ?? $_GET['action'] ?? '')));
-
     $action = match ($rawAction) {
         'approve', 'approve_order' => 'approve_order',
         'reject', 'reject_order', 'not_approve', 'not_approved' => 'reject_order',
@@ -344,15 +344,12 @@ if ($method === 'POST') {
         'update_price', 'save_product' => $rawAction,
         default => $rawAction,
     };
-
     if ($action === '') {
         dashRespond(400, ['success' => false, 'message' => 'Action is required.']);
     }
-
     try {
         $db = Database::connect();
         dashAssertSellerNotBanned($db, $userId);
-
         $storeStmt = $db->prepare(
             'SELECT id FROM stores WHERE owner_id = :owner_id ORDER BY id ASC LIMIT 1'
         );
@@ -361,43 +358,34 @@ if ($method === 'POST') {
         if ($storeId <= 0) {
             dashRespond(403, ['success' => false, 'message' => 'Seller store not found.']);
         }
-
         if ($action === 'update_price' || $action === 'save_product') {
             $productId = filter_var($input['product_id'] ?? $input['id'] ?? null, FILTER_VALIDATE_INT) ?: 0;
             $price = isset($input['price']) && is_numeric($input['price']) ? (float) $input['price'] : -1.0;
             $reason = isset($input['reason']) ? trim((string) $input['reason']) : null;
-
             if ($productId <= 0 || $price < 0) {
                 dashRespond(422, ['success' => false, 'message' => 'Select an existing product and enter a valid price.']);
             }
-
             $prodCols = dashTableColumns($db, 'products');
             $priceCol = dashResolveProductPriceColumn($prodCols);
-
             $db->beginTransaction();
-            $existingStmt = $db->prepare("SELECT id, name, `{$priceCol}` AS current_price FROM products WHERE id = :id AND store_id = :store_id LIMIT 1");
+            $existingStmt = $db->prepare("SELECT id, name, {$priceCol} AS current_price FROM products WHERE id = :id AND store_id = :store_id LIMIT 1");
             $existingStmt->execute(['id' => $productId, 'store_id' => $storeId]);
             $existing = $existingStmt->fetch();
             if (!$existing) {
                 $db->rollBack();
                 dashRespond(404, ['success' => false, 'message' => 'Product not found in your store.']);
             }
-
             $oldPrice = (float) ($existing['current_price'] ?? 0.0);
             $newPrice = round($price, 2);
-
-            $sets = ["`{$priceCol}` = :price"];
+            $sets = ["{$priceCol} = :price"];
             $params = ['price' => $newPrice, 'id' => $productId, 'store_id' => $storeId];
             if (in_array('updated_at', $prodCols, true)) {
                 $sets[] = 'updated_at = NOW()';
             }
-
             $db->prepare('UPDATE products SET ' . implode(', ', $sets) . ' WHERE id = :id AND store_id = :store_id')
                 ->execute($params);
-
             dashRecordPriceHistory($db, $productId, $storeId, $oldPrice, $newPrice, $userId, $reason);
             $db->commit();
-
             dashRespond(200, [
                 'success' => true,
                 'message' => 'Product price updated and recorded in price history.',
@@ -409,7 +397,6 @@ if ($method === 'POST') {
                 ],
             ]);
         }
-
         $orderRef = trim((string) (
             $input['order_no']
             ?? $input['orderNo']
@@ -421,14 +408,13 @@ if ($method === 'POST') {
         if ($orderRef === '') {
             dashRespond(422, ['success' => false, 'message' => 'Order number or ID is required.']);
         }
-
         $orderStmt = $db->prepare("
             SELECT DISTINCT o.id, o.order_no
             FROM orders o
             INNER JOIN order_items oi ON oi.order_id = o.id
             INNER JOIN products p ON p.id = oi.product_id
             WHERE (o.order_no = :order_no OR CAST(o.id AS CHAR) = :order_id_str)
-              AND p.store_id = :store_id
+            AND p.store_id = :store_id
             LIMIT 1
         ");
         $orderStmt->execute([
@@ -440,7 +426,6 @@ if ($method === 'POST') {
         if (!$orderRow) {
             dashRespond(404, ['success' => false, 'message' => 'Order not found for your store.']);
         }
-
         $orderId = (int) $orderRow['id'];
         $carrier = isset($input['carrier']) && trim((string) $input['carrier']) !== ''
             ? trim((string) $input['carrier'])
@@ -450,18 +435,15 @@ if ($method === 'POST') {
             : null;
         $orderCols = dashTableColumns($db, 'orders');
         $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
-
         if ($action === 'approve_order') {
             $orderStatus = dashResolveOrderStatus($db, ['to_ship', 'shipped', 'out_for_delivery', 'approved', 'confirmed', 'processing']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
-
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
             $deliveryInfo = dashUpsertDelivery($db, $orderId, 'preparing', $carrier, $trackingInput);
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
-
             dashRespond(200, [
                 'success' => true,
                 'message' => 'Order approved and added to deliveries.',
@@ -476,15 +458,12 @@ if ($method === 'POST') {
                 ],
             ]);
         }
-
         if ($action === 'reject_order') {
             $orderStatus = dashResolveOrderStatus($db, ['cancelled', 'rejected', 'not_approved', 'declined', 'canceled']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
-
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
                 ->execute(['status' => $orderStatus, 'id' => $orderId]);
-
             if (dashTableExists($db, 'deliveries')) {
                 $delStmt = $db->prepare('SELECT id, status FROM deliveries WHERE order_id = :order_id LIMIT 1');
                 $delStmt->execute(['order_id' => $orderId]);
@@ -499,10 +478,8 @@ if ($method === 'POST') {
                     }
                 }
             }
-
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
-
             dashRespond(200, [
                 'success' => true,
                 'message' => 'Order marked as cancelled in orders.',
@@ -515,14 +492,12 @@ if ($method === 'POST') {
                 ],
             ]);
         }
-
         if ($action === 'update_delivery_status') {
             $deliveryStatus = strtolower(trim((string) ($input['delivery_status'] ?? $input['status'] ?? '')));
             $allowedDeliveries = ['preparing', 'shipped', 'in_transit', 'out_for_delivery', 'delivered', 'cancelled'];
             if (!in_array($deliveryStatus, $allowedDeliveries, true)) {
                 dashRespond(422, ['success' => false, 'message' => 'Invalid delivery status.']);
             }
-
             $mappedOrderStatus = match ($deliveryStatus) {
                 'preparing'        => dashResolveOrderStatus($db, ['to_ship', 'confirmed', 'approved', 'processing']),
                 'shipped',
@@ -531,7 +506,6 @@ if ($method === 'POST') {
                 'delivered'        => dashResolveOrderStatus($db, ['delivered', 'completed']),
                 'cancelled'        => dashResolveOrderStatus($db, ['cancelled', 'canceled']),
             };
-
             $db->beginTransaction();
             $deliveryInfo = dashUpsertDelivery(
                 $db,
@@ -549,7 +523,6 @@ if ($method === 'POST') {
                 (string) ($input['note'] ?? ('Delivery updated to ' . str_replace('_', ' ', $deliveryStatus)))
             );
             $db->commit();
-
             dashRespond(200, [
                 'success' => true,
                 'message' => 'Delivery and customer order status updated.',
@@ -564,7 +537,6 @@ if ($method === 'POST') {
                 ],
             ]);
         }
-
         dashRespond(400, ['success' => false, 'message' => 'Unsupported action: ' . $rawAction]);
     } catch (Throwable $error) {
         if (isset($db) && $db->inTransaction()) {
@@ -576,14 +548,13 @@ if ($method === 'POST') {
 }
 
 if ($method !== 'GET') {
-    header('Allow: GET, POST');
+    header('Allow: GET, POST, OPTIONS');
     dashRespond(405, ['success' => false, 'message' => 'Use a GET or POST request.']);
 }
 
 try {
     $db = Database::connect();
     dashAssertSellerNotBanned($db, $userId);
-
     $storeStmt = $db->prepare(
         'SELECT id, name, description, region, logo_url, status FROM stores WHERE owner_id = :id ORDER BY id ASC LIMIT 1'
     );
@@ -606,7 +577,6 @@ try {
         ]);
     }
     $storeId = (int) $store['id'];
-
     $getAction = trim((string) ($_GET['action'] ?? ''));
     if ($getAction === 'price_history') {
         $pid = filter_var($_GET['product_id'] ?? null, FILTER_VALIDATE_INT) ?: 0;
@@ -616,8 +586,8 @@ try {
         if ($pid > 0) {
             $hStmt = $db->prepare(
                 'SELECT h.*, p.name AS product_name
-                 FROM `product_price_history` h
-                 LEFT JOIN `products` p ON p.id = h.product_id
+                 FROM product_price_history h
+                 LEFT JOIN products p ON p.id = h.product_id
                  WHERE h.store_id = :store_id AND h.product_id = :pid
                  ORDER BY h.changed_at DESC, h.id DESC
                  LIMIT 50'
@@ -626,8 +596,8 @@ try {
         } else {
             $hStmt = $db->prepare(
                 'SELECT h.*, p.name AS product_name
-                 FROM `product_price_history` h
-                 LEFT JOIN `products` p ON p.id = h.product_id
+                 FROM product_price_history h
+                 LEFT JOIN products p ON p.id = h.product_id
                  WHERE h.store_id = :store_id
                  ORDER BY h.changed_at DESC, h.id DESC
                  LIMIT 50'
@@ -636,35 +606,31 @@ try {
         }
         dashRespond(200, ['success' => true, 'data' => $hStmt->fetchAll()]);
     }
-
     $productStmt = $db->prepare("SELECT COUNT(*) FROM products WHERE store_id = :s AND status <> 'inactive'");
     $productStmt->execute(['s' => $storeId]);
     $productCount = (int) $productStmt->fetchColumn();
-
     $prodCols = dashTableColumns($db, 'products');
     $priceCol = dashResolveProductPriceColumn($prodCols);
     $hasInv = dashTableExists($db, 'inventory');
-
     $prodSql = $hasInv
-        ? "SELECT p.id, p.name, p.`{$priceCol}` AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ",
-                  COALESCE(SUM(i.quantity), 0) AS quantity
+        ? "SELECT p.id, p.name, p.{$priceCol} AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ",
+           COALESCE(SUM(i.quantity), 0) AS quantity
            FROM products p
            LEFT JOIN inventory i ON i.product_id = p.id
            WHERE p.store_id = :s
-           GROUP BY p.id, p.name, p.`{$priceCol}`" . (in_array('status', $prodCols, true) ? ', p.status' : '') . "
+           GROUP BY p.id, p.name, p.{$priceCol}" . (in_array('status', $prodCols, true) ? ', p.status' : '') . "
            ORDER BY p.id DESC LIMIT 50"
-        : "SELECT p.id, p.name, p.`{$priceCol}` AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ", 0 AS quantity
+        : "SELECT p.id, p.name, p.{$priceCol} AS price, " . (in_array('status', $prodCols, true) ? 'p.status' : "'active' AS status") . ", 0 AS quantity
            FROM products p WHERE p.store_id = :s ORDER BY p.id DESC LIMIT 50";
     $prodListStmt = $db->prepare($prodSql);
     $prodListStmt->execute(['s' => $storeId]);
     $productsList = $prodListStmt->fetchAll();
-
     $priceHistory = [];
     if (dashTableExists($db, 'product_price_history')) {
         $phStmt = $db->prepare(
             'SELECT h.id, h.product_id, p.name AS product_name, h.old_price, h.new_price, h.reason, h.changed_at
-             FROM `product_price_history` h
-             LEFT JOIN `products` p ON p.id = h.product_id
+             FROM product_price_history h
+             LEFT JOIN products p ON p.id = h.product_id
              WHERE h.store_id = :store_id
              ORDER BY h.changed_at DESC, h.id DESC
              LIMIT 25'
@@ -672,7 +638,6 @@ try {
         $phStmt->execute(['store_id' => $storeId]);
         $priceHistory = $phStmt->fetchAll();
     }
-
     $hasOrderItems = dashTableExists($db, 'order_items');
     $orderFromJoins = $hasOrderItems
         ? " FROM orders o
@@ -682,11 +647,9 @@ try {
     $orderWhere = $hasOrderItems
         ? " WHERE p.store_id = :store_id "
         : " WHERE 1 = 0 ";
-
     $revenueExpr = $hasOrderItems
-        ? "COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.subtotal ELSE 0 END), 0)"
+        ? "COALESCE(SUM(CASE WHEN o.status IN ('delivered', 'completed') THEN oi.subtotal ELSE 0 END), 0)"
         : "0";
-
     $totalsStmt = $db->prepare(
         "SELECT COUNT(DISTINCT o.id) AS order_count,
                 COUNT(DISTINCT CASE WHEN o.status = 'pending' THEN o.id END) AS pending_orders,
@@ -696,7 +659,6 @@ try {
     );
     $totalsStmt->execute(['store_id' => $storeId]);
     $totals = $totalsStmt->fetch() ?: ['order_count' => 0, 'pending_orders' => 0, 'revenue' => 0];
-
     $hasDeliveries = dashTableExists($db, 'deliveries');
     $deliverySelect = $hasDeliveries
         ? 'd.status AS delivery_status, d.carrier, d.tracking_no'
@@ -707,7 +669,6 @@ try {
     $deliveryGroup = $hasDeliveries
         ? ', d.status, d.carrier, d.tracking_no'
         : '';
-
     $recentStmt = $db->prepare(
         "SELECT o.id, o.order_no, o.status, o.total, o.created_at,
                 {$deliverySelect}
@@ -716,7 +677,7 @@ try {
          {$orderWhere}
          GROUP BY o.id, o.order_no, o.status, o.total, o.created_at{$deliveryGroup}
          ORDER BY o.created_at DESC, o.id DESC
-         LIMIT 5"
+         LIMIT 20"
     );
     $recentStmt->execute(['store_id' => $storeId]);
     $recent = [];
@@ -732,7 +693,6 @@ try {
             'tracking_no'     => $row['tracking_no'],
         ];
     }
-
     $low = [];
     if ($hasInv) {
         $lowStmt = $db->prepare(
@@ -757,7 +717,6 @@ try {
             ];
         }
     }
-
     dashRespond(200, [
         'success' => true,
         'data' => [

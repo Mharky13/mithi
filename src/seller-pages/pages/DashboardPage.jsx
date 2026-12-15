@@ -16,6 +16,15 @@ const RANGE_PRESETS = [
   { id: "custom", label: "Custom range", days: null },
 ];
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function readVerificationState() {
   try {
     const raw = localStorage.getItem(VERIFICATION_STORAGE_KEY);
@@ -30,17 +39,22 @@ function readVerificationState() {
   }
 }
 
-function readAuthHeader() {
+function readAuthToken() {
   try {
-    const token =
+    return (
       localStorage.getItem("mithi_auth_token") ||
       localStorage.getItem("mithi_token") ||
       localStorage.getItem("token") ||
-      "";
-    return token ? { Authorization: `Bearer ${token}` } : {};
+      ""
+    );
   } catch {
-    return {};
+    return "";
   }
+}
+
+function readAuthHeader() {
+  const token = readAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 function normKey(val) {
@@ -94,6 +108,7 @@ export default function DashboardPage() {
   const stockListRef = useRef(null);
   const loaderRef = useRef(null);
   const localOverridesRef = useRef(new Map());
+  const inFlightOrdersRef = useRef(new Set());
   const [refreshKey, setRefreshKey] = useState(0);
   const [pushBanner, setPushBanner] = useState("");
   const [verification, setVerification] = useState(() =>
@@ -140,6 +155,10 @@ export default function DashboardPage() {
     const bodyEl = ordersBodyRef.current;
 
     const loadSellerData = (isBackground = false) => {
+      if (isBackground && inFlightOrdersRef.current.size > 0) {
+        return;
+      }
+
       Promise.all([
         sellerApi.reports(),
         sellerApi.orders(),
@@ -153,6 +172,8 @@ export default function DashboardPage() {
       ])
         .then(([reports, orderResponse, productResponse, dashExtra]) => {
           if (cancelled) return;
+          if (isBackground && inFlightOrdersRef.current.size > 0) return;
+
           const reportData = reports?.data || {};
           const dashRecentOrders = Array.isArray(dashExtra?.data?.recent_orders)
             ? dashExtra.data.recent_orders
@@ -302,7 +323,7 @@ export default function DashboardPage() {
             statsRef.current.innerHTML = stats
               .map(
                 (stat) =>
-                  `<section class="panel p-4"><div class="stat-head"><span class="stat-icon">${iconHtml(stat.icon)}</span><p class="stat-label">${stat.label}</p></div><p class="stat-value">${escapeHtml(stat.value)}</p></section>`,
+                  `<section class="panel p-4"><div class="stat-head"><span class="stat-icon">${iconHtml(stat.icon)}</span><p class="stat-label">${escapeHtml(stat.label)}</p></div><p class="stat-value">${escapeHtml(stat.value)}</p></section>`,
               )
               .join("");
           }
@@ -314,6 +335,7 @@ export default function DashboardPage() {
                 const st = normKey(order.status);
                 const delSt = normKey(order.delivery_status);
                 const orderKey = order.order_no || order.id;
+                const orderDbId = order.id ?? "";
                 const alreadyInDelivery =
                   [
                     "preparing",
@@ -327,6 +349,7 @@ export default function DashboardPage() {
                     "shipped",
                     "out_for_delivery",
                     "delivered",
+                    "completed",
                   ].includes(st);
                 const canDecide =
                   !alreadyInDelivery && ["pending", "not_approved"].includes(st);
@@ -335,14 +358,13 @@ export default function DashboardPage() {
                 if (canDecide) {
                   const disabledAttr =
                     isLimitedAccess || isBanned ? " disabled" : "";
-                  actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve"${disabledAttr} style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject"${disabledAttr} style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
+                  actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-db-id="${escapeHtml(orderDbId)}" data-decision="approve"${disabledAttr} style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-db-id="${escapeHtml(orderDbId)}" data-decision="reject"${disabledAttr} style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
                 } else if (
                   ["cancelled", "canceled", "rejected"].includes(st)
                 ) {
                   actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
                 }
-
-                return `<tr><td><strong>${escapeHtml(orderKey)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${peso(Number(order.total ?? 0))}</td><td>${renderStatusCell(order.status)}</td><td>${actionHtml}</td></tr>`;
+                return `<tr><td><strong>${escapeHtml(orderKey)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${escapeHtml(peso(Number(order.total ?? 0)))}</td><td>${renderStatusCell(order.status)}</td><td>${actionHtml}</td></tr>`;
               })
               .join("");
           }
@@ -370,34 +392,33 @@ export default function DashboardPage() {
     const onTableClick = async (event) => {
       const btn = event.target.closest("button[data-decision]");
       if (!btn || !bodyEl?.contains(btn)) return;
-
       if (isBanned) {
         setPushBanner(
           "Account blocked/banned: Non-cooperative or unresponsive sellers cannot process orders.",
         );
         return;
       }
-
       if (isLimitedAccess) {
         setPushBanner(
           "Limited access: Click Submit now to complete business verification and wait for admin approval.",
         );
         return;
       }
-
       const orderNo = btn.dataset.orderId;
+      const orderDbId = btn.dataset.dbId || "";
       const decision = btn.dataset.decision;
       const isApprove = decision === "approve";
+      const flightKey = normKey(orderNo || orderDbId);
       const rowButtons =
         btn.parentElement?.querySelectorAll("button[data-decision]") || [btn];
-
+      inFlightOrdersRef.current.add(flightKey);
       rowButtons.forEach((b) => {
         b.disabled = true;
       });
       btn.textContent = isApprove ? "Approving…" : "Updating…";
       setPushBanner("");
-
       try {
+        const token = readAuthToken();
         const res = await fetch(DASHBOARD_ENDPOINT, {
           method: "POST",
           credentials: "include",
@@ -408,12 +429,13 @@ export default function DashboardPage() {
           body: JSON.stringify({
             action: isApprove ? "approve_order" : "reject_order",
             order_no: orderNo,
+            order_id: orderDbId || orderNo,
+            auth_token: token || undefined,
             note: isApprove
               ? "Seller approved order and sent to deliveries"
               : "Seller marked order as not approved",
           }),
         });
-
         const rawText = await res.text();
         let json = {};
         try {
@@ -421,7 +443,6 @@ export default function DashboardPage() {
         } catch {
           json = {};
         }
-
         if (!res.ok || !json?.success) {
           const detail =
             json?.message ||
@@ -433,25 +454,30 @@ export default function DashboardPage() {
               : `Could not update order (HTTP ${res.status}).`,
           );
         }
-
         const nextStatus =
           json?.data?.order_status ||
           json?.data?.status ||
           (isApprove ? "to_ship" : "cancelled");
         const nextDeliveryStatus =
           json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
-
-        localOverridesRef.current.set(normKey(orderNo), {
+        const overridePayload = {
           status: nextStatus,
           delivery_status: nextDeliveryStatus,
-        });
-
+        };
+        if (orderNo) {
+          localOverridesRef.current.set(normKey(orderNo), overridePayload);
+        }
+        if (orderDbId) {
+          localOverridesRef.current.set(normKey(orderDbId), overridePayload);
+        }
         setAllOrders((prev) =>
           prev.map((item) => {
             const matchesNo =
               item.order_no && normKey(item.order_no) === normKey(orderNo);
             const matchesId =
-              item.id != null && normKey(item.id) === normKey(orderNo);
+              item.id != null &&
+              (normKey(item.id) === normKey(orderNo) ||
+                (orderDbId && normKey(item.id) === normKey(orderDbId)));
             if (!matchesNo && !matchesId) return item;
             return {
               ...item,
@@ -460,7 +486,6 @@ export default function DashboardPage() {
             };
           }),
         );
-
         const rowEl = btn.closest("tr");
         if (rowEl) {
           const cells = rowEl.querySelectorAll("td");
@@ -473,7 +498,6 @@ export default function DashboardPage() {
               : `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
           }
         }
-
         const trk = json?.data?.tracking_no
           ? ` · Tracking: ${json.data.tracking_no}`
           : "";
@@ -496,6 +520,8 @@ export default function DashboardPage() {
         );
         if (approveBtn) approveBtn.textContent = "Approve";
         if (rejectBtn) rejectBtn.textContent = "Not Approve";
+      } finally {
+        inFlightOrdersRef.current.delete(flightKey);
       }
     };
 
@@ -530,10 +556,8 @@ export default function DashboardPage() {
       59,
       999,
     );
-
     let startDate = null;
     let endDate = endOfToday;
-
     const presetObj = RANGE_PRESETS.find((r) => r.id === dateRangePreset);
     if (presetObj && typeof presetObj.days === "number") {
       startDate = new Date(
@@ -567,7 +591,6 @@ export default function DashboardPage() {
     const validOrders = filteredOrders.filter(
       (o) => !isCancelledOrRejected(o.status),
     );
-
     const periodRevenue = validOrders.reduce(
       (acc, o) => acc + Number(o.total ?? o.amount ?? 0),
       0,
@@ -639,7 +662,6 @@ export default function DashboardPage() {
         : Array.isArray(order.line_items)
           ? order.line_items
           : [];
-
       if (items.length > 0) {
         for (const item of items) {
           const name =
@@ -663,7 +685,6 @@ export default function DashboardPage() {
                 : unitPrice > 0
                   ? unitPrice * qty
                   : orderTotal / items.length;
-
           const key = String(name).trim().toLowerCase();
           const current = productSalesMap.get(key) || {
             name: String(name).trim(),
@@ -766,10 +787,10 @@ export default function DashboardPage() {
       setPushBanner("Select an existing product and enter a valid price.");
       return;
     }
-
     setSavingPrice(true);
     setPushBanner("");
     try {
+      const token = readAuthToken();
       const res = await fetch(DASHBOARD_ENDPOINT, {
         method: "POST",
         credentials: "include",
@@ -782,6 +803,7 @@ export default function DashboardPage() {
           product_id: Number(selectedProductId),
           price: Number(priceForm.price),
           reason: priceForm.reason.trim() || undefined,
+          auth_token: token || undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -807,91 +829,58 @@ export default function DashboardPage() {
     return Math.max(1, ...vals);
   }, [analytics.series, chartMetric]);
 
+  const chartWidth = Math.max(420, analytics.series.length * 36);
+
   return (
     <SellerShell>
-      <section className="page-banner">
+      <div className="dash-head">
         <div>
           <h1>Kamusta, Sis</h1>
-          <p>
+          <p className="subtitle">
             Overview of your shop, sales analytics, product pricing, and orders.
           </p>
         </div>
-        <Link
-          to="/home"
-          className="btn-outline"
-          style={{ minWidth: 140, padding: "0 14px" }}
-        >
+        <Link to="/" className="btn-outline">
           Go to Homepage
         </Link>
-        <span data-banner-mark></span>
-      </section>
+      </div>
 
       {isBanned && (
-        <section
-          className="panel"
-          role="alert"
-          style={{
-            marginBottom: 16,
-            borderLeft: "4px solid #dc2626",
-          }}
-        >
+        <div className="panel p-4" style={{ marginBottom: 14 }}>
           <strong>Account Blocked / Banned</strong>
-          <p className="panel-desc" style={{ marginTop: 4 }}>
+          <p style={{ marginTop: 4 }}>
             {verification.message ||
               "Your seller account has been blocked/banned for being unresponsive or non-cooperative. Active listings are hidden."}
           </p>
-        </section>
+        </div>
       )}
 
       {isLimitedAccess && (
-        <section
-          className="panel"
-          role="region"
-          aria-label="Limited seller access"
-          style={{
-            marginBottom: 16,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 16,
-            flexWrap: "wrap",
-            borderLeft: "4px solid var(--orange, #f97316)",
-          }}
-        >
-          <div>
-            <strong>Limited Access</strong>
-            <p className="panel-desc" style={{ marginTop: 4 }}>
-              {verification.message ||
-                "You selected Submit Later. Complete business verification and keep response times prompt to avoid account restrictions."}
-            </p>
-          </div>
-          <Link to="/seller/onboarding/business" className="btn-pill">
+        <div className="panel p-4" style={{ marginBottom: 14 }}>
+          <strong>Limited Access</strong>
+          <p style={{ marginTop: 4 }}>
+            {verification.message ||
+              "You selected Submit Later. Complete business verification and keep response times prompt to avoid account restrictions."}
+          </p>
+          <Link to="/seller/verification" className="btn-primary" style={{ marginTop: 8, display: "inline-block" }}>
             Submit now
           </Link>
-        </section>
+        </div>
       )}
 
       {isWaitingApproval && (
-        <section
-          className="panel"
-          role="status"
-          aria-label="Verification status"
-          style={{
-            marginBottom: 16,
-            borderLeft: "4px solid #d97706",
-          }}
-        >
+        <div className="panel p-4" style={{ marginBottom: 14 }}>
           <strong>Waiting for admin approval</strong>
-          <p className="panel-desc" style={{ marginTop: 4 }}>
+          <p style={{ marginTop: 4 }}>
             Your business information and documents are under admin review.
           </p>
-        </section>
+        </div>
       )}
 
-      <div className="stats-grid" id="stats" ref={statsRef}></div>
+      <div ref={statsRef} className="stats-grid" />
 
       {/* Interactive Sales Analytics & Charts */}
-      <section className="panel" style={{ marginTop: 20 }}>
+      <section className="panel p-4" style={{ marginTop: 18 }}>
         <div
           style={{
             display: "flex",
@@ -903,12 +892,11 @@ export default function DashboardPage() {
         >
           <div>
             <h2>Sales analytics &amp; reports</h2>
-            <p className="panel-desc">
+            <p className="subtitle">
               Filter by date range, switch between revenue and order volume, and
               inspect top-selling products.
             </p>
           </div>
-
           <div
             style={{
               display: "flex",
@@ -951,7 +939,6 @@ export default function DashboardPage() {
                 className="control"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                style={{ width: "auto", display: "inline-block" }}
               />
             </label>
             <label style={{ fontSize: 12 }}>
@@ -961,7 +948,6 @@ export default function DashboardPage() {
                 className="control"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                style={{ width: "auto", display: "inline-block" }}
               />
             </label>
           </div>
@@ -990,6 +976,7 @@ export default function DashboardPage() {
               {peso(analytics.periodRevenue)}
             </div>
           </div>
+
           <div
             style={{
               padding: "12px 14px",
@@ -1004,6 +991,7 @@ export default function DashboardPage() {
               {analytics.periodOrderCount}
             </div>
           </div>
+
           <div
             style={{
               padding: "12px 14px",
@@ -1018,6 +1006,7 @@ export default function DashboardPage() {
               {peso(analytics.avgOrderValue)}
             </div>
           </div>
+
           <div
             style={{
               padding: "12px 14px",
@@ -1090,22 +1079,22 @@ export default function DashboardPage() {
                   justifyContent: "space-between",
                 }}
               >
-                <strong>{hoveredBucket.label}</strong>
+                <span>{hoveredBucket.label}</span>
                 <span>
-                  Sales: <strong>{peso(hoveredBucket.revenue)}</strong> · Orders:{" "}
-                  <strong>{hoveredBucket.orders}</strong>
+                  Sales: {peso(hoveredBucket.revenue)} · Orders:{" "}
+                  {hoveredBucket.orders}
                 </span>
               </div>
             )}
 
             {analytics.series.length === 0 ? (
-              <p className="panel-desc" style={{ padding: "28px 0" }}>
-                No order dates in this range yet. Try "All time" or adjust dates.
+              <p className="subtitle">
+                No order dates in this range yet. Try &quot;All time&quot; or adjust dates.
               </p>
             ) : (
               <div style={{ width: "100%", overflowX: "auto" }}>
                 <svg
-                  viewBox={`0 0 ${Math.max(420, analytics.series.length * 36)} 190`}
+                  viewBox={`0 0 ${chartWidth} 190`}
                   style={{ width: "100%", height: 190, display: "block" }}
                   role="img"
                   aria-label="Sales chart"
@@ -1117,14 +1106,13 @@ export default function DashboardPage() {
                         key={i}
                         x1={28}
                         y1={y}
-                        x2={Math.max(420, analytics.series.length * 36) - 12}
+                        x2={chartWidth - 12}
                         y2={y}
                         stroke="#e5e7eb"
                         strokeDasharray="3 3"
                       />
                     );
                   })}
-
                   {analytics.series.map((pt, idx) => {
                     const colWidth = 36;
                     const x = 32 + idx * colWidth;
@@ -1141,7 +1129,6 @@ export default function DashboardPage() {
                       analytics.series.length <= 14 ||
                       idx % Math.ceil(analytics.series.length / 8) === 0 ||
                       idx === analytics.series.length - 1;
-
                     return (
                       <g
                         key={pt.key}
@@ -1187,14 +1174,11 @@ export default function DashboardPage() {
             }}
           >
             <strong>Top-selling products breakdown</strong>
-            <p className="panel-desc" style={{ marginTop: 2 }}>
+            <p className="subtitle">
               Ranked by revenue share within the selected date range.
             </p>
-
             {analytics.topProducts.length === 0 ? (
-              <p className="panel-desc" style={{ marginTop: 14 }}>
-                No product sales recorded yet.
-              </p>
+              <p className="subtitle">No product sales recorded yet.</p>
             ) : (
               <div
                 style={{
@@ -1215,7 +1199,7 @@ export default function DashboardPage() {
                       }}
                     >
                       <span>
-                        <strong>#{idx + 1}</strong> {escapeHtml(prod.name)}
+                        #{idx + 1} {prod.name}
                         <span
                           style={{
                             marginLeft: 6,
@@ -1256,12 +1240,20 @@ export default function DashboardPage() {
       </section>
 
       <div className="dash-grid" style={{ marginTop: 20 }}>
-        <section className="panel flex-col">
-          <h2>Recent Order</h2>
-          <p className="panel-desc">
-            Approve orders to send them to Deliveries, or mark as Not Approve to
-            keep them in Orders.
-          </p>
+        <section className="panel p-4">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <div>
+              <h2>Recent Orders</h2>
+              <p className="subtitle">
+                Approve orders to send them to Deliveries, or mark as Not Approve to
+                keep them in Orders.
+              </p>
+            </div>
+            <Link to="/seller/orders" className="btn-outline">
+              View all orders
+            </Link>
+          </div>
+
           {pushBanner && (
             <div
               style={{
@@ -1277,8 +1269,9 @@ export default function DashboardPage() {
               {pushBanner}
             </div>
           )}
-          <div className="table-scroll mt-20">
-            <table className="data-table compact">
+
+          <div style={{ overflowX: "auto", marginTop: 12 }}>
+            <table className="table">
               <thead>
                 <tr>
                   <th>Order</th>
@@ -1288,35 +1281,30 @@ export default function DashboardPage() {
                   <th>Approval</th>
                 </tr>
               </thead>
-              <tbody id="recent-orders" ref={ordersBodyRef}></tbody>
+              <tbody ref={ordersBodyRef} />
             </table>
           </div>
-          <a className="btn-outline btn-view-all" href="/seller/orders">
-            View all orders
-          </a>
         </section>
 
-        <div className="dash-side">
-          <section className="panel">
-            <h2>Stock Alert</h2>
-            <p className="panel-desc">A little attention goes a long way.</p>
-            <ul className="stock-list" id="stock-list" ref={stockListRef}></ul>
-          </section>
-          <section className="promo">
-            <h2>Responsive sellers grow faster.</h2>
-            <p>
+        <section className="panel p-4">
+          <h2>Stock Alert</h2>
+          <p className="subtitle">A little attention goes a long way.</p>
+          <ul ref={stockListRef} className="stock-list" />
+          <div className="panel p-4" style={{ marginTop: 14 }}>
+            <strong>Responsive sellers grow faster.</strong>
+            <p className="subtitle">
               Keep stock accurate, update prices transparently, and respond
               promptly to orders and policy checks.
             </p>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
       {/* Product Price Management & Price History */}
       <div className="dash-grid" style={{ marginTop: 20 }}>
-        <section className="panel">
+        <section className="panel p-4">
           <h2>Product price management</h2>
-          <p className="panel-desc">
+          <p className="subtitle">
             Change the price of an existing product. Every price change logs to
             Price History.
           </p>
@@ -1341,12 +1329,13 @@ export default function DashboardPage() {
                   <option value="">No existing products</option>
                 ) : (
                   productsList.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
+                    <option key={p.id} value={p.id}>
                       {p.name} ({peso(Number(p.price ?? 0))})
                     </option>
                   ))
                 )}
               </select>
+
               <input
                 className="control"
                 type="number"
@@ -1360,6 +1349,7 @@ export default function DashboardPage() {
                 disabled={productsList.length === 0 || isBanned}
               />
             </div>
+
             <input
               className="control"
               type="text"
@@ -1370,19 +1360,18 @@ export default function DashboardPage() {
               }
               disabled={productsList.length === 0 || isBanned}
             />
-            <div>
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={savingPrice || productsList.length === 0 || isBanned}
-              >
-                {savingPrice ? "Updating…" : "Change Price"}
-              </button>
-            </div>
+
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={savingPrice || productsList.length === 0 || isBanned}
+            >
+              {savingPrice ? "Updating…" : "Change Price"}
+            </button>
           </form>
 
-          <div className="table-scroll mt-20">
-            <table className="data-table compact">
+          <div style={{ overflowX: "auto", marginTop: 16 }}>
+            <table className="table">
               <thead>
                 <tr>
                   <th>Product</th>
@@ -1394,19 +1383,16 @@ export default function DashboardPage() {
               <tbody>
                 {productsList.slice(0, 8).map((p) => (
                   <tr key={p.id}>
-                    <td>
-                      <strong>{p.name}</strong>
-                    </td>
+                    <td>{p.name}</td>
                     <td>{peso(Number(p.price ?? 0))}</td>
                     <td>{Number(p.quantity ?? 0)}</td>
                     <td>
                       <button
                         type="button"
                         className="edit-btn"
-                        disabled={isBanned}
                         onClick={() => handleSelectProduct(String(p.id))}
                       >
-                        Change Price
+                        Select
                       </button>
                     </td>
                   </tr>
@@ -1416,13 +1402,13 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        <section className="panel">
+        <section className="panel p-4">
           <h2>Price history</h2>
-          <p className="panel-desc">
+          <p className="subtitle">
             Audit trail of previous and current product prices.
           </p>
-          <div className="table-scroll mt-20">
-            <table className="data-table compact">
+          <div style={{ overflowX: "auto", marginTop: 12 }}>
+            <table className="table">
               <thead>
                 <tr>
                   <th>Product</th>
@@ -1434,25 +1420,14 @@ export default function DashboardPage() {
               <tbody>
                 {priceHistory.length === 0 ? (
                   <tr>
-                    <td
-                      colSpan={4}
-                      style={{ color: "var(--muted-foreground)" }}
-                    >
-                      No price changes recorded yet.
-                    </td>
+                    <td colSpan={4}>No price changes recorded yet.</td>
                   </tr>
                 ) : (
-                  priceHistory.slice(0, 10).map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <strong>
-                          {row.product_name || `#${row.product_id}`}
-                        </strong>
-                      </td>
+                  priceHistory.slice(0, 10).map((row, idx) => (
+                    <tr key={row.id ?? idx}>
+                      <td>{row.product_name || `Product #${row.product_id}`}</td>
                       <td>{peso(Number(row.old_price ?? 0))}</td>
-                      <td>
-                        <strong>{peso(Number(row.new_price ?? 0))}</strong>
-                      </td>
+                      <td>{peso(Number(row.new_price ?? 0))}</td>
                       <td>{row.reason || "Price update"}</td>
                     </tr>
                   ))
@@ -1468,19 +1443,15 @@ export default function DashboardPage() {
 
 function iconHtml(name) {
   const paths = {
-    wallet:
-      '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
-    "receipt-text":
-      '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>',
-    box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+    wallet: '<rect x="2" y="5" width="20" height="14" rx="2" />',
+    "receipt-text": '<path d="M4 2h16v20l-4-2-4 2-4-2-4 2V2z" />',
+    box: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />',
     "triangle-alert":
-      '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />',
   };
-  const d = paths[name];
-  if (!d) return "";
-  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const d = paths[name] || "";
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${d}</svg>`;
 }
-
 function escapeHtml(s) {
   return String(s).replace(
     /[&<>"']/g,
