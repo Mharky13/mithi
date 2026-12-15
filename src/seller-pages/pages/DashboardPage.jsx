@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import SellerShell from "../components/SellerShell";
 import { peso } from "../hooks/sellerData";
@@ -71,7 +71,7 @@ function formatShortDate(dateKey) {
 }
 
 function isCancelledOrRejected(status) {
-  return ["cancelled", "canceled", "rejected", "refunded"].includes(
+  return ["cancelled", "canceled", "rejected", "refunded", "not_approved"].includes(
     String(status || "").toLowerCase(),
   );
 }
@@ -79,11 +79,12 @@ function isCancelledOrRejected(status) {
 export default function DashboardPage() {
   const location = useLocation();
   const statsRef = useRef(null);
-  const ordersBodyRef = useRef(null);
   const stockListRef = useRef(null);
-  const loaderRef = useRef(null);
-  const [refreshKey, setRefreshKey] = useState(0);
+  const busyOrderRef = useRef(null);
+
   const [pushBanner, setPushBanner] = useState("");
+  const [bannerError, setBannerError] = useState(false);
+  const [decisionBusy, setDecisionBusy] = useState({ orderKey: null, mode: null });
   const [verification, setVerification] = useState(() =>
     readVerificationState(),
   );
@@ -109,7 +110,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     setVerification(readVerificationState());
-  }, [location.key, refreshKey]);
+  }, [location.key]);
 
   const effectiveStatus = String(
     location.state?.verificationStatus || verification.status || "approved",
@@ -123,349 +124,293 @@ export default function DashboardPage() {
     !isBanned &&
     (effectiveStatus === "pending" || Boolean(location.state?.justSubmittedNow));
 
-  useEffect(() => {
-    let cancelled = false;
-    const bodyEl = ordersBodyRef.current;
+  const loadSellerData = useCallback(async (isBackground = false) => {
+    try {
+      const [reports, orderResponse, productResponse, dashExtra] =
+        await Promise.all([
+          sellerApi.reports().catch(() => null),
+          sellerApi.orders().catch(() => null),
+          sellerApi.products({ page_size: 50 }).catch(() => null),
+          fetch(DASHBOARD_ENDPOINT, {
+            credentials: "include",
+            headers: readAuthHeader(),
+          })
+            .then((r) => r.json().catch(() => null))
+            .catch(() => null),
+        ]);
 
-    const loadSellerData = (isBackground = false) => {
-      Promise.all([
-        sellerApi.reports(),
-        sellerApi.orders(),
-        sellerApi.products({ page_size: 50 }),
-        fetch(DASHBOARD_ENDPOINT, {
-          credentials: "include",
-          headers: readAuthHeader(),
-        })
-          .then((r) => r.json().catch(() => null))
-          .catch(() => null),
-      ])
-        .then(([reports, orderResponse, productResponse, dashExtra]) => {
-          if (cancelled) return;
-          const reportData = reports?.data || {};
-          const dashRecentOrders = Array.isArray(dashExtra?.data?.recent_orders)
-            ? dashExtra.data.recent_orders
-            : [];
-          const dashByOrderNo = new Map();
-          const dashById = new Map();
-          for (const dOrd of dashRecentOrders) {
-            if (dOrd?.order_no) dashByOrderNo.set(String(dOrd.order_no), dOrd);
-            if (dOrd?.id != null) dashById.set(String(dOrd.id), dOrd);
-          }
-
-          const rawOrders = Array.isArray(orderResponse?.data?.items)
-            ? orderResponse.data.items
-            : Array.isArray(orderResponse?.data)
-              ? orderResponse.data
-              : [];
-
-          const orders = rawOrders.map((ord) => {
-            const matched =
-              (ord?.order_no && dashByOrderNo.get(String(ord.order_no))) ||
-              (ord?.id != null && dashById.get(String(ord.id))) ||
-              null;
-            if (!matched) return ord;
-            return {
-              ...ord,
-              status: matched.status || ord.status,
-              delivery_status: matched.delivery_status ?? ord.delivery_status,
-              tracking_no: matched.tracking_no ?? ord.tracking_no,
-            };
-          });
-
-          const products = Array.isArray(productResponse?.data?.items)
-            ? productResponse.data.items
-            : Array.isArray(dashExtra?.data?.products)
-              ? dashExtra.data.products
-              : [];
-
-          setReportSummary(reportData);
-          setAllOrders(orders);
-
-          const resolvedProducts = Array.isArray(dashExtra?.data?.products)
-            ? dashExtra.data.products
-            : Array.isArray(productResponse?.data?.items)
-              ? productResponse.data.items
-              : [];
-
-          setProductsList(resolvedProducts);
-          setSelectedProductId((prev) => {
-            if (
-              prev &&
-              resolvedProducts.some((item) => String(item.id) === String(prev))
-            ) {
-              return prev;
-            }
-            const firstId = resolvedProducts[0]?.id
-              ? String(resolvedProducts[0].id)
-              : "";
-            if (firstId) {
-              setPriceForm((f) => ({
-                ...f,
-                price:
-                  f.price === ""
-                    ? String(resolvedProducts[0].price ?? "")
-                    : f.price,
-              }));
-            }
-            return firstId;
-          });
-
-          if (Array.isArray(dashExtra?.data?.price_history)) {
-            setPriceHistory(dashExtra.data.price_history);
-          }
-
-          const lowStock = products.filter(
-            (product) =>
-              Number(product.quantity ?? 0) <=
-              Number(product.reorderLevel ?? product.threshold ?? 5),
-          );
-
-          const pendingCount = orders.filter(
-            (order) =>
-              ![
-                "delivered",
-                "complete",
-                "completed",
-                "cancelled",
-                "canceled",
-                "not_approved",
-                "to_ship",
-                "shipped",
-                "out_for_delivery",
-              ].includes(String(order.status || "").toLowerCase()),
-          ).length;
-
-          const stats = [
-            {
-              label: "Total sale",
-              value: peso(Number(reportData.sales_total ?? 0)),
-              icon: "wallet",
-            },
-            {
-              label: "Total orders",
-              value: Number(reportData.order_count ?? orders.length ?? 0),
-              icon: "receipt-text",
-            },
-            { label: "Pending Orders", value: pendingCount, icon: "box" },
-            {
-              label: "Low/ Out of stock",
-              value: lowStock.length,
-              icon: "triangle-alert",
-            },
-          ];
-
-          if (statsRef.current) {
-            statsRef.current.innerHTML = stats
-              .map(
-                (stat) =>
-                  `<section class="panel p-4"><div class="stat-head"><span class="stat-icon">${iconHtml(stat.icon)}</span><p class="stat-label">${stat.label}</p></div><p class="stat-value">${escapeHtml(stat.value)}</p></section>`,
-              )
-              .join("");
-          }
-
-          if (bodyEl) {
-            bodyEl.innerHTML = orders
-              .slice(0, 8)
-              .map((order) => {
-                const st = String(order.status || "").toLowerCase();
-                const delSt = String(order.delivery_status || "").toLowerCase();
-                const orderKey = order.order_no || order.id;
-                const alreadyInDelivery =
-                  [
-                    "preparing",
-                    "shipped",
-                    "in_transit",
-                    "out_for_delivery",
-                    "delivered",
-                  ].includes(delSt) ||
-                  [
-                    "to_ship",
-                    "shipped",
-                    "out_for_delivery",
-                    "delivered",
-                  ].includes(st);
-                const canDecide =
-                  !alreadyInDelivery && ["pending", "not_approved"].includes(st);
-
-                let actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`;
-                if (canDecide) {
-                  const disabledAttr =
-                    isLimitedAccess || isBanned ? " disabled" : "";
-                  actionHtml = `<button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="approve"${disabledAttr} style="margin-right:6px">Approve</button><button type="button" class="edit-btn" data-order-id="${escapeHtml(orderKey)}" data-decision="reject"${disabledAttr} style="background:transparent;border:1px solid var(--border);color:var(--foreground)">Not Approve</button>`;
-                } else if (
-                  ["cancelled", "canceled", "rejected"].includes(st)
-                ) {
-                  actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
-                }
-
-                return `<tr><td><strong>${escapeHtml(orderKey)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${peso(Number(order.total ?? 0))}</td><td>${pill(order.status)}</td><td>${actionHtml}</td></tr>`;
-              })
-              .join("");
-          }
-
-          if (stockListRef.current) {
-            stockListRef.current.innerHTML = lowStock
-              .map(
-                (product) =>
-                  `<li>${escapeHtml(product.name)}<span class="stock-badge">${Number(product.quantity ?? 0) === 0 ? "Out of stock" : `${Number(product.quantity ?? 0)} left`}</span></li>`,
-              )
-              .join("");
-          }
-        })
-        .catch((error) => {
-          if (!cancelled && !isBackground && statsRef.current) {
-            statsRef.current.textContent =
-              error.message || "Could not load seller data.";
-          }
-        });
-    };
-
-    loaderRef.current = loadSellerData;
-    loadSellerData(false);
-
-    const onTableClick = async (event) => {
-      const btn = event.target.closest("button[data-decision]");
-      if (!btn || !bodyEl?.contains(btn)) return;
-
-      if (isBanned) {
-        setPushBanner(
-          "Account blocked/banned: Non-cooperative or unresponsive sellers cannot process orders.",
-        );
-        return;
+      const reportData = reports?.data || {};
+      const dashRecentOrders = Array.isArray(dashExtra?.data?.recent_orders)
+        ? dashExtra.data.recent_orders
+        : [];
+      const dashByOrderNo = new Map();
+      const dashById = new Map();
+      for (const dOrd of dashRecentOrders) {
+        if (dOrd?.order_no) dashByOrderNo.set(String(dOrd.order_no), dOrd);
+        if (dOrd?.id != null) dashById.set(String(dOrd.id), dOrd);
       }
 
-      if (isLimitedAccess) {
-        setPushBanner(
-          "Limited access: Click Submit now to complete business verification and wait for admin approval.",
-        );
-        return;
-      }
+      const rawOrders = Array.isArray(orderResponse?.data?.items)
+        ? orderResponse.data.items
+        : Array.isArray(orderResponse?.data)
+          ? orderResponse.data
+          : dashRecentOrders;
 
-      const orderNo = btn.dataset.orderId;
-      const decision = btn.dataset.decision;
-      const isApprove = decision === "approve";
-      const rowButtons =
-        btn.parentElement?.querySelectorAll("button[data-decision]") || [btn];
-
-      rowButtons.forEach((b) => {
-        b.disabled = true;
+      const orders = rawOrders.map((ord) => {
+        const matched =
+          (ord?.order_no && dashByOrderNo.get(String(ord.order_no))) ||
+          (ord?.id != null && dashById.get(String(ord.id))) ||
+          null;
+        if (!matched) return ord;
+        return {
+          ...ord,
+          status: matched.status || ord.status,
+          delivery_status: matched.delivery_status ?? ord.delivery_status,
+          tracking_no: matched.tracking_no ?? ord.tracking_no,
+        };
       });
-      btn.textContent = isApprove ? "Approving…" : "Updating…";
-      setPushBanner("");
 
-      try {
-        const res = await fetch(DASHBOARD_ENDPOINT, {
-          method: "POST",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-            ...readAuthHeader(),
-          },
-          body: JSON.stringify({
-            action: isApprove ? "approve_order" : "reject_order",
-            order_no: orderNo,
-            note: isApprove
-              ? "Seller approved order and sent to deliveries"
-              : "Seller marked order as not approved",
-          }),
-        });
+      const resolvedProducts = Array.isArray(dashExtra?.data?.products)
+        ? dashExtra.data.products
+        : Array.isArray(productResponse?.data?.items)
+          ? productResponse.data.items
+          : [];
 
-        const rawText = await res.text();
-        let json = {};
-        try {
-          json = JSON.parse(rawText.replace(/^\uFEFF/, "").trim());
-        } catch {
-          json = {};
-        }
-
-        if (!res.ok || !json?.success) {
-          const detail =
-            json?.message ||
-            json?.error ||
-            (rawText && rawText.trim() ? rawText.trim().slice(0, 160) : "");
-          throw new Error(
-            detail
-              ? `${detail} (HTTP ${res.status})`
-              : `Could not update order (HTTP ${res.status}).`,
+      setReportSummary(reportData);
+      setAllOrders((prev) => {
+        // Avoid overwriting a just-updated order while its request is in-flight
+        if (!busyOrderRef.current) return orders;
+        const busyKey = String(busyOrderRef.current);
+        return orders.map((nextOrd) => {
+          const k = String(nextOrd?.order_no || nextOrd?.id || "");
+          if (k !== busyKey) return nextOrd;
+          const existing = prev.find(
+            (p) => String(p?.order_no || p?.id || "") === busyKey,
           );
-        }
-
-        const nextStatus =
-          json?.data?.order_status ||
-          json?.data?.status ||
-          (isApprove ? "to_ship" : "cancelled");
-        const nextDeliveryStatus =
-          json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
-
-        setAllOrders((prev) =>
-          prev.map((item) => {
-            const key = item.order_no || item.id;
-            if (String(key) !== String(orderNo)) return item;
-            return {
-              ...item,
-              status: nextStatus,
-              delivery_status: nextDeliveryStatus,
-            };
-          }),
-        );
-
-        const rowEl = btn.closest("tr");
-        if (rowEl) {
-          const cells = rowEl.querySelectorAll("td");
-          if (cells[3]) {
-            cells[3].innerHTML = pill(nextStatus);
-          }
-          if (cells[4]) {
-            cells[4].innerHTML = isApprove
-              ? `<span style="font-size:12px;color:var(--muted-foreground)">In Deliveries</span>`
-              : `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
-          }
-        }
-
-        const trk = json?.data?.tracking_no
-          ? ` · Tracking: ${json.data.tracking_no}`
-          : "";
-        setPushBanner(
-          isApprove
-            ? `Order ${orderNo}: Approved (${nextStatus}) and sent to Deliveries${trk}.`
-            : `Order ${orderNo}: Marked as Not Approved (${nextStatus}).`,
-        );
-        setRefreshKey((k) => k + 1);
-      } catch (err) {
-        setPushBanner(err.message || "Failed to update order.");
-        rowButtons.forEach((b) => {
-          b.disabled = false;
+          return existing || nextOrd;
         });
-        const rejectBtn = btn.parentElement?.querySelector(
-          'button[data-decision="reject"]',
-        );
-        const approveBtn = btn.parentElement?.querySelector(
-          'button[data-decision="approve"]',
-        );
-        if (approveBtn) approveBtn.textContent = "Approve";
-        if (rejectBtn) rejectBtn.textContent = "Not Approve";
-      }
-    };
+      });
 
-    bodyEl?.addEventListener("click", onTableClick);
-    return () => {
-      cancelled = true;
-      bodyEl?.removeEventListener("click", onTableClick);
-    };
-  }, [isLimitedAccess, isBanned]);
+      setProductsList(resolvedProducts);
+      setSelectedProductId((prev) => {
+        if (
+          prev &&
+          resolvedProducts.some((item) => String(item.id) === String(prev))
+        ) {
+          return prev;
+        }
+        const firstId = resolvedProducts[0]?.id
+          ? String(resolvedProducts[0].id)
+          : "";
+        if (firstId) {
+          setPriceForm((f) => ({
+            ...f,
+            price:
+              f.price === ""
+                ? String(resolvedProducts[0].price ?? "")
+                : f.price,
+          }));
+        }
+        return firstId;
+      });
+
+      if (Array.isArray(dashExtra?.data?.price_history)) {
+        setPriceHistory(dashExtra.data.price_history);
+      }
+
+      const lowStock = resolvedProducts.filter(
+        (product) =>
+          Number(product.quantity ?? 0) <=
+          Number(product.reorderLevel ?? product.threshold ?? 5),
+      );
+
+      const pendingCount = orders.filter(
+        (order) =>
+          ![
+            "delivered",
+            "complete",
+            "completed",
+            "cancelled",
+            "canceled",
+            "rejected",
+            "not_approved",
+            "to_ship",
+            "shipped",
+            "out_for_delivery",
+          ].includes(String(order.status || "").toLowerCase()),
+      ).length;
+
+      const totalSalesVal =
+        reportData.sales_total ?? dashExtra?.data?.revenue ?? 0;
+      const totalOrdersVal =
+        reportData.order_count ?? dashExtra?.data?.order_count ?? orders.length;
+
+      const stats = [
+        {
+          label: "Total sale",
+          value: peso(Number(totalSalesVal)),
+          icon: "wallet",
+        },
+        {
+          label: "Total orders",
+          value: Number(totalOrdersVal),
+          icon: "receipt-text",
+        },
+        { label: "Pending Orders", value: pendingCount, icon: "box" },
+        {
+          label: "Low/ Out of stock",
+          value: lowStock.length,
+          icon: "triangle-alert",
+        },
+      ];
+
+      if (statsRef.current) {
+        statsRef.current.innerHTML = stats
+          .map(
+            (stat) =>
+              `<section class="panel p-4"><div class="stat-head"><span class="stat-icon">${iconHtml(stat.icon)}</span><p class="stat-label">${stat.label}</p></div><p class="stat-value">${escapeHtml(stat.value)}</p></section>`,
+          )
+          .join("");
+      }
+
+      if (stockListRef.current) {
+        stockListRef.current.innerHTML = lowStock
+          .map(
+            (product) =>
+              `<li>${escapeHtml(product.name)}<span class="stock-badge">${Number(product.quantity ?? 0) === 0 ? "Out of stock" : `${Number(product.quantity ?? 0)} left`}</span></li>`,
+          )
+          .join("");
+      }
+    } catch (error) {
+      if (!isBackground && statsRef.current) {
+        statsRef.current.textContent =
+          error?.message || "Could not load seller data.";
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    if (refreshKey > 0) {
-      loaderRef.current?.(false);
-    }
-  }, [refreshKey]);
+    loadSellerData(false);
+  }, [loadSellerData]);
 
   useEffect(() => {
     const pollTimer = setInterval(() => {
-      loaderRef.current?.(true);
-    }, 5000);
+      if (!busyOrderRef.current) {
+        loadSellerData(true);
+      }
+    }, 8000);
     return () => clearInterval(pollTimer);
-  }, []);
+  }, [loadSellerData]);
+
+  const handleOrderDecision = async (order, decision) => {
+    const orderKey = String(order?.order_no ?? order?.id ?? "").trim();
+    if (!orderKey || busyOrderRef.current) return;
+
+    if (isBanned) {
+      setBannerError(true);
+      setPushBanner(
+        "Account blocked/banned: Non-cooperative or unresponsive sellers cannot process orders.",
+      );
+      return;
+    }
+
+    if (isLimitedAccess) {
+      setBannerError(true);
+      setPushBanner(
+        "Limited access: Click Submit now to complete business verification and wait for admin approval.",
+      );
+      return;
+    }
+
+    const isApprove = decision === "approve";
+    busyOrderRef.current = orderKey;
+    setDecisionBusy({ orderKey, mode: decision });
+    setPushBanner("");
+    setBannerError(false);
+
+    try {
+      const res = await fetch(DASHBOARD_ENDPOINT, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...readAuthHeader(),
+        },
+        body: JSON.stringify({
+          action: isApprove ? "approve_order" : "reject_order",
+          order_no: order.order_no ?? orderKey,
+          order_id: order.id ?? undefined,
+          note: isApprove
+            ? "Seller approved order and sent to deliveries"
+            : "Seller marked order as not approved",
+        }),
+      });
+
+      const rawText = await res.text();
+      let json = {};
+      try {
+        json = JSON.parse(rawText.replace(/^\uFEFF/, "").trim());
+      } catch {
+        json = {};
+      }
+
+      if (!res.ok || !json?.success) {
+        const detail =
+          json?.message ||
+          json?.error ||
+          (rawText && rawText.trim() ? rawText.trim().slice(0, 160) : "");
+        throw new Error(
+          detail
+            ? `${detail} (HTTP ${res.status})`
+            : `Could not update order (HTTP ${res.status}).`,
+        );
+      }
+
+      const nextStatus =
+        json?.data?.order_status ||
+        json?.data?.status ||
+        (isApprove ? "to_ship" : "cancelled");
+      const nextDeliveryStatus =
+        json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
+      const nextTrackingNo = json?.data?.tracking_no ?? order?.tracking_no ?? null;
+
+      setAllOrders((prev) =>
+        prev.map((item) => {
+          const itemKey = String(item?.order_no ?? item?.id ?? "");
+          const targetMatch =
+            itemKey === orderKey ||
+            (order?.id != null && String(item?.id) === String(order.id));
+          if (!targetMatch) return item;
+          return {
+            ...item,
+            status: nextStatus,
+            delivery_status: nextDeliveryStatus,
+            tracking_no: nextTrackingNo,
+          };
+        }),
+      );
+
+      const trk = json?.data?.tracking_no
+        ? ` · Tracking: ${json.data.tracking_no}`
+        : "";
+      setBannerError(false);
+      setPushBanner(
+        isApprove
+          ? `Order ${orderKey}: Approved (${nextStatus}) and sent to Deliveries${trk}.`
+          : `Order ${orderKey}: Marked as Not Approved (${nextStatus}).`,
+      );
+
+      busyOrderRef.current = null;
+      await loadSellerData(true);
+    } catch (err) {
+      busyOrderRef.current = null;
+      setBannerError(true);
+      setPushBanner(err?.message || "Failed to update order.");
+    } finally {
+      busyOrderRef.current = null;
+      setDecisionBusy({ orderKey: null, mode: null });
+    }
+  };
 
   const analytics = useMemo(() => {
     const now = new Date();
@@ -703,6 +648,7 @@ export default function DashboardPage() {
   const handleUpdatePrice = async (e) => {
     e.preventDefault();
     if (isBanned) {
+      setBannerError(true);
       setPushBanner("Account is blocked/banned from updating prices.");
       return;
     }
@@ -711,12 +657,14 @@ export default function DashboardPage() {
       priceForm.price === "" ||
       Number(priceForm.price) < 0
     ) {
+      setBannerError(true);
       setPushBanner("Select an existing product and enter a valid price.");
       return;
     }
 
     setSavingPrice(true);
     setPushBanner("");
+    setBannerError(false);
     try {
       const res = await fetch(DASHBOARD_ENDPOINT, {
         method: "POST",
@@ -738,11 +686,13 @@ export default function DashboardPage() {
           json?.message || `Could not update price (HTTP ${res.status})`,
         );
       }
+      setBannerError(false);
       setPushBanner(json.message || "Product price updated.");
       setPriceForm((prev) => ({ ...prev, reason: "" }));
-      setRefreshKey((k) => k + 1);
+      await loadSellerData(true);
     } catch (err) {
-      setPushBanner(err.message || "Failed to update price.");
+      setBannerError(true);
+      setPushBanner(err?.message || "Failed to update price.");
     } finally {
       setSavingPrice(false);
     }
@@ -1212,12 +1162,13 @@ export default function DashboardPage() {
           </p>
           {pushBanner && (
             <div
+              role="status"
               style={{
                 marginTop: 12,
                 padding: "10px 14px",
                 borderRadius: 10,
-                background: "#e6f6ec",
-                color: "#226b4f",
+                background: bannerError ? "#fef2f2" : "#e6f6ec",
+                color: bannerError ? "#b91c1c" : "#226b4f",
                 fontSize: 13,
                 fontWeight: 600,
               }}
@@ -1236,7 +1187,108 @@ export default function DashboardPage() {
                   <th>Approval</th>
                 </tr>
               </thead>
-              <tbody id="recent-orders" ref={ordersBodyRef}></tbody>
+              <tbody id="recent-orders">
+                {allOrders.slice(0, 8).map((order, idx) => {
+                  const st = String(order.status || "").toLowerCase();
+                  const delSt = String(
+                    order.delivery_status || "",
+                  ).toLowerCase();
+                  const orderKey = String(order.order_no ?? order.id ?? idx);
+                  const alreadyInDelivery =
+                    [
+                      "preparing",
+                      "shipped",
+                      "in_transit",
+                      "out_for_delivery",
+                      "delivered",
+                    ].includes(delSt) ||
+                    [
+                      "to_ship",
+                      "shipped",
+                      "out_for_delivery",
+                      "delivered",
+                    ].includes(st);
+                  const canDecide =
+                    !alreadyInDelivery &&
+                    ["pending", "not_approved"].includes(st);
+                  const isRowBusy = decisionBusy.orderKey === orderKey;
+                  const rowDisabled =
+                    Boolean(decisionBusy.orderKey) ||
+                    isLimitedAccess ||
+                    isBanned;
+
+                  return (
+                    <tr key={`${orderKey}-${idx}`}>
+                      <td>
+                        <strong>{orderKey}</strong>
+                      </td>
+                      <td>{order.buyer || ""}</td>
+                      <td>{peso(Number(order.total ?? 0))}</td>
+                      <td
+                        dangerouslySetInnerHTML={{
+                          __html: pill(order.status),
+                        }}
+                      />
+                      <td>
+                        {canDecide ? (
+                          <>
+                            <button
+                              type="button"
+                              className="edit-btn"
+                              disabled={rowDisabled}
+                              onClick={() =>
+                                handleOrderDecision(order, "approve")
+                              }
+                              style={{ marginRight: 6 }}
+                            >
+                              {isRowBusy && decisionBusy.mode === "approve"
+                                ? "Approving…"
+                                : "Approve"}
+                            </button>
+                            <button
+                              type="button"
+                              className="edit-btn"
+                              disabled={rowDisabled}
+                              onClick={() =>
+                                handleOrderDecision(order, "reject")
+                              }
+                              style={{
+                                background: "transparent",
+                                border: "1px solid var(--border)",
+                                color: "var(--foreground)",
+                              }}
+                            >
+                              {isRowBusy && decisionBusy.mode === "reject"
+                                ? "Updating…"
+                                : "Not Approve"}
+                            </button>
+                          </>
+                        ) : ["cancelled", "canceled", "rejected"].includes(
+                            st,
+                          ) ? (
+                          <span
+                            style={{
+                              fontSize: 12,
+                              color: "var(--muted-foreground)",
+                            }}
+                          >
+                            Not Approved
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: 12,
+                              color: "var(--muted-foreground)",
+                            }}
+                          >
+                            In Deliveries
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
             </table>
           </div>
           <a className="btn-outline btn-view-all" href="/seller/orders">

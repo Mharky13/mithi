@@ -131,12 +131,6 @@ function dashRecordPriceHistory(
     ]);
 }
 
-function dashNextId(PDO $db, string $table): int
-{
-    $stmt = $db->query("SELECT COALESCE(MAX(id), 0) + 1 FROM `{$table}`");
-    return (int) ($stmt ? $stmt->fetchColumn() : 1);
-}
-
 function dashGenerateTrackingNo(): string
 {
     return 'TRK-' . strtoupper(bin2hex(random_bytes(5)));
@@ -226,15 +220,13 @@ function dashUpsertDelivery(
         return ['delivery_id' => $existingId, 'tracking_no' => $resolvedTracking];
     }
 
-    $nextId = dashNextId($db, 'deliveries');
     $updatedCol = $hasUpdatedAt ? ', updated_at' : '';
     $updatedVal = $hasUpdatedAt ? ', NOW()' : '';
     $updatedDup = $hasUpdatedAt ? ', updated_at = NOW()' : '';
 
     $insert = $db->prepare("
-        INSERT INTO deliveries (id, order_id, carrier, tracking_no, status, shipped_at, delivered_at{$updatedCol})
+        INSERT INTO deliveries (order_id, carrier, tracking_no, status, shipped_at, delivered_at{$updatedCol})
         VALUES (
-            :id,
             :order_id,
             :carrier,
             :tracking_no,
@@ -252,7 +244,6 @@ function dashUpsertDelivery(
             {$updatedDup}
     ");
     $insert->execute([
-        'id'          => $nextId,
         'order_id'    => $orderId,
         'carrier'     => $cleanCarrier,
         'tracking_no' => $resolvedTracking,
@@ -266,7 +257,7 @@ function dashUpsertDelivery(
     $savedRow = $fetchId->fetch() ?: [];
 
     return [
-        'delivery_id' => isset($savedRow['id']) ? (int) $savedRow['id'] : $nextId,
+        'delivery_id' => isset($savedRow['id']) ? (int) $savedRow['id'] : null,
         'tracking_no' => isset($savedRow['tracking_no']) && trim((string) $savedRow['tracking_no']) !== ''
             ? (string) $savedRow['tracking_no']
             : $resolvedTracking,
@@ -280,22 +271,13 @@ function dashLogHistory(PDO $db, int $orderId, string $status, string $notes): v
     }
 
     $cols = dashTableColumns($db, 'order_status_history');
-    $hasId = in_array('id', $cols, true);
     $noteCol = in_array('note', $cols, true) ? 'note' : (in_array('notes', $cols, true) ? 'notes' : null);
     $hasCreatedAt = in_array('created_at', $cols, true);
 
-    $columns = [];
-    $placeholders = [];
+    $columns = ['order_id', 'status'];
+    $placeholders = [':order_id', ':status'];
     $params = ['order_id' => $orderId, 'status' => $status];
-    if ($hasId) {
-        $columns[] = 'id';
-        $placeholders[] = ':id';
-        $params['id'] = dashNextId($db, 'order_status_history');
-    }
-    $columns[] = 'order_id';
-    $placeholders[] = ':order_id';
-    $columns[] = 'status';
-    $placeholders[] = ':status';
+
     if ($noteCol !== null) {
         $columns[] = $noteCol;
         $placeholders[] = ':note_val';
@@ -467,7 +449,7 @@ if ($method === 'POST') {
         }
 
         if ($action === 'reject_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['cancelled']);
+            $orderStatus = dashResolveOrderStatus($db, ['cancelled', 'not_approved']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
@@ -495,7 +477,7 @@ if ($method === 'POST') {
 
             dashRespond(200, [
                 'success' => true,
-                'message' => 'Order marked as cancelled in orders.',
+                'message' => "Order marked as {$persistedStatus}.",
                 'data'    => [
                     'order_id'        => $orderId,
                     'order_no'        => $orderRow['order_no'],
