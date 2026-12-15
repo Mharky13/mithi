@@ -88,11 +88,20 @@ final class CheckoutProcessor
 
     public static function activeCoupons(PDO $conn): array
     {
+        $hasStoreScope = Database::couponStoreScopeAvailable($conn);
+        $scopeFields = $hasStoreScope
+            ? 'c.store_id, s.name AS store_name'
+            : 'NULL AS store_id, NULL AS store_name';
+        $storeJoin = $hasStoreScope ? 'LEFT JOIN stores s ON s.id = c.store_id' : '';
         $rows = $conn->query("
-            SELECT id, code, type, value, min_subtotal, ends_at, usage_limit, used_count
-            FROM coupons
-            WHERE is_active = 1 AND starts_at <= NOW() AND ends_at >= NOW()
-            ORDER BY min_subtotal ASC, id ASC
+            SELECT c.id, c.code, c.type, c.value, c.min_subtotal, c.ends_at,
+                   c.usage_limit, c.used_count, {$scopeFields}
+            FROM coupons c
+            {$storeJoin}
+            WHERE c.is_active = 1
+              AND c.starts_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR)
+              AND c.ends_at >= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR)
+            ORDER BY c.min_subtotal ASC, c.id ASC
         ")->fetchAll();
 
         $coupons = [];
@@ -107,6 +116,8 @@ final class CheckoutProcessor
                 'value' => (float) $row['value'],
                 'min_subtotal' => (float) $row['min_subtotal'],
                 'ends_at' => $row['ends_at'],
+                'store_id' => $row['store_id'] === null ? null : (int) $row['store_id'],
+                'store_name' => $row['store_name'] === null ? null : (string) $row['store_name'],
             ];
         }
 
@@ -518,6 +529,7 @@ final class CheckoutProcessor
         }
 
         Database::ensureAddressDetails($this->conn);
+        $hasCouponStoreScope = Database::couponStoreScopeAvailable($this->conn);
 
         try {
             $this->conn->beginTransaction();
@@ -647,22 +659,57 @@ final class CheckoutProcessor
             $couponId = null;
             $couponCode = strtoupper(trim($couponCode));
             if ($couponCode !== '') {
-                $couponStmt = $this->conn->prepare('SELECT * FROM coupons WHERE code = :code LIMIT 1 FOR UPDATE');
+                $couponScopeSelect = $hasCouponStoreScope ? '*' : '*, NULL AS store_id';
+                $couponStmt = $this->conn->prepare(
+                    "SELECT {$couponScopeSelect} FROM coupons WHERE code = :code LIMIT 1 FOR UPDATE"
+                );
                 $couponStmt->execute(['code' => $couponCode]);
                 $coupon = $couponStmt->fetch();
+                if (is_array($coupon) && $hasCouponStoreScope && $coupon['store_id'] !== null) {
+                    $shopStmt = $this->conn->prepare('SELECT name FROM stores WHERE id = :id LIMIT 1');
+                    $shopStmt->execute(['id' => (int) $coupon['store_id']]);
+                    $coupon['store_name'] = (string) ($shopStmt->fetchColumn() ?: '');
+                }
+                $manilaTimeZone = new DateTimeZone('Asia/Manila');
+                $nowInManila = new DateTimeImmutable('now', $manilaTimeZone);
+                $startsAt = is_array($coupon)
+                    ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string) $coupon['starts_at'], $manilaTimeZone)
+                    : false;
+                $endsAt = is_array($coupon)
+                    ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string) $coupon['ends_at'], $manilaTimeZone)
+                    : false;
 
                 if (!$coupon
                     || (int) $coupon['is_active'] !== 1
-                    || strtotime((string) $coupon['starts_at']) > time()
-                    || strtotime((string) $coupon['ends_at']) < time()) {
+                    || !$startsAt
+                    || !$endsAt
+                    || $startsAt > $nowInManila
+                    || $endsAt < $nowInManila) {
                     throw new CheckoutRejected('This voucher is not available right now.');
                 }
                 if ($coupon['usage_limit'] !== null && (int) $coupon['used_count'] >= (int) $coupon['usage_limit']) {
                     throw new CheckoutRejected('This voucher has reached its usage limit.');
                 }
+                $eligibleSubtotal = $subtotal;
+                $couponStoreId = $coupon['store_id'] === null ? null : (int) $coupon['store_id'];
+                if ($couponStoreId !== null) {
+                    $eligibleSubtotal = 0.0;
+                    foreach ($items as $item) {
+                        if ((int) ($item['store_id'] ?? 0) === $couponStoreId) {
+                            $eligibleSubtotal += (float) ($item['subtotal'] ?? 0);
+                        }
+                    }
+                    if ($eligibleSubtotal <= 0) {
+                        $shopName = trim((string) ($coupon['store_name'] ?? ''));
+                        throw new CheckoutRejected($shopName !== ''
+                            ? 'This voucher can only be used on items from ' . $shopName . '.'
+                            : 'This voucher can only be used on items from its shop.');
+                    }
+                }
                 $minSubtotal = (float) $coupon['min_subtotal'];
-                if ($subtotal < $minSubtotal) {
-                    throw new CheckoutRejected('This voucher requires a minimum spend of ₱' . number_format($minSubtotal, 2) . '.');
+                if ($eligibleSubtotal < $minSubtotal) {
+                    $scopeLabel = $couponStoreId === null ? '' : ' at this shop';
+                    throw new CheckoutRejected('This voucher requires a minimum spend of ₱' . number_format($minSubtotal, 2) . $scopeLabel . '.');
                 }
 
                 $usedStmt = $this->conn->prepare(
@@ -674,9 +721,9 @@ final class CheckoutProcessor
                 }
 
                 $discount = $coupon['type'] === 'percent'
-                    ? round($subtotal * (float) $coupon['value'] / 100, 2)
+                    ? round($eligibleSubtotal * (float) $coupon['value'] / 100, 2)
                     : (float) $coupon['value'];
-                $discount = round(min($discount, $subtotal), 2);
+                $discount = round(min($discount, $eligibleSubtotal), 2);
                 $couponId = (int) $coupon['id'];
             }
 
@@ -931,14 +978,21 @@ final class CheckoutController
                 $action = strtolower(trim((string) ($_GET['action'] ?? '')));
 
                 if ($action === 'vouchers') {
+                    $hasCouponStoreScope = Database::couponStoreScopeAvailable($pdo);
                     $viewerId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
                     $redeemed = [];
                     if ($viewerId !== false && $viewerId !== null && $viewerId > 0) {
+                        $redeemedScope = $hasCouponStoreScope
+                            ? 'c.store_id, s.name AS store_name'
+                            : 'NULL AS store_id, NULL AS store_name';
+                        $redeemedStoreJoin = $hasCouponStoreScope ? 'LEFT JOIN stores s ON s.id = c.store_id' : '';
                         $usedStmt = $pdo->prepare("
                             SELECT c.code, c.type, c.value, c.min_subtotal, c.ends_at,
+                                   {$redeemedScope},
                                    r.discount_amount, r.created_at
                             FROM coupon_redemptions r
                             INNER JOIN coupons c ON c.id = r.coupon_id
+                            {$redeemedStoreJoin}
                             WHERE r.user_id = :user_id
                             ORDER BY r.created_at DESC, r.id DESC
                         ");
@@ -950,6 +1004,8 @@ final class CheckoutController
                                 'value' => (float) $row['value'],
                                 'min_subtotal' => (float) $row['min_subtotal'],
                                 'ends_at' => $row['ends_at'],
+                                'store_id' => $row['store_id'] === null ? null : (int) $row['store_id'],
+                                'store_name' => $row['store_name'] === null ? null : (string) $row['store_name'],
                                 'discount_amount' => (float) $row['discount_amount'],
                                 'used_at' => $row['created_at'],
                             ];

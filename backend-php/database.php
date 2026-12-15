@@ -129,4 +129,30 @@ final class Database
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
         );
     }
+
+    public static function couponStoreScopeAvailable(PDO $connection): bool
+    {
+        return $connection->query("SHOW COLUMNS FROM coupons LIKE 'store_id'")->fetch() !== false;
+    }
+
+    public static function ensureCouponStoreScope(PDO $connection): void
+    {
+        static $available = false;
+        if ($available) {
+            return;
+        }
+
+        try {
+            if (!self::couponStoreScopeAvailable($connection)) {
+                $connection->exec('ALTER TABLE coupons ADD COLUMN store_id INT NULL DEFAULT NULL');
+            }
+            if (!self::couponStoreScopeAvailable($connection)) {
+                throw new RuntimeException('The coupon store scope column was not created.');
+            }
+            $available = true;
+        } catch (Throwable $error) {
+            error_log('Coupon store scope unavailable: ' . $error->getMessage());
+            throw new RuntimeException('Shop vouchers are not available until the database update is applied.', 0, $error);
+        }
+    }
 }

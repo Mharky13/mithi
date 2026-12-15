@@ -55,6 +55,7 @@ function toVoucher(c) {
     desc: couponDesc(c),
     exp: expFmt(c.ends_at),
     min: Number(c.min_subtotal) > 0 ? Number(c.min_subtotal) : null,
+    store_name: c.store_name || null,
   };
 }
 
@@ -85,6 +86,11 @@ function VoucherCard({ voucher, onClaim }) {
       <p className="text-sm mb-2" style={{ color: 'var(--slate-d)' }}>
         {voucher.desc}
       </p>
+      {voucher.store_name && (
+        <p className="text-xs mb-2" style={{ color: 'var(--orange)', fontWeight: 600 }}>
+          Shop: {voucher.store_name}
+        </p>
+      )}
       <p className="text-xs" style={{ color: 'var(--muted)' }}>
         {voucher.spent ? `Used ${voucher.usedAt}` : `Valid until ${voucher.exp}`}
       </p>
@@ -150,6 +156,7 @@ export default function VouchersPage() {
       desc: couponDesc(r),
       exp: expFmt(r.ends_at),
       min: Number(r.min_subtotal) > 0 ? Number(r.min_subtotal) : null,
+      store_name: r.store_name || null,
       claimed: true,
       spent: true,
       usedAt: expFmt(r.used_at),
