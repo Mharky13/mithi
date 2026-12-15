@@ -435,8 +435,9 @@ if ($method === 'POST') {
             : null;
         $orderCols = dashTableColumns($db, 'orders');
         $orderUpdatedSql = in_array('updated_at', $orderCols, true) ? ', updated_at = NOW()' : '';
+
         if ($action === 'approve_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['to_ship', 'shipped', 'out_for_delivery', 'approved', 'confirmed', 'processing']);
+            $orderStatus = dashResolveOrderStatus($db, ['to_ship', 'shipped', 'out_for_delivery', 'delivered']);
             $note = (string) ($input['note'] ?? 'Seller approved order and sent to deliveries');
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
@@ -444,22 +445,29 @@ if ($method === 'POST') {
             $deliveryInfo = dashUpsertDelivery($db, $orderId, 'preparing', $carrier, $trackingInput);
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
+
+            $verifyStmt = $db->prepare('SELECT status FROM orders WHERE id = :id LIMIT 1');
+            $verifyStmt->execute(['id' => $orderId]);
+            $persistedStatus = (string) ($verifyStmt->fetchColumn() ?: $orderStatus);
+
             dashRespond(200, [
                 'success' => true,
-                'message' => 'Order approved and added to deliveries.',
+                'message' => 'Order approved and sent to deliveries.',
                 'data'    => [
                     'order_id'        => $orderId,
                     'order_no'        => $orderRow['order_no'],
                     'delivery_id'     => $deliveryInfo['delivery_id'],
                     'tracking_no'     => $deliveryInfo['tracking_no'],
-                    'status'          => $orderStatus,
-                    'order_status'    => $orderStatus,
+                    'status'          => $persistedStatus,
+                    'order_status'    => $persistedStatus,
                     'delivery_status' => 'preparing',
+                    'redirect_to'     => '/seller/deliveries',
                 ],
             ]);
         }
+
         if ($action === 'reject_order') {
-            $orderStatus = dashResolveOrderStatus($db, ['cancelled', 'rejected', 'not_approved', 'declined', 'canceled']);
+            $orderStatus = dashResolveOrderStatus($db, ['cancelled']);
             $note = (string) ($input['note'] ?? 'Seller marked order as not approved');
             $db->beginTransaction();
             $db->prepare("UPDATE orders SET status = :status{$orderUpdatedSql} WHERE id = :id")
@@ -480,18 +488,24 @@ if ($method === 'POST') {
             }
             dashLogHistory($db, $orderId, $orderStatus, $note);
             $db->commit();
+
+            $verifyStmt = $db->prepare('SELECT status FROM orders WHERE id = :id LIMIT 1');
+            $verifyStmt->execute(['id' => $orderId]);
+            $persistedStatus = (string) ($verifyStmt->fetchColumn() ?: $orderStatus);
+
             dashRespond(200, [
                 'success' => true,
                 'message' => 'Order marked as cancelled in orders.',
                 'data'    => [
                     'order_id'        => $orderId,
                     'order_no'        => $orderRow['order_no'],
-                    'status'          => $orderStatus,
-                    'order_status'    => $orderStatus,
+                    'status'          => $persistedStatus,
+                    'order_status'    => $persistedStatus,
                     'delivery_status' => null,
                 ],
             ]);
         }
+
         if ($action === 'update_delivery_status') {
             $deliveryStatus = strtolower(trim((string) ($input['delivery_status'] ?? $input['status'] ?? '')));
             $allowedDeliveries = ['preparing', 'shipped', 'in_transit', 'out_for_delivery', 'delivered', 'cancelled'];
@@ -499,12 +513,12 @@ if ($method === 'POST') {
                 dashRespond(422, ['success' => false, 'message' => 'Invalid delivery status.']);
             }
             $mappedOrderStatus = match ($deliveryStatus) {
-                'preparing'        => dashResolveOrderStatus($db, ['to_ship', 'confirmed', 'approved', 'processing']),
+                'preparing'        => dashResolveOrderStatus($db, ['to_ship']),
                 'shipped',
-                'in_transit'       => dashResolveOrderStatus($db, ['shipped', 'to_ship', 'processing']),
+                'in_transit'       => dashResolveOrderStatus($db, ['shipped', 'to_ship']),
                 'out_for_delivery' => dashResolveOrderStatus($db, ['out_for_delivery', 'shipped', 'to_ship']),
-                'delivered'        => dashResolveOrderStatus($db, ['delivered', 'completed']),
-                'cancelled'        => dashResolveOrderStatus($db, ['cancelled', 'canceled']),
+                'delivered'        => dashResolveOrderStatus($db, ['delivered']),
+                'cancelled'        => dashResolveOrderStatus($db, ['cancelled']),
             };
             $db->beginTransaction();
             $deliveryInfo = dashUpsertDelivery(
