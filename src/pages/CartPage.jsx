@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
+import Toast from "../components/shared/Toast";
 import { cartApi, authApi } from "../api/auth";
 
 const API_BASE = (
@@ -955,6 +956,12 @@ export default function CartPage() {
     };
   }, []);
 
+  const selectedItems = items.filter((item) =>
+    selectedIds.has(Number(item.cart_item_id)),
+  );
+  const parsedBudget = Number(budgetLimit);
+  const hasBudget = budgetLimit !== "" && parsedBudget > 0;
+
   async function handleSwitchCart(targetCartId) {
     if (Number(targetCartId) === Number(activeCartId) || busy) return;
     setBusy(true);
@@ -1275,9 +1282,6 @@ export default function CartPage() {
     }
   }
 
-  const selectedItems = items.filter((item) =>
-    selectedIds.has(Number(item.cart_item_id)),
-  );
   const outOfStockSelected = selectedItems.filter(
     (item) => Number(item.stock ?? 0) <= 0,
   );
@@ -1392,10 +1396,7 @@ export default function CartPage() {
       : items.length;
 
   const activeCart = carts.find((c) => Number(c.id) === Number(activeCartId));
-  const parsedBudget = Number(budgetLimit);
-  const overBudget =
-    budgetLimit !== "" && parsedBudget > 0 && selectedTotal > parsedBudget;
-  const hasBudget = budgetLimit !== "" && parsedBudget > 0;
+  const overBudget = hasBudget && selectedTotal > parsedBudget;
   const budgetPct = hasBudget
     ? Math.min(100, Math.round((selectedTotal / parsedBudget) * 100))
     : 0;
@@ -1424,6 +1425,11 @@ export default function CartPage() {
     return (
       <>
         <Navbar />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <main
           style={{ padding: 60, textAlign: "center", color: "var(--muted)" }}
         >
@@ -1437,6 +1443,11 @@ export default function CartPage() {
     return (
       <>
         <Navbar />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <LoginRequired message="Please log in to view your cart" />
       </>
     );
@@ -1446,6 +1457,11 @@ export default function CartPage() {
     return (
       <>
         <Navbar cartCount={0} />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <NewCartModal
           open={showNewCartModal}
           onClose={() => setShowNewCartModal(false)}
@@ -1515,6 +1531,11 @@ export default function CartPage() {
   return (
     <>
       <Navbar cartCount={totalCartBadge} />
+      <Toast
+        message={toast.message}
+        type={toast.type}
+        onClose={() => setToast({ message: "", type: "info" })}
+      />
       <NewCartModal
         open={showNewCartModal}
         onClose={() => setShowNewCartModal(false)}
@@ -2052,104 +2073,104 @@ export default function CartPage() {
                       </div>
                     </div>
                   )}
+                </div>
 
+                <div
+                  className="cart-summary-breakdown"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 12,
+                    marginBottom: 16,
+                    paddingBottom: 16,
+                    borderBottom: "1px solid #f0eade",
+                  }}
+                >
                   <div
-                    className="cart-summary-breakdown"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 12,
-                      marginBottom: 16,
-                      paddingBottom: 16,
-                      borderBottom: "1px solid #f0eade",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: 14,
-                      }}
-                    >
-                      <span style={{ color: "var(--muted)" }}>Subtotal</span>
-                      <span style={{ fontWeight: 600, color: "var(--slate)" }}>
-                        ₱
-                        {selectedTotal.toLocaleString("en-PH", {
-                          minimumFractionDigits: 2,
-                        })}
-                      </span>
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: 14,
-                      }}
-                    >
-                      <span style={{ color: "var(--muted)" }}>Shipping</span>
-                      <span style={{ fontWeight: 600, color: "var(--slate)" }}>
-                        Calculated at checkout
-                      </span>
-                    </div>
-                  </div>
-                  <div
-                    className="cart-summary-total"
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      fontSize: 18,
-                      fontWeight: 700,
-                      marginBottom: 20,
+                      fontSize: 14,
                     }}
                   >
-                    <span style={{ color: "var(--slate)" }}>Total</span>
-                    <span style={{ color: "var(--orange)" }}>
+                    <span style={{ color: "var(--muted)" }}>Subtotal</span>
+                    <span style={{ fontWeight: 600, color: "var(--slate)" }}>
                       ₱
                       {selectedTotal.toLocaleString("en-PH", {
                         minimumFractionDigits: 2,
                       })}
                     </span>
                   </div>
-                  {outOfStockSelected.length > 0 && (
-                    <div
-                      style={{
-                        marginBottom: 10,
-                        padding: "8px 12px",
-                        borderRadius: 8,
-                        background: "#fef2f2",
-                        border: "1px solid #fecaca",
-                        color: "#E5484D",
-                        fontSize: 12,
-                        fontWeight: 600,
-                      }}
-                    >
-                      Out of stock:{" "}
-                      {outOfStockSelected
-                        .map((it) => it.product_name)
-                        .join(", ")}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="btn-primary"
+                  <div
                     style={{
-                      width: "100%",
-                      opacity: overBudget || hasStockIssue ? 0.55 : 1,
-                      cursor:
-                        overBudget || hasStockIssue ? "not-allowed" : "pointer",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 14,
                     }}
-                    onClick={proceedToCheckout}
-                    disabled={
-                      selectedItems.length === 0 || overBudget || hasStockIssue
-                    }
                   >
-                    {outOfStockSelected.length > 0
-                      ? "Product Out of Stock"
-                      : overBudget
-                        ? "Over Budget Limit"
-                        : "Proceed to Checkout"}
-                  </button>
+                    <span style={{ color: "var(--muted)" }}>Shipping</span>
+                    <span style={{ fontWeight: 600, color: "var(--slate)" }}>
+                      Calculated at checkout
+                    </span>
+                  </div>
                 </div>
+                <div
+                  className="cart-summary-total"
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: 18,
+                    fontWeight: 700,
+                    marginBottom: 20,
+                  }}
+                >
+                  <span style={{ color: "var(--slate)" }}>Total</span>
+                  <span style={{ color: "var(--orange)" }}>
+                    ₱
+                    {selectedTotal.toLocaleString("en-PH", {
+                      minimumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+                {outOfStockSelected.length > 0 && (
+                  <div
+                    style={{
+                      marginBottom: 10,
+                      padding: "8px 12px",
+                      borderRadius: 8,
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#E5484D",
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    Out of stock:{" "}
+                    {outOfStockSelected
+                      .map((it) => it.product_name)
+                      .join(", ")}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{
+                    width: "100%",
+                    opacity: overBudget || hasStockIssue ? 0.55 : 1,
+                    cursor:
+                      overBudget || hasStockIssue ? "not-allowed" : "pointer",
+                  }}
+                  onClick={proceedToCheckout}
+                  disabled={
+                    selectedItems.length === 0 || overBudget || hasStockIssue
+                  }
+                >
+                  {outOfStockSelected.length > 0
+                    ? "Product Out of Stock"
+                    : overBudget
+                      ? "Over Budget Limit"
+                      : "Proceed to Checkout"}
+                </button>
               </div>
             </div>
           </>

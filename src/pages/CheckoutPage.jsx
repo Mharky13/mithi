@@ -1,8 +1,95 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
+import Toast from "../components/shared/Toast";
 import { cartApi, checkoutApi } from "../api/auth";
 import { REGIONS } from "../seller-pages/hooks/sellerData";
+
+const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  "https://mithi-kgae.onrender.com"
+).replace(/\/+$/, "");
+
+async function fetchActiveFlashSalesMap() {
+  try {
+    const res = await fetch(`${API_BASE}/flash_sales.php`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "list" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false || !Array.isArray(data.flash_sales)) {
+      return new Map();
+    }
+    const map = new Map();
+    for (const sale of data.flash_sales) {
+      const pid = Number(sale.product_id);
+      const flashPrice = Number(sale.flash_price);
+      if (Number.isSafeInteger(pid) && pid > 0 && flashPrice > 0) {
+        map.set(pid, {
+          flashPrice,
+          originalPrice: Number(sale.original_price) || 0,
+          flashStock: Number(sale.flash_stock) || 0,
+          endsAt: sale.ends_at || null,
+        });
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+function resolveCheckoutItemPricing(item, flashMap) {
+  const pid = Number(item.product_id ?? item.id);
+  const flash = flashMap?.get(pid);
+  const qty = Math.max(1, Number(item.quantity || 1));
+  const backendSubtotal = Number(item.subtotal);
+  const backendUnit =
+    Number(item.unit_price ?? item.price) ||
+    (Number.isFinite(backendSubtotal) && backendSubtotal > 0
+      ? backendSubtotal / qty
+      : 0);
+
+  const flashActive =
+    flash &&
+    Number(flash.flashPrice) > 0 &&
+    (!flash.endsAt ||
+      new Date(String(flash.endsAt).replace(" ", "T")).getTime() > Date.now());
+
+  if (flashActive) {
+    const unit =
+      backendUnit > 0
+        ? Math.min(backendUnit, Number(flash.flashPrice))
+        : Number(flash.flashPrice);
+    const originalUnit =
+      Number(item.original_price) > unit
+        ? Number(item.original_price)
+        : Number(flash.originalPrice) > unit
+          ? Number(flash.originalPrice)
+          : backendUnit > unit
+            ? backendUnit
+            : 0;
+    return {
+      unitPrice: unit,
+      originalUnitPrice: originalUnit,
+      subtotal: Math.round(unit * qty * 100) / 100,
+    };
+  }
+
+  return {
+    unitPrice: backendUnit,
+    originalUnitPrice:
+      Number(item.original_price) > backendUnit
+        ? Number(item.original_price)
+        : 0,
+    subtotal: Number.isFinite(backendSubtotal)
+      ? backendSubtotal
+      : backendUnit * qty,
+  };
+}
 
 const PAYMENTS = [
   {
@@ -286,9 +373,8 @@ export default function CheckoutPage() {
   useEffect(() => {
     let cancelled = false;
 
-    cartApi
-      .get(requestedCartId)
-      .then((res) => {
+    Promise.all([cartApi.get(requestedCartId), fetchActiveFlashSalesMap()])
+      .then(([res, salesMap]) => {
         if (cancelled) return;
         const cartItems = res.data.items || [];
         const currentCart = (res.data.carts || []).find(
@@ -300,7 +386,7 @@ export default function CheckoutPage() {
           requestedCartItemIds === null
             ? null
             : new Set(requestedCartItemIds.map(Number));
-        const checkoutItems =
+        const filteredItems =
           selectedIds === null
             ? cartItems
             : cartItems.filter((item) =>
@@ -308,7 +394,7 @@ export default function CheckoutPage() {
               );
         if (
           selectedIds !== null &&
-          (selectedIds.size === 0 || checkoutItems.length !== selectedIds.size)
+          (selectedIds.size === 0 || filteredItems.length !== selectedIds.size)
         ) {
           setSelectionError(
             "Some selected items are no longer in your cart. Please choose your items again.",
@@ -317,6 +403,15 @@ export default function CheckoutPage() {
           setSubtotal(0);
           return;
         }
+        const checkoutItems = filteredItems.map((item) => {
+          const pricing = resolveCheckoutItemPricing(item, salesMap);
+          return {
+            ...item,
+            unit_price: pricing.unitPrice,
+            original_price: pricing.originalUnitPrice,
+            subtotal: pricing.subtotal,
+          };
+        });
         setItems(checkoutItems);
         setSubtotal(
           checkoutItems.reduce(
@@ -428,6 +523,17 @@ export default function CheckoutPage() {
       paymentMethod: prefPay,
     }));
   }
+
+  const search = voucherSearch.trim().toLowerCase();
+  const claimedCoupons = meta.coupons.filter((c) =>
+    claimedCodes.includes(c.code),
+  );
+  const voucherList = claimedCoupons.filter(
+    (c) =>
+      search === "" ||
+      c.code.toLowerCase().includes(search) ||
+      couponLabel(c).toLowerCase().includes(search),
+  );
 
   function applyBestVoucher() {
     const eligibleList = claimedCoupons.filter(
@@ -636,21 +742,15 @@ export default function CheckoutPage() {
     : 0;
   const orderTotal = Math.max(0, subtotal - discount + shippingFee);
 
-  const search = voucherSearch.trim().toLowerCase();
-  const claimedCoupons = meta.coupons.filter((c) =>
-    claimedCodes.includes(c.code),
-  );
-  const voucherList = claimedCoupons.filter(
-    (c) =>
-      search === "" ||
-      c.code.toLowerCase().includes(search) ||
-      couponLabel(c).toLowerCase().includes(search),
-  );
-
   if (loading) {
     return (
       <>
         <Navbar />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <main className="checkout-page">
           <h1
             style={{
@@ -672,6 +772,11 @@ export default function CheckoutPage() {
     return (
       <>
         <Navbar />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <main
           style={{
             maxWidth: 900,
@@ -710,6 +815,11 @@ export default function CheckoutPage() {
     return (
       <>
         <Navbar />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <main
           style={{
             maxWidth: 700,
@@ -794,6 +904,11 @@ export default function CheckoutPage() {
     return (
       <>
         <Navbar cartCount={0} />
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast({ message: "", type: "info" })}
+        />
         <main
           style={{
             maxWidth: 900,
@@ -830,6 +945,11 @@ export default function CheckoutPage() {
   return (
     <>
       <Navbar cartCount={items.length} />
+      <Toast
+        message={toast.message}
+        type={toast.type}
+        onClose={() => setToast({ message: "", type: "info" })}
+      />
       <main className="checkout-page">
         <Link to="/cart" className="checkout-back-link">
           <span aria-hidden="true">←</span> Back to cart
@@ -1169,16 +1289,6 @@ export default function CheckoutPage() {
               Order Summary
             </h2>
 
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-                marginBottom: 16,
-                maxHeight: 260,
-                overflow: "auto",
-              }}
-            />
             <div
               style={{
                 display: "flex",
