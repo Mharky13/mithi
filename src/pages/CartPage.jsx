@@ -80,8 +80,13 @@ function resolveItemPricing(item, flashMap) {
 
   return {
     unitPrice: backendUnit,
-    originalUnitPrice: Number(item.original_price) > backendUnit ? Number(item.original_price) : 0,
-    subtotal: Number.isFinite(backendSubtotal) ? backendSubtotal : backendUnit * qty,
+    originalUnitPrice:
+      Number(item.original_price) > backendUnit
+        ? Number(item.original_price)
+        : 0,
+    subtotal: Number.isFinite(backendSubtotal)
+      ? backendSubtotal
+      : backendUnit * qty,
     isFlashSale: false,
   };
 }
@@ -408,45 +413,53 @@ function CartItem({
       <div className="cart-item-price" style={{ textAlign: "right" }}>
         <div
           style={{
-            fontSize: 18,
-            fontWeight: 700,
-            color: "var(--orange)",
+            display: "inline-flex",
+            alignItems: "baseline",
+            justifyContent: "flex-end",
+            gap: 6,
+            flexWrap: "wrap",
             marginBottom: 4,
           }}
         >
-          ₱
-          {displaySubtotal.toLocaleString("en-PH", {
-            minimumFractionDigits: 2,
-          })}
-        </div>
-        {originalSubtotal > displaySubtotal && (
-          <div
+          <span
             style={{
-              fontSize: 12,
-              color: "var(--muted)",
-              textDecoration: "line-through",
-              marginBottom: 4,
+              fontSize: 18,
+              fontWeight: 700,
+              color: "var(--orange)",
             }}
           >
-            {peso(originalSubtotal)}
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => onRemove(item.cart_item_id)}
-          disabled={busy}
-          style={{
-            background: "none",
-            border: 0,
-            color: "#E5484D",
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: "pointer",
-            textDecoration: "underline",
-          }}
-        >
-          Remove
-        </button>
+            {peso(displaySubtotal)}
+          </span>
+          {originalSubtotal > displaySubtotal && (
+            <span
+              style={{
+                fontSize: 12,
+                color: "var(--muted)",
+                textDecoration: "line-through",
+              }}
+            >
+              {peso(originalSubtotal)}
+            </span>
+          )}
+        </div>
+        <div>
+          <button
+            type="button"
+            onClick={() => onRemove(item.cart_item_id)}
+            disabled={busy}
+            style={{
+              background: "none",
+              border: 0,
+              color: "#E5484D",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: "pointer",
+              textDecoration: "underline",
+            }}
+          >
+            Remove
+          </button>
+        </div>
       </div>
     </div>
   );

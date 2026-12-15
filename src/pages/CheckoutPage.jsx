@@ -1194,6 +1194,11 @@ export default function CheckoutPage() {
                 const variantText = [item.size, item.color]
                   .filter(Boolean)
                   .join(" · ");
+                const qty = Math.max(1, Number(item.quantity || 1));
+                const origSubtotal =
+                  Number(item.original_price || 0) > Number(item.unit_price || 0)
+                    ? Number(item.original_price) * qty
+                    : 0;
                 return (
                   <div
                     key={item.cart_item_id}
@@ -1250,15 +1255,34 @@ export default function CheckoutPage() {
                         {item.store_name ? ` · ${item.store_name}` : ""}
                       </div>
                     </div>
-                    <span
+                    <div
                       style={{
-                        fontWeight: 700,
-                        color: "var(--slate)",
+                        display: "inline-flex",
+                        alignItems: "baseline",
+                        gap: 6,
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {peso(item.subtotal)}
-                    </span>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: origSubtotal > 0 ? "var(--orange)" : "var(--slate)",
+                        }}
+                      >
+                        {peso(item.subtotal)}
+                      </span>
+                      {origSubtotal > 0 && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            color: "var(--muted)",
+                            textDecoration: "line-through",
+                          }}
+                        >
+                          {peso(origSubtotal)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })}

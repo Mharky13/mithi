@@ -483,7 +483,7 @@ function ProductDetailPage() {
       ? Math.min(baseAvailable > 0 ? baseAvailable : Number(activeFlash.flash_stock), Number(activeFlash.flash_stock))
       : baseAvailable;
 
-  const comparePrice = hasFlashSale
+  const rawComparePrice = hasFlashSale
     ? Number(
         activeFlash.original_price ||
           product?.original_price ||
@@ -491,8 +491,13 @@ function ProductDetailPage() {
           baseUnitPrice,
       )
     : !selectedVariant
-      ? (product?.sale_price && product.sale_price < product.base_price ? product.base_price : 0)
-      : (selectedVariant.price < (product?.price ?? 0) ? (product?.price ?? 0) : 0);
+      ? (product?.sale_price && product.sale_price < product.base_price
+          ? product.base_price
+          : (product?.base_price && unitPrice < Number(product.base_price) ? Number(product.base_price) : 0))
+      : (selectedVariant.price < (product?.price ?? 0)
+          ? (product?.price ?? 0)
+          : (product?.base_price && unitPrice < Number(product.base_price) ? Number(product.base_price) : 0));
+  const comparePrice = rawComparePrice > unitPrice ? rawComparePrice : 0;
   const discount = comparePrice > 0 && unitPrice < comparePrice
     ? Math.round((1 - unitPrice / comparePrice) * 100)
     : 0;
@@ -847,7 +852,7 @@ function ProductDetailPage() {
             <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 10, paddingBottom: 16, borderBottom: '1px solid #f0eade' }}>
               <strong style={{ font: "800 clamp(26px,3.4vw,34px)/1 'Montserrat', sans-serif", color: 'var(--orange)' }}>{peso(unitPrice)}</strong>
               {comparePrice > 0 && (
-                <span style={{ fontSize: 14, color: 'var(--muted)', textDecoration: 'line-through' }}>{peso(comparePrice)}</span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--muted)', textDecoration: 'line-through' }}>{peso(comparePrice)}</span>
               )}
               {discount > 0 && (
                 <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--orange-d)', background: 'var(--orange-l)', padding: '4px 9px', borderRadius: 999 }}>Save {discount}%</span>
