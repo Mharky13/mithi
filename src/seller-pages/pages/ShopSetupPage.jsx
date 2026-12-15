@@ -10,14 +10,13 @@ import {
   showBanner,
   focusBanner,
 } from "../hooks/useForms";
+import { isPhMobile, isZip } from "../hooks/sellerData";
 import {
-  REGIONS,
-  getProvinces,
-  getCities,
-  getCity,
-  isPhMobile,
-  isZip,
-} from "../hooks/sellerData";
+  fetchPsgcRegions,
+  fetchPsgcProvinces,
+  fetchPsgcCitiesMunicipalities,
+  fetchPsgcBarangays,
+} from "../hooks/psgcLocations";
 
 const FIELD_IDS = [
   "shopName",
@@ -47,6 +46,13 @@ export default function ShopSetupPage() {
 
   useEffect(() => {
     let cancelled = false;
+    let locationSeq = 0;
+
+    let regionsList = [];
+    let provincesList = [];
+    let citiesList = [];
+    let barangaysList = [];
+
     authApi
       .profile()
       .then((response) => {
@@ -79,30 +85,120 @@ export default function ShopSetupPage() {
       return v;
     };
 
-    const syncLocation = () => {
+    const selectedRegionObj = () =>
+      regionsList.find((r) => r.name === region?.value) || null;
+
+    const selectedProvinceObj = () =>
+      provincesList.find((p) => p.name === province?.value) || null;
+
+    const selectedCityObj = () =>
+      citiesList.find((c) => c.name === city?.value) || null;
+
+    const syncLocation = async ({
+      loadRegions = false,
+      loadProvinces = false,
+      loadCities = false,
+      loadBarangays = false,
+    } = {}) => {
+      const seq = ++locationSeq;
       const v = values();
-      const c = getCity(v.region, v.province, v.city);
-      fillSelect(
-        region,
-        REGIONS.map((r) => r.name),
-        "Select region",
-      );
-      fillSelect(
-        province,
-        getProvinces(v.region).map((p) => p.name),
-        "Select province",
-      );
-      fillSelect(
-        city,
-        getCities(v.region, v.province).map((c2) => c2.name),
-        "Select city / municipality",
-      );
-      fillSelect(barangay, c ? c.barangays : [], "Select barangay");
-      fillSelect(postal, c ? [c.postal] : [], "Select postal code");
-      if (province) province.disabled = !v.region;
-      if (city) city.disabled = !v.province;
-      if (barangay) barangay.disabled = !v.city;
-      if (postal) postal.disabled = !v.city;
+
+      if (loadRegions) {
+        if (region) region.disabled = true;
+        regionsList = await fetchPsgcRegions();
+        if (cancelled || seq !== locationSeq) return;
+        fillSelect(
+          region,
+          regionsList.map((r) => r.name),
+          "Select region",
+        );
+        if (region) {
+          region.disabled = false;
+          if (v.region && regionsList.some((r) => r.name === v.region)) {
+            region.value = v.region;
+          } else {
+            region.value = "";
+          }
+        }
+      }
+
+      const regObj = selectedRegionObj();
+
+      if (loadProvinces) {
+        provincesList = [];
+        citiesList = [];
+        barangaysList = [];
+        fillSelect(province, [], "Select province");
+        fillSelect(city, [], "Select city / municipality");
+        fillSelect(barangay, [], "Select barangay");
+        fillSelect(postal, [], "Select postal code");
+        if (province) province.disabled = true;
+        if (city) city.disabled = true;
+        if (barangay) barangay.disabled = true;
+        if (postal) postal.disabled = true;
+
+        if (regObj) {
+          provincesList = await fetchPsgcProvinces(regObj.code, regObj.name);
+          if (cancelled || seq !== locationSeq) return;
+          fillSelect(
+            province,
+            provincesList.map((p) => p.name),
+            "Select province",
+          );
+          if (province) province.disabled = provincesList.length === 0;
+        }
+      }
+
+      const provObj = selectedProvinceObj();
+
+      if (loadCities) {
+        citiesList = [];
+        barangaysList = [];
+        fillSelect(city, [], "Select city / municipality");
+        fillSelect(barangay, [], "Select barangay");
+        fillSelect(postal, [], "Select postal code");
+        if (city) city.disabled = true;
+        if (barangay) barangay.disabled = true;
+        if (postal) postal.disabled = true;
+
+        if (regObj && provObj) {
+          citiesList = await fetchPsgcCitiesMunicipalities(
+            provObj,
+            regObj.code,
+          );
+          if (cancelled || seq !== locationSeq) return;
+          fillSelect(
+            city,
+            citiesList.map((c) => c.name),
+            "Select city / municipality",
+          );
+          if (city) city.disabled = citiesList.length === 0;
+        }
+      }
+
+      const cityObj = selectedCityObj();
+
+      if (loadBarangays) {
+        barangaysList = [];
+        fillSelect(barangay, [], "Select barangay");
+        fillSelect(postal, [], "Select postal code");
+        if (barangay) barangay.disabled = true;
+        if (postal) postal.disabled = true;
+
+        if (cityObj) {
+          barangaysList = await fetchPsgcBarangays(cityObj.code);
+          if (cancelled || seq !== locationSeq) return;
+          fillSelect(barangay, barangaysList, "Select barangay");
+          if (barangay) barangay.disabled = barangaysList.length === 0;
+
+          const postalOptions = cityObj.postal ? [cityObj.postal] : [];
+          fillSelect(postal, postalOptions, "Select postal code");
+          if (postal) {
+            postal.value = cityObj.postal || "";
+            postal.disabled = postalOptions.length === 0;
+          }
+        }
+      }
     };
 
     const validate = (v) => {
@@ -149,28 +245,27 @@ export default function ShopSetupPage() {
       return errors;
     };
 
-    const handleRegionChange = () => {
+    const handleRegionChange = async () => {
       if (province) province.value = "";
       if (city) city.value = "";
       if (barangay) barangay.value = "";
       if (postal) postal.value = "";
-      syncLocation();
+      await syncLocation({ loadProvinces: true });
       if (submittedRef.current) render();
     };
 
-    const handleProvinceChange = () => {
+    const handleProvinceChange = async () => {
       if (city) city.value = "";
       if (barangay) barangay.value = "";
       if (postal) postal.value = "";
-      syncLocation();
+      await syncLocation({ loadCities: true });
       if (submittedRef.current) render();
     };
 
-    const handleCityChange = () => {
+    const handleCityChange = async () => {
       if (barangay) barangay.value = "";
-      const c = getCity(region?.value, province?.value, city?.value);
-      syncLocation();
-      if (postal) postal.value = c ? c.postal : "";
+      if (postal) postal.value = "";
+      await syncLocation({ loadBarangays: true });
       if (submittedRef.current) render();
     };
 
@@ -243,7 +338,7 @@ export default function ShopSetupPage() {
       if (submittedRef.current) render();
     };
 
-    syncLocation();
+    syncLocation({ loadRegions: true });
     if (phone) bindPhone(phone);
 
     region.addEventListener("change", handleRegionChange);
