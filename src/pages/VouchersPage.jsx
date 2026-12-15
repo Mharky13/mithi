@@ -24,14 +24,28 @@ function saveClaims(codes) {
   } catch { /* private mode — keep it in memory */ }
 }
 
-const expFmt = v => (v ? new Date(v.replace(' ', 'T')).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+const expFmt = v => (v ? new Date(String(v).replace(' ', 'T')).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 
 function couponDesc(c) {
-  const min = Number(c.min_subtotal) || 0;
-  const amount = c.type === 'percent'
-    ? `${Number(c.value)}% off`
-    : `₱${Number(c.value).toLocaleString('en-PH')} off`;
+  const min = Number(c.min_subtotal ?? c.min_spend ?? 0) || 0;
+  const rawType = String(c.type ?? c.discount_type ?? 'fixed').toLowerCase();
+  const val = Number(c.value ?? c.discount_value ?? c.amount ?? 0);
+  const amount = rawType === 'percent' || rawType === 'percentage'
+    ? `${val}% off`
+    : `₱${val.toLocaleString('en-PH')} off`;
   return min > 0 ? `${amount} on orders over ₱${min.toLocaleString('en-PH')}` : `${amount} your order`;
+}
+
+function normalizeCoupon(c, idx = 0) {
+  const code = String(c.code ?? c.coupon_code ?? '').trim();
+  const minSubtotal = Number(c.min_subtotal ?? c.min_spend ?? 0) || 0;
+  return {
+    ...c,
+    id: Number(c.id) || idx + 1,
+    code,
+    min_subtotal: minSubtotal,
+    ends_at: c.ends_at ?? c.expires_at ?? c.valid_until ?? null,
+  };
 }
 
 function toVoucher(c) {
@@ -48,12 +62,12 @@ function VoucherCard({ voucher, onClaim }) {
   return (
     <div
       className="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition-shadow"
-      style={{ border: '1px solid #f0eade' }}
+      style={{ border: '1px solid #f0eade', minWidth: 0 }}
     >
-      <div className="flex items-start justify-between mb-3">
+      <div className="flex items-start justify-between gap-3 mb-3">
         <div
-          className="text-2xl font-bold font-montserrat"
-          style={{ color: 'var(--orange)' }}
+          className="text-xl sm:text-2xl font-bold font-montserrat min-w-0 flex-1 break-words"
+          style={{ color: 'var(--orange)', overflowWrap: 'anywhere' }}
         >
           {voucher.code}
         </div>
@@ -61,7 +75,7 @@ function VoucherCard({ voucher, onClaim }) {
           <button
             type="button"
             onClick={() => onClaim(voucher.id)}
-            className="btn-outline text-sm px-4 py-1.5"
+            className="btn-outline text-sm px-4 py-1.5 shrink-0"
             style={{ borderColor: 'var(--orange)', color: 'var(--orange)' }}
           >
             Claim
@@ -101,9 +115,17 @@ export default function VouchersPage() {
     checkoutApi.vouchers()
       .then(res => {
         if (cancelled) return;
-        const coupons = res.data?.coupons || [];
-        setCatalog(coupons);
-        setRedeemed(res.data?.redeemed || []);
+        const payload = res?.data ?? res ?? {};
+        const rawCoupons = Array.isArray(payload.coupons)
+          ? payload.coupons
+          : Array.isArray(payload.vouchers)
+            ? payload.vouchers
+            : [];
+        const normalized = rawCoupons
+          .map((c, i) => normalizeCoupon(c, i))
+          .filter(c => c.code !== '');
+        setCatalog(normalized);
+        setRedeemed(Array.isArray(payload.redeemed) ? payload.redeemed : []);
       })
       .catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
