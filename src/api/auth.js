@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
+export const API_BASE = (import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com').replace(/\/+$/, '');
 const PENDING_CART_KEY = 'mithi_pending_cart';
 const TOKEN_KEY = 'mithi_auth_token';
 

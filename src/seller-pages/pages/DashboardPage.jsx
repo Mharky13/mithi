@@ -3,24 +3,11 @@ import { Link, useLocation } from "react-router-dom";
 import SellerShell from "../components/SellerShell";
 import { peso } from "../hooks/sellerData";
 import { pill } from "../hooks/useSeller";
-import { sellerApi } from "../../api/auth";
+import { API_BASE, sellerApi } from "../../api/auth";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
 
-function resolveDashboardEndpoint() {
-  const apiBase = (
-    import.meta?.env?.VITE_API_BASE_URL ||
-    import.meta?.env?.VITE_API_URL ||
-    sellerApi?.baseUrl ||
-    ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-
-  return `${apiBase}/backend-php/Seller/seller_dashboard.php`;
-}
-
-const DASHBOARD_ENDPOINT = resolveDashboardEndpoint();
+const DASHBOARD_ENDPOINT = `${API_BASE}/Seller/seller_dashboard.php`;
 
 const RANGE_PRESETS = [
   { id: "7d", label: "Last 7 days", days: 7 },
