@@ -3,24 +3,11 @@ import { Link, useLocation } from "react-router-dom";
 import SellerShell from "../components/SellerShell";
 import { peso } from "../hooks/sellerData";
 import { pill } from "../hooks/useSeller";
-import { sellerApi } from "../../api/auth";
+import { API_BASE, sellerApi } from "../../api/auth";
 
 const VERIFICATION_STORAGE_KEY = "mithi_seller_verification";
 
-function resolveDashboardEndpoint() {
-  const apiBase = (
-    import.meta?.env?.VITE_API_BASE_URL ||
-    import.meta?.env?.VITE_API_URL ||
-    sellerApi?.baseUrl ||
-    ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-
-  return `${apiBase}/backend-php/Seller/seller_dashboard.php`;
-}
-
-const DASHBOARD_ENDPOINT = resolveDashboardEndpoint();
+const DASHBOARD_ENDPOINT = `${API_BASE}/Seller/seller_dashboard.php`;
 
 const RANGE_PRESETS = [
   { id: "7d", label: "Last 7 days", days: 7 },
@@ -98,14 +85,9 @@ export default function DashboardPage() {
   const location = useLocation();
   const statsRef = useRef(null);
   const stockListRef = useRef(null);
-  const busyOrderRef = useRef(null);
 
   const [pushBanner, setPushBanner] = useState("");
   const [bannerError, setBannerError] = useState(false);
-  const [decisionBusy, setDecisionBusy] = useState({
-    orderKey: null,
-    mode: null,
-  });
   const [verification, setVerification] = useState(() =>
     readVerificationState(),
   );
@@ -198,18 +180,7 @@ export default function DashboardPage() {
           : [];
 
       setReportSummary(reportData);
-      setAllOrders((prev) => {
-        if (!busyOrderRef.current) return orders;
-        const busyKey = String(busyOrderRef.current);
-        return orders.map((nextOrd) => {
-          const k = String(nextOrd?.order_no || nextOrd?.id || "");
-          if (k !== busyKey) return nextOrd;
-          const existing = prev.find(
-            (p) => String(p?.order_no || p?.id || "") === busyKey,
-          );
-          return existing || nextOrd;
-        });
-      });
+      setAllOrders(orders);
 
       setProductsList(resolvedProducts);
       setSelectedProductId((prev) => {
@@ -315,123 +286,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     const pollTimer = setInterval(() => {
-      if (!busyOrderRef.current) {
-        loadSellerData(true);
-      }
+      loadSellerData(true);
     }, 8000);
     return () => clearInterval(pollTimer);
   }, [loadSellerData]);
-
-  const handleOrderDecision = async (order, decision) => {
-    const orderKey = String(order?.order_no ?? order?.id ?? "").trim();
-    if (!orderKey || busyOrderRef.current) return;
-
-    if (isBanned) {
-      setBannerError(true);
-      setPushBanner(
-        "Account blocked/banned: Non-cooperative or unresponsive sellers cannot process orders.",
-      );
-      return;
-    }
-
-    if (isLimitedAccess) {
-      setBannerError(true);
-      setPushBanner(
-        "Limited access: Click Submit now to complete business verification and wait for admin approval.",
-      );
-      return;
-    }
-
-    const isApprove = decision === "approve";
-    busyOrderRef.current = orderKey;
-    setDecisionBusy({ orderKey, mode: decision });
-    setPushBanner("");
-    setBannerError(false);
-
-    try {
-      const res = await fetch(DASHBOARD_ENDPOINT, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...readAuthHeader(),
-        },
-        body: JSON.stringify({
-          action: isApprove ? "approve_order" : "reject_order",
-          order_no: order.order_no ?? orderKey,
-          order_id: order.id ?? undefined,
-          note: isApprove
-            ? "Seller approved order and sent to deliveries"
-            : "Seller marked order as not approved",
-        }),
-      });
-
-      const rawText = await res.text();
-      let json = {};
-      try {
-        json = JSON.parse(rawText.replace(/^\uFEFF/, "").trim());
-      } catch {
-        json = {};
-      }
-
-      if (!res.ok || !json?.success) {
-        const detail =
-          json?.message ||
-          json?.error ||
-          (rawText && rawText.trim() ? rawText.trim().slice(0, 160) : "");
-        throw new Error(
-          detail
-            ? `${detail} (HTTP ${res.status})`
-            : `Could not update order (HTTP ${res.status}).`,
-        );
-      }
-
-      const nextStatus =
-        json?.data?.order_status ||
-        json?.data?.status ||
-        (isApprove ? "to_ship" : "cancelled");
-      const nextDeliveryStatus =
-        json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
-      const nextTrackingNo =
-        json?.data?.tracking_no ?? order?.tracking_no ?? null;
-
-      setAllOrders((prev) =>
-        prev.map((item) => {
-          const itemKey = String(item?.order_no ?? item?.id ?? "");
-          const targetMatch =
-            itemKey === orderKey ||
-            (order?.id != null && String(item?.id) === String(order.id));
-          if (!targetMatch) return item;
-          return {
-            ...item,
-            status: nextStatus,
-            delivery_status: nextDeliveryStatus,
-            tracking_no: nextTrackingNo,
-          };
-        }),
-      );
-
-      const trk = json?.data?.tracking_no
-        ? ` · Tracking: ${json.data.tracking_no}`
-        : "";
-      setBannerError(false);
-      setPushBanner(
-        isApprove
-          ? `Order ${orderKey}: Approved (${nextStatus}) and sent to Deliveries${trk}.`
-          : `Order ${orderKey}: Marked as Not Approved (${nextStatus}).`,
-      );
-
-      busyOrderRef.current = null;
-      await loadSellerData(true);
-    } catch (err) {
-      busyOrderRef.current = null;
-      setBannerError(true);
-      setPushBanner(err?.message || "Failed to update order.");
-    } finally {
-      busyOrderRef.current = null;
-      setDecisionBusy({ orderKey: null, mode: null });
-    }
-  };
 
   const analytics = useMemo(() => {
     const now = new Date();
@@ -1181,25 +1039,8 @@ export default function DashboardPage() {
         <section className="panel flex-col">
           <h2>Recent Order</h2>
           <p className="panel-desc">
-            Approve orders to send them to Deliveries, or mark as Not Approve to
-            keep them in Orders.
+            Review recent orders here. Approve or decline orders from the Orders page.
           </p>
-          {pushBanner && (
-            <div
-              role="status"
-              style={{
-                marginTop: 12,
-                padding: "10px 14px",
-                borderRadius: 10,
-                background: bannerError ? "#fef2f2" : "#e6f6ec",
-                color: bannerError ? "#b91c1c" : "#226b4f",
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              {pushBanner}
-            </div>
-          )}
           <div className="table-scroll mt-20">
             <table className="data-table compact">
               <thead>
@@ -1208,38 +1049,11 @@ export default function DashboardPage() {
                   <th>Buyer</th>
                   <th>Total</th>
                   <th>Status</th>
-                  <th>Approval</th>
                 </tr>
               </thead>
               <tbody id="recent-orders">
                 {allOrders.slice(0, 8).map((order, idx) => {
-                  const st = String(order.status || "").toLowerCase();
-                  const delSt = String(
-                    order.delivery_status || "",
-                  ).toLowerCase();
                   const orderKey = String(order.order_no ?? order.id ?? idx);
-                  const alreadyInDelivery =
-                    [
-                      "preparing",
-                      "shipped",
-                      "in_transit",
-                      "out_for_delivery",
-                      "delivered",
-                    ].includes(delSt) ||
-                    [
-                      "to_ship",
-                      "shipped",
-                      "out_for_delivery",
-                      "delivered",
-                    ].includes(st);
-                  const canDecide =
-                    !alreadyInDelivery &&
-                    st === "pending";
-                  const isRowBusy = decisionBusy.orderKey === orderKey;
-                  const rowDisabled =
-                    Boolean(decisionBusy.orderKey) ||
-                    isLimitedAccess ||
-                    isBanned;
 
                   return (
                     <tr key={`${orderKey}-${idx}`}>
@@ -1253,62 +1067,6 @@ export default function DashboardPage() {
                           __html: pill(order.status),
                         }}
                       />
-                      <td>
-                        {canDecide ? (
-                          <>
-                            <button
-                              type="button"
-                              className="edit-btn"
-                              disabled={rowDisabled}
-                              onClick={() =>
-                                handleOrderDecision(order, "approve")
-                              }
-                              style={{ marginRight: 6 }}
-                            >
-                              {isRowBusy && decisionBusy.mode === "approve"
-                                ? "Approving…"
-                                : "Approve"}
-                            </button>
-                            <button
-                              type="button"
-                              className="edit-btn"
-                              disabled={rowDisabled}
-                              onClick={() =>
-                                handleOrderDecision(order, "reject")
-                              }
-                              style={{
-                                background: "transparent",
-                                border: "1px solid var(--border)",
-                                color: "var(--foreground)",
-                              }}
-                            >
-                              {isRowBusy && decisionBusy.mode === "reject"
-                                ? "Updating…"
-                                : "Not Approve"}
-                            </button>
-                          </>
-                        ) : ["cancelled", "canceled", "rejected"].includes(
-                            st,
-                          ) ? (
-                          <span
-                            style={{
-                              fontSize: 12,
-                              color: "var(--muted-foreground)",
-                            }}
-                          >
-                            Not Approved
-                          </span>
-                        ) : (
-                          <span
-                            style={{
-                              fontSize: 12,
-                              color: "var(--muted-foreground)",
-                            }}
-                          >
-                            In Deliveries
-                          </span>
-                        )}
-                      </td>
                     </tr>
                   );
                 })}
@@ -1404,6 +1162,23 @@ export default function DashboardPage() {
               </button>
             </div>
           </form>
+
+          {pushBanner && (
+            <div
+              role="status"
+              style={{
+                marginTop: 12,
+                padding: "10px 14px",
+                borderRadius: 10,
+                background: bannerError ? "#fef2f2" : "#e6f6ec",
+                color: bannerError ? "#b91c1c" : "#226b4f",
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              {pushBanner}
+            </div>
+          )}
 
           <div className="table-scroll mt-20">
             <table className="data-table compact">

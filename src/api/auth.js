@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com';
+export const API_BASE = (import.meta.env.VITE_API_URL || 'https://mithi-kgae.onrender.com').replace(/\/+$/, '');
 const PENDING_CART_KEY = 'mithi_pending_cart';
 const TOKEN_KEY = 'mithi_auth_token';
 
@@ -211,16 +211,16 @@ export const sellerApi = {
     const qs = new URLSearchParams({ action: 'orders', ...params }).toString();
     return requireSellerSuccess(await request(`/Seller/seller_inventory.php?${qs}`, { method: 'GET' }));
   },
-  decideOrder: async (orderRef, decision) => {
-    const isApprove = decision === 'approve';
-    return requireSellerSuccess(await request('/backend-php/Seller/seller_dashboard.php', {
+  decideOrder: async (orderNo, decision) => {
+    const isApproval = decision === 'approve';
+    return requireSellerSuccess(await request('/Seller/seller_dashboard.php', {
       method: 'POST',
       body: {
-        action: isApprove ? 'approve_order' : 'reject_order',
-        order_no: String(orderRef),
-        note: isApprove
-          ? 'Seller approved order and sent it to deliveries'
-          : 'Seller declined the order',
+        action: isApproval ? 'approve_order' : 'reject_order',
+        order_no: orderNo,
+        note: isApproval
+          ? 'Seller approved order and sent to deliveries'
+          : 'Seller marked order as not approved',
       },
     }));
   },

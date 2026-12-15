@@ -4,110 +4,70 @@ import Icon from '../components/Icon';
 import { peso } from '../hooks/sellerData';
 import { sellerApi } from '../../api/auth';
 
-const FILTERS = ['All orders', 'Pending', 'Preparing', 'In delivery', 'Complete', 'Cancelled'];
-
-function orderCategory(status) {
-  const value = String(status || '').toLowerCase().replaceAll(' ', '_');
-  if (['cancelled', 'canceled', 'not_approved', 'rejected'].includes(value)) return 'Cancelled';
-  if (['delivered', 'complete', 'completed'].includes(value)) return 'Complete';
-  if (['shipped', 'in_transit', 'out_for_delivery'].includes(value)) return 'In delivery';
-  if (['to_ship', 'preparing', 'approved', 'confirmed', 'processing'].includes(value)) return 'Preparing';
-  return 'Pending';
-}
-
-function orderLabel(status) {
-  const value = String(status || '').toLowerCase().replaceAll(' ', '_');
-  if (['not_approved', 'rejected'].includes(value)) return 'Not approved';
-  if (['cancelled', 'canceled'].includes(value)) return 'Cancelled';
-  return orderCategory(value);
-}
-
-function pillClass(category) {
-  if (category === 'Complete') return 'complete';
-  if (category === 'Cancelled') return 'cancelled';
-  if (category === 'Pending') return 'pending';
-  return 'active';
-}
-
-function formatDate(value) {
-  if (!value) return '—';
-  const raw = String(value);
-  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw.replace(' ', 'T')}+08:00`);
-  return Number.isNaN(date.getTime())
-    ? raw
-    : new Intl.DateTimeFormat('en-PH', {
-      timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
-    }).format(date);
-}
-
-function canSellerDecide(order) {
-  const status = String(order.status || '').toLowerCase();
-  const deliveryStatus = String(order.delivery_status || '').toLowerCase();
-  const inProgress = ['preparing', 'shipped', 'in_transit', 'out_for_delivery', 'delivered'].includes(deliveryStatus)
-    || ['to_ship', 'shipped', 'out_for_delivery', 'delivered'].includes(status);
-  return !inProgress && status === 'pending';
-}
+const FILTERS = ['All', 'Pending', 'In progress', 'Complete', 'Cancelled'];
 
 export default function OrdersPage() {
   const [orders, setOrders] = useState([]);
-  const [filter, setFilter] = useState('All orders');
+  const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [busyOrder, setBusyOrder] = useState('');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState(false);
+  const [busyOrderNo, setBusyOrderNo] = useState('');
 
-  const loadOrders = useCallback(async () => {
-    const { data } = await sellerApi.orders();
-    setOrders(Array.isArray(data?.items) ? data.items : []);
+  const loadOrders = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    try {
+      const response = await sellerApi.orders();
+      setOrders(Array.isArray(response?.data?.items) ? response.data.items : []);
+      setLoadError('');
+    } catch (error) {
+      setLoadError(error?.message || 'Could not load orders.');
+    } finally {
+      if (!quiet) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    sellerApi.orders()
-      .then(({ data }) => {
-        if (!cancelled) setOrders(Array.isArray(data?.items) ? data.items : []);
-      })
-      .catch((loadError) => {
-        if (!cancelled) setError(loadError.message || 'Could not load orders.');
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, []);
+    loadOrders();
+    const pollTimer = window.setInterval(() => loadOrders(true), 15000);
+    return () => window.clearInterval(pollTimer);
+  }, [loadOrders]);
 
-  const filteredOrders = useMemo(() => {
+  const visibleOrders = useMemo(() => {
     const query = search.trim().toLowerCase();
     return orders.filter((order) => {
-      const category = orderCategory(order.status);
-      const matchesFilter = filter === 'All orders' || category === filter;
-      const searchable = `${order.id || ''} ${order.buyer || ''} ${order.destination || ''}`.toLowerCase();
+      const category = orderCategory(order);
+      const matchesFilter = filter === 'All' || category === filter;
+      const searchable = [order.order_no, order.id, order.buyer, order.destination]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
       return matchesFilter && (!query || searchable.includes(query));
     });
   }, [orders, filter, search]);
 
-  const validOrders = orders.filter((order) => orderCategory(order.status) !== 'Cancelled');
-  const validTotal = validOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const validOrders = orders.filter((order) => orderCategory(order) !== 'Cancelled');
+  const totalAmount = validOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
 
   const decideOrder = async (order, decision) => {
-    const orderRef = String(order.order_no || order.id || '').trim();
-    if (!orderRef || busyOrder) return;
-    const approving = decision === 'approve';
-    if (!approving && !window.confirm(`Decline order ${orderRef}? This will cancel the order.`)) return;
+    const orderNo = String(order.order_no || order.id || '').trim();
+    if (!orderNo || busyOrderNo) return;
+    if (decision === 'reject' && !window.confirm(`Decline order ${orderNo}? This will cancel the order.`)) return;
 
-    setBusyOrder(orderRef);
-    setError('');
-    setMessage('');
+    setBusyOrderNo(orderNo);
+    setActionMessage('');
+    setActionError(false);
     try {
-      const response = await sellerApi.decideOrder(orderRef, decision);
-      await loadOrders();
-      const tracking = response.data?.tracking_no ? ` Tracking: ${response.data.tracking_no}.` : '';
-      setMessage(approving
-        ? `Order ${orderRef} approved and sent to deliveries.${tracking}`
-        : `Order ${orderRef} declined.`);
-    } catch (decisionError) {
-      setError(decisionError.message || `Could not ${approving ? 'approve' : 'decline'} this order.`);
+      const response = await sellerApi.decideOrder(orderNo, decision);
+      setActionMessage(response?.message || (decision === 'approve' ? 'Order approved.' : 'Order declined.'));
+      await loadOrders(true);
+    } catch (error) {
+      setActionError(true);
+      setActionMessage(error?.message || 'Could not update this order. Please try again.');
     } finally {
-      setBusyOrder('');
+      setBusyOrderNo('');
     }
   };
 
@@ -120,28 +80,22 @@ export default function OrdersPage() {
         </div>
         <div className="banner-total">
           <p className="label">Total amount of orders ({validOrders.length} valid)</p>
-          <p className="value">{peso(validTotal)}</p>
+          <p className="value">{peso(totalAmount)}</p>
         </div>
       </section>
-
-      {(message || error) && (
-        <p role={error ? 'alert' : 'status'} style={{ marginBottom: 16, color: error ? 'var(--destructive)' : 'var(--success)' }}>
-          {error || message}
-        </p>
-      )}
 
       <section className="panel flex-col min-480">
         <div className="toolbar">
           <div className="filter-tabs" role="group" aria-label="Filter orders">
-            {FILTERS.map((name) => (
+            {FILTERS.map((value) => (
               <button
-                key={name}
+                key={value}
                 type="button"
                 className="filter-tab"
-                aria-pressed={filter === name}
-                onClick={() => setFilter(name)}
+                aria-pressed={filter === value}
+                onClick={() => setFilter(value)}
               >
-                {name}
+                {value === 'All' ? 'All orders' : value}
               </button>
             ))}
           </div>
@@ -157,41 +111,63 @@ export default function OrdersPage() {
           </label>
         </div>
 
+        {actionMessage && (
+          <p
+            role="status"
+            style={{
+              marginTop: 14,
+              padding: '10px 14px',
+              borderRadius: 8,
+              background: actionError ? '#fef2f2' : '#e6f6ec',
+              color: actionError ? '#b91c1c' : '#226b4f',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {actionMessage}
+          </p>
+        )}
+
         <div className="table-scroll mt-20">
           <table className="data-table min-820">
             <thead>
               <tr>
-                <th>Order</th><th>Date</th><th>Buyer</th><th>Items</th><th>Shop total</th><th>Status</th><th>Action</th>
+                <th>Order</th><th>Date</th><th>Buyer</th><th>Items</th><th>Total</th><th>Status</th><th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {filteredOrders.map((order) => {
-                const orderRef = String(order.order_no || order.id || '');
-                const category = orderCategory(order.status);
-                const canDecide = canSellerDecide(order);
-                const rowBusy = busyOrder === orderRef;
+              {visibleOrders.map((order) => {
+                const orderNo = String(order.order_no || order.id || '');
+                const canDecide = isPending(order);
+                const isBusy = busyOrderNo === orderNo;
+                const status = statusLabel(order);
                 return (
-                  <tr key={orderRef}>
-                    <td><strong>{orderRef}</strong></td>
+                  <tr key={orderNo}>
+                    <td><strong>{orderNo}</strong></td>
                     <td>{formatDate(order.date)}</td>
-                    <td>{order.buyer || '—'}{order.destination ? <small style={{ display: 'block', color: 'var(--muted-foreground)' }}>{order.destination}</small> : null}</td>
-                    <td>{Number(order.items) || 0}</td>
-                    <td>{peso(Number(order.total) || 0)}</td>
-                    <td><span className={`pill ${pillClass(category)}`}>{orderLabel(order.status)}</span></td>
+                    <td>{order.buyer || '—'}</td>
+                    <td>{Number(order.items || 0)}</td>
+                    <td>{peso(Number(order.total || 0))}</td>
+                    <td><span className={`pill ${statusClass(status)}`}>{status}</span></td>
                     <td>
                       {canDecide ? (
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button type="button" className="edit-btn" disabled={Boolean(busyOrder)} onClick={() => decideOrder(order, 'approve')}>
-                            {rowBusy ? 'Updating…' : 'Approve'}
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="edit-btn"
+                            disabled={Boolean(busyOrderNo)}
+                            onClick={() => decideOrder(order, 'approve')}
+                          >
+                            {isBusy ? 'Saving…' : 'Approve'}
                           </button>
                           <button
                             type="button"
                             className="edit-btn"
-                            disabled={Boolean(busyOrder)}
-                            onClick={() => decideOrder(order, 'decline')}
-                            style={{ width: 88, borderColor: 'var(--error-line)', color: 'var(--destructive)' }}
+                            disabled={Boolean(busyOrderNo)}
+                            onClick={() => decideOrder(order, 'reject')}
+                            title="Decline and cancel this order"
                           >
-                            {rowBusy ? 'Updating…' : 'Decline'}
+                            {isBusy ? 'Saving…' : 'Not Approve'}
                           </button>
                         </div>
                       ) : <span style={{ color: 'var(--muted-foreground)' }}>—</span>}
@@ -201,11 +177,60 @@ export default function OrdersPage() {
               })}
             </tbody>
           </table>
-          {!loading && filteredOrders.length === 0 && <p className="table-empty">{error || 'No orders match this filter.'}</p>}
-          {loading && <p className="table-empty" role="status">Loading your shop orders…</p>}
+          {loading && <p className="table-empty" role="status">Loading orders…</p>}
+          {!loading && loadError && (
+            <p className="table-empty" role="alert">
+              {loadError}{' '}
+              <button type="button" className="edit-btn" onClick={() => loadOrders()}>Retry</button>
+            </p>
+          )}
+          {!loading && !loadError && visibleOrders.length === 0 && (
+            <p className="table-empty">No orders match this filter.</p>
+          )}
         </div>
-        <p className="table-count">{filteredOrders.length} orders</p>
+        <p className="table-count">
+          {loading ? 'Loading…' : `${visibleOrders.length} orders${orders.length ? ` · Updated automatically` : ''}`}
+        </p>
       </section>
     </SellerShell>
   );
+}
+
+function orderCategory(order) {
+  const status = String(order.status || '').toLowerCase();
+  const deliveryStatus = String(order.delivery_status || '').toLowerCase();
+  if (['cancelled', 'canceled', 'rejected', 'not_approved'].includes(status) || deliveryStatus === 'cancelled') return 'Cancelled';
+  if (['delivered', 'complete', 'completed'].includes(status) || deliveryStatus === 'delivered') return 'Complete';
+  if (isPending(order)) return 'Pending';
+  return 'In progress';
+}
+
+function isPending(order) {
+  return String(order.status || '').toLowerCase() === 'pending'
+    && !String(order.delivery_status || '').trim();
+}
+
+function statusLabel(order) {
+  const status = String(order.status || '').toLowerCase();
+  const deliveryStatus = String(order.delivery_status || '').toLowerCase();
+  if (['cancelled', 'canceled'].includes(status) || deliveryStatus === 'cancelled') return 'Cancelled';
+  if (['rejected', 'not_approved'].includes(status)) return 'Not approved';
+  if (['delivered', 'complete', 'completed'].includes(status) || deliveryStatus === 'delivered') return 'Complete';
+  if (deliveryStatus === 'preparing') return 'Preparing';
+  if (['shipped', 'in_transit', 'out_for_delivery'].includes(deliveryStatus || status)) return 'In delivery';
+  if (['to_ship', 'approved'].includes(status)) return 'Preparing';
+  return status ? status.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Pending';
+}
+
+function statusClass(status) {
+  if (status === 'Cancelled' || status === 'Not approved') return 'cancelled';
+  if (status === 'Complete') return 'complete';
+  return 'pending';
+}
+
+function formatDate(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
