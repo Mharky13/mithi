@@ -206,8 +206,9 @@ function orderCategory(order) {
 }
 
 function isPending(order) {
-  return String(order.status || '').toLowerCase() === 'pending'
-    && !String(order.delivery_status || '').trim();
+  // Checkout creates a placeholder delivery row with status "preparing" before
+  // the seller reviews the order, so the order status is the source of truth.
+  return String(order.status || '').toLowerCase() === 'pending';
 }
 
 function statusLabel(order) {
@@ -215,6 +216,7 @@ function statusLabel(order) {
   const deliveryStatus = String(order.delivery_status || '').toLowerCase();
   if (['cancelled', 'canceled'].includes(status) || deliveryStatus === 'cancelled') return 'Cancelled';
   if (['rejected', 'not_approved'].includes(status)) return 'Not approved';
+  if (status === 'pending') return 'Pending';
   if (['delivered', 'complete', 'completed'].includes(status) || deliveryStatus === 'delivered') return 'Complete';
   if (deliveryStatus === 'preparing') return 'Preparing';
   if (['shipped', 'in_transit', 'out_for_delivery'].includes(deliveryStatus || status)) return 'In delivery';
