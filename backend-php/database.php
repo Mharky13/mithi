@@ -5,9 +5,10 @@ if (!headers_sent()) {
     $allowedOrigins = [
         'https://mithi-app.onrender.com',
         'http://localhost:5173',
+        'http://127.0.0.1:5173',
     ];
-    $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-    if (is_string($origin) && in_array($origin, $allowedOrigins, true)) {
+    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+    if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
         header("Access-Control-Allow-Origin: {$origin}");
         header('Access-Control-Allow-Credentials: true');
         header('Vary: Origin');
@@ -16,7 +17,7 @@ if (!headers_sent()) {
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) === 'OPTIONS') {
     http_response_code(204);
     exit;
 }

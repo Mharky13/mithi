@@ -20,32 +20,18 @@ register_shutdown_function(static function (): void {
     }
 });
 
-$allowedOrigins = [
-    'https://mithi-app.onrender.com',
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-];
-$requestOrigin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+require_once __DIR__ . '/../database.php';
+require_once __DIR__ . '/../Auth.php';
 
 if (!headers_sent()) {
-    if ($requestOrigin !== '' && in_array($requestOrigin, $allowedOrigins, true)) {
-        header("Access-Control-Allow-Origin: {$requestOrigin}");
-        header('Access-Control-Allow-Credentials: true');
-        header('Vary: Origin');
-    }
-    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
 }
 
-if (strtoupper($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
-
-require_once __DIR__ . '/../database.php';
-require_once __DIR__ . '/../Auth.php';
 
 function dashRespond(int $status, array $body): never
 {

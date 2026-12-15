@@ -13,17 +13,19 @@ if (!function_exists('mithi_apply_cors')) {
         $allowedOrigins = [
             'https://mithi-app.onrender.com',
             'http://localhost:5173',
+            'http://127.0.0.1:5173',
         ];
-        $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-        if (is_string($origin) && in_array($origin, $allowedOrigins, true)) {
+        $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+
+        if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
             header("Access-Control-Allow-Origin: {$origin}");
             header('Access-Control-Allow-Credentials: true');
             header('Vary: Origin');
-            header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
-            header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
         }
+        header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token');
+        header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 
-        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) === 'OPTIONS') {
             http_response_code(204);
             exit;
         }
@@ -51,16 +53,17 @@ final class ApiRequest
 {
     public static function readJson(): array
     {
-        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
             throw new ApiException(405, 'Use a POST request.');
         }
-        $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+        $contentType = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
         $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
         if ($contentType === 'application/json') {
             if ($contentLength > 32768) {
                 throw new ApiException(413, 'Request is too large.');
             }
-            $body = json_decode(file_get_contents('php://input'), true);
+            $raw = file_get_contents('php://input');
+            $body = json_decode($raw !== false ? $raw : '', true);
             if (!is_array($body)) {
                 throw new ApiException(400, 'Malformed JSON request.');
             }
