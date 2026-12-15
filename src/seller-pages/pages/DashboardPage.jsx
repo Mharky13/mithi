@@ -43,6 +43,17 @@ function readAuthHeader() {
   }
 }
 
+function normKey(val) {
+  return String(val ?? "").trim().toLowerCase();
+}
+
+function renderStatusCell(status) {
+  const raw = String(status || "pending");
+  const rendered = pill(raw);
+  if (rendered && rendered.trim() !== "") return rendered;
+  return `<span class="badge">${escapeHtml(raw)}</span>`;
+}
+
 function parseOrderDate(order) {
   const raw =
     order?.created_at ||
@@ -82,6 +93,7 @@ export default function DashboardPage() {
   const ordersBodyRef = useRef(null);
   const stockListRef = useRef(null);
   const loaderRef = useRef(null);
+  const localOverridesRef = useRef(new Map());
   const [refreshKey, setRefreshKey] = useState(0);
   const [pushBanner, setPushBanner] = useState("");
   const [verification, setVerification] = useState(() =>
@@ -148,27 +160,59 @@ export default function DashboardPage() {
           const dashByOrderNo = new Map();
           const dashById = new Map();
           for (const dOrd of dashRecentOrders) {
-            if (dOrd?.order_no) dashByOrderNo.set(String(dOrd.order_no), dOrd);
-            if (dOrd?.id != null) dashById.set(String(dOrd.id), dOrd);
+            if (dOrd?.order_no) {
+              dashByOrderNo.set(normKey(dOrd.order_no), dOrd);
+            }
+            if (dOrd?.id != null) {
+              dashById.set(normKey(dOrd.id), dOrd);
+            }
           }
 
           const rawOrders = Array.isArray(orderResponse?.data?.items)
             ? orderResponse.data.items
             : Array.isArray(orderResponse?.data)
               ? orderResponse.data
-              : [];
+              : dashRecentOrders;
 
           const orders = rawOrders.map((ord) => {
             const matched =
-              (ord?.order_no && dashByOrderNo.get(String(ord.order_no))) ||
-              (ord?.id != null && dashById.get(String(ord.id))) ||
+              (ord?.order_no && dashByOrderNo.get(normKey(ord.order_no))) ||
+              (ord?.id != null && dashById.get(normKey(ord.id))) ||
               null;
-            if (!matched) return ord;
+
+            const override =
+              (ord?.order_no &&
+                localOverridesRef.current.get(normKey(ord.order_no))) ||
+              (ord?.id != null &&
+                localOverridesRef.current.get(normKey(ord.id))) ||
+              null;
+
+            let mergedStatus = matched?.status || ord.status;
+            let mergedDeliveryStatus =
+              matched?.delivery_status ?? ord.delivery_status ?? null;
+
+            if (override) {
+              const ordIsPending = ["pending", "not_approved"].includes(
+                normKey(mergedStatus),
+              );
+              if (ordIsPending) {
+                mergedStatus = override.status;
+                mergedDeliveryStatus = override.delivery_status;
+              } else {
+                if (ord?.order_no) {
+                  localOverridesRef.current.delete(normKey(ord.order_no));
+                }
+                if (ord?.id != null) {
+                  localOverridesRef.current.delete(normKey(ord.id));
+                }
+              }
+            }
+
             return {
               ...ord,
-              status: matched.status || ord.status,
-              delivery_status: matched.delivery_status ?? ord.delivery_status,
-              tracking_no: matched.tracking_no ?? ord.tracking_no,
+              status: mergedStatus,
+              delivery_status: mergedDeliveryStatus,
+              tracking_no: matched?.tracking_no ?? ord.tracking_no,
             };
           });
 
@@ -232,7 +276,7 @@ export default function DashboardPage() {
                 "to_ship",
                 "shipped",
                 "out_for_delivery",
-              ].includes(String(order.status || "").toLowerCase()),
+              ].includes(normKey(order.status)),
           ).length;
 
           const stats = [
@@ -267,8 +311,8 @@ export default function DashboardPage() {
             bodyEl.innerHTML = orders
               .slice(0, 8)
               .map((order) => {
-                const st = String(order.status || "").toLowerCase();
-                const delSt = String(order.delivery_status || "").toLowerCase();
+                const st = normKey(order.status);
+                const delSt = normKey(order.delivery_status);
                 const orderKey = order.order_no || order.id;
                 const alreadyInDelivery =
                   [
@@ -298,7 +342,7 @@ export default function DashboardPage() {
                   actionHtml = `<span style="font-size:12px;color:var(--muted-foreground)">Not Approved</span>`;
                 }
 
-                return `<tr><td><strong>${escapeHtml(orderKey)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${peso(Number(order.total ?? 0))}</td><td>${pill(order.status)}</td><td>${actionHtml}</td></tr>`;
+                return `<tr><td><strong>${escapeHtml(orderKey)}</strong></td><td>${escapeHtml(order.buyer || "")}</td><td>${peso(Number(order.total ?? 0))}</td><td>${renderStatusCell(order.status)}</td><td>${actionHtml}</td></tr>`;
               })
               .join("");
           }
@@ -397,10 +441,18 @@ export default function DashboardPage() {
         const nextDeliveryStatus =
           json?.data?.delivery_status ?? (isApprove ? "preparing" : null);
 
+        localOverridesRef.current.set(normKey(orderNo), {
+          status: nextStatus,
+          delivery_status: nextDeliveryStatus,
+        });
+
         setAllOrders((prev) =>
           prev.map((item) => {
-            const key = item.order_no || item.id;
-            if (String(key) !== String(orderNo)) return item;
+            const matchesNo =
+              item.order_no && normKey(item.order_no) === normKey(orderNo);
+            const matchesId =
+              item.id != null && normKey(item.id) === normKey(orderNo);
+            if (!matchesNo && !matchesId) return item;
             return {
               ...item,
               status: nextStatus,
@@ -413,7 +465,7 @@ export default function DashboardPage() {
         if (rowEl) {
           const cells = rowEl.querySelectorAll("td");
           if (cells[3]) {
-            cells[3].innerHTML = pill(nextStatus);
+            cells[3].innerHTML = renderStatusCell(nextStatus);
           }
           if (cells[4]) {
             cells[4].innerHTML = isApprove
