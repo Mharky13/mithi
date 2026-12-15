@@ -2028,6 +2028,7 @@
     white-space: normal;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .top-card .card-name { padding: 7px 8px 2px; line-height: 1.3; }
   .top-price { padding: 2px 8px 9px; font-size: 13px; font-weight: 800; }
@@ -2569,6 +2570,7 @@
   color: var(--muted, #64748b);
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
