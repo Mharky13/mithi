@@ -87,16 +87,31 @@ final class CheckoutProcessor
         return $r;
     }
 
+    private function findRateForDestination(array $rates, string $buyerProvince, string $buyerRegion): array
+    {
+        $defaultRate = $rates['default'] ?? [
+            'base_fee' => 85.0,
+            'free_over' => 1500.0,
+            'eta_min_days' => 3,
+            'eta_max_days' => 7,
+            'method' => 'Standard',
+        ];
+        $provKey = strtolower(trim($buyerProvince));
+        $regKey = strtolower(trim($buyerRegion));
+
+        if ($provKey !== '' && isset($rates[$provKey])) {
+            return $rates[$provKey];
+        }
+        if ($regKey !== '' && isset($rates[$regKey])) {
+            return $rates[$regKey];
+        }
+        return $defaultRate;
+    }
+
     private function calculateSellerShipping(array $items, string $buyerProvince, string $buyerRegion): array
     {
         $rates = $this->loadShippingRateMap();
-        $defaultRate = $rates['default'] ?? ['base_fee' => 50.0, 'free_over' => 2000.0, 'eta_min_days' => 3, 'eta_max_days' => 7, 'method' => 'Standard'];
-        $sameProvRate = $rates['zambales'] ?? ['base_fee' => 50.0, 'free_over' => 1500.0, 'eta_min_days' => 1, 'eta_max_days' => 3, 'method' => 'Standard'];
-        $sameRegRate = $rates['bataan'] ?? ['base_fee' => 70.0, 'free_over' => 2000.0, 'eta_min_days' => 2, 'eta_max_days' => 4, 'method' => 'Standard'];
-        $farRate = $rates['ncr'] ?? ['base_fee' => 120.0, 'free_over' => 3000.0, 'eta_min_days' => 3, 'eta_max_days' => 6, 'method' => 'Standard'];
-
         $bProv = strtolower(trim($buyerProvince));
-        $bRegNorm = $this->normalizeRegionName($buyerRegion, $buyerProvince);
 
         $byStore = [];
         foreach ($items as $item) {
@@ -119,27 +134,23 @@ final class CheckoutProcessor
         $breakdown = [];
         foreach ($byStore as $group) {
             $sProv = strtolower(trim($group['store_province']));
-            $sRegNorm = $this->normalizeRegionName($group['store_region'], $group['store_province']);
+            $tier = $this->findRateForDestination($rates, $buyerProvince, $buyerRegion);
 
-            if ($bProv !== '' && $sProv !== '' && $bProv === $sProv) {
-                $tier = $sameProvRate;
-                $tierLabel = 'Same province (' . $group['store_province'] . ')';
-            } elseif ($bRegNorm !== '' && $sRegNorm !== '' && $bRegNorm === $sRegNorm) {
-                $tier = $sameRegRate;
-                $tierLabel = 'Same region (' . $group['store_province'] . ' → ' . $buyerProvince . ')';
-            } else {
-                $tier = ($bRegNorm === 'ncr' || ($bRegNorm !== '' && $sRegNorm !== '' && $bRegNorm !== $sRegNorm))
-                    ? $farRate
-                    : $defaultRate;
-                $tierLabel = 'Inter-region (' . $group['store_province'] . ' → ' . ($buyerProvince ?: $buyerRegion) . ')';
-            }
+            $isSameProvince = ($bProv !== '' && $sProv !== '' && $bProv === $sProv);
+            $tierLabel = $isSameProvince
+                ? 'Same province (' . $group['store_province'] . ')'
+                : $group['store_province'] . ' → ' . ($buyerProvince ?: $buyerRegion);
 
-            $baseFee = (float) $tier['base_fee'];
-            $insuredExcess = max(0.0, $group['subtotal'] - 1000.0);
-            $insuranceFee = round($insuredExcess * 0.01, 2);
-            $extraQtyFee = max(0, $group['item_qty'] - 1) * 10.0;
+            $baseFee = $isSameProvince
+                ? min((float) $tier['base_fee'], 38.0)
+                : (float) $tier['base_fee'];
+            $freeOver = $isSameProvince
+                ? min((float) ($tier['free_over'] ?? 500.0), 500.0)
+                : (float) ($tier['free_over'] ?? 0.0);
+            $extraQtyFee = max(0, $group['item_qty'] - 1) * 5.0;
+            $qualifiesFree = ($freeOver > 0.0 && $group['subtotal'] >= $freeOver);
 
-            $fee = round($baseFee + $insuranceFee + $extraQtyFee, 2);
+            $fee = $qualifiesFree ? 0.0 : round($baseFee + $extraQtyFee, 2);
             $totalFee += $fee;
 
             $breakdown[] = [
@@ -148,7 +159,7 @@ final class CheckoutProcessor
                 'origin' => $group['store_province'],
                 'tier' => $tierLabel,
                 'base_fee' => $baseFee,
-                'insurance_fee' => $insuranceFee,
+                'insurance_fee' => 0.0,
                 'extra_qty_fee' => $extraQtyFee,
                 'fee' => $fee,
                 'eta' => $tier['eta_min_days'] . '–' . $tier['eta_max_days'] . ' days',

@@ -521,54 +521,24 @@ export default function CheckoutPage() {
     color: "var(--slate)",
     marginBottom: 6,
   };
-  const sameProvRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "zambales",
-  ) || { base_fee: 50, free_over: 1500, eta_min_days: 2, eta_max_days: 4 };
-  const sameRegRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "bataan",
-  ) || { base_fee: 70, free_over: 2000, eta_min_days: 3, eta_max_days: 5 };
-  const farRate = meta.regions.find(
-    (r) => r.region.trim().toLowerCase() === "ncr",
-  ) || { base_fee: 120, free_over: 3000, eta_min_days: 2, eta_max_days: 5 };
-  const defaultRate = meta.regions.find((r) => r.region === "Default") || {
-    base_fee: 50,
-    free_over: 2000,
+
+  const defaultRate = meta.regions.find(
+    (r) => r.region.trim().toLowerCase() === "default",
+  ) || {
+    base_fee: 85,
+    free_over: 1500,
     eta_min_days: 3,
     eta_max_days: 7,
   };
 
-  const normalizeRegion = (reg, prov = "") => {
-    const r = String(reg || "")
-      .trim()
-      .toLowerCase();
-    const p = String(prov || "")
-      .trim()
-      .toLowerCase();
-    if (
-      !r &&
-      [
-        "zambales",
-        "bataan",
-        "pampanga",
-        "tarlac",
-        "bulacan",
-        "nueva ecija",
-        "aurora",
-      ].includes(p)
-    ) {
-      return "central luzon";
-    }
-    if (r.includes("central luzon") || r === "region iii" || r === "region 3") {
-      return "central luzon";
-    }
-    if (
-      r.includes("ncr") ||
-      r.includes("metro manila") ||
-      p === "metro manila"
-    ) {
-      return "ncr";
-    }
-    return r;
+  const findDbRate = (province, region) => {
+    const provKey = String(province || "").trim().toLowerCase();
+    const regKey = String(region || "").trim().toLowerCase();
+    return (
+      meta.regions.find((r) => r.region.trim().toLowerCase() === provKey) ||
+      meta.regions.find((r) => r.region.trim().toLowerCase() === regKey) ||
+      defaultRate
+    );
   };
 
   const storeShippingBreakdown = Object.values(
@@ -590,42 +560,38 @@ export default function CheckoutPage() {
     }, {}),
   ).map((group) => {
     const bProv = form.province.trim().toLowerCase();
-    const bRegNorm = normalizeRegion(form.region, form.province);
     const sProv = group.storeProvince.trim().toLowerCase();
-    const sRegNorm = normalizeRegion(group.storeRegion, group.storeProvince);
+    const tier = findDbRate(form.province, form.region);
 
-    let tier = defaultRate;
-    let routeLabel = `${group.storeProvince} → ${form.province || form.region || "Destination"}`;
+    const isSameProvince = Boolean(bProv && sProv && bProv === sProv);
+    const routeLabel = isSameProvince
+      ? `Same province (${group.storeProvince})`
+      : `${group.storeProvince} → ${form.province || form.region || "Destination"}`;
 
-    if (bProv && sProv && bProv === sProv) {
-      tier = sameProvRate;
-      routeLabel = `Same province (${group.storeProvince})`;
-    } else if (bRegNorm && sRegNorm && bRegNorm === sRegNorm) {
-      tier = sameRegRate;
-      routeLabel = `Same region (${group.storeProvince} → ${form.province})`;
-    } else {
-      tier =
-        bRegNorm === "ncr" || (bRegNorm && sRegNorm && bRegNorm !== sRegNorm)
-          ? farRate
-          : defaultRate;
-      routeLabel = `Inter-region (${group.storeProvince} → ${form.province || form.region})`;
-    }
-
-    const baseFee = Number(tier.base_fee) || 50;
-    const insuranceFee =
-      Math.round(Math.max(0, group.subtotal - 1000) * 0.01 * 100) / 100;
-    const extraQtyFee = Math.max(0, group.itemQty - 1) * 10;
-    const fee = !form.province
-      ? 0
-      : Math.round((baseFee + insuranceFee + extraQtyFee) * 100) / 100;
+    const baseFee = isSameProvince
+      ? Math.min(Number(tier.base_fee) || 38, 38)
+      : Number(tier.base_fee) || 85;
+    const freeOver = isSameProvince
+      ? Math.min(Number(tier.free_over) || 500, 500)
+      : Number(tier.free_over) || 0;
+    const extraQtyFee = Math.max(0, group.itemQty - 1) * 5;
+    const qualifiesFree = freeOver > 0 && group.subtotal >= freeOver;
+    const fee =
+      !form.province || qualifiesFree
+        ? 0
+        : Math.round((baseFee + extraQtyFee) * 100) / 100;
 
     return {
       ...group,
       routeLabel,
       baseFee,
-      insuranceFee,
+      insuranceFee: 0,
       extraQtyFee,
+      freeOver,
+      qualifiesFree,
       fee,
+      etaMin: Number(tier.eta_min_days) || 2,
+      etaMax: Number(tier.eta_max_days) || 5,
       eta: `${tier.eta_min_days}–${tier.eta_max_days} days`,
     };
   });
@@ -637,14 +603,29 @@ export default function CheckoutPage() {
     : Math.round(
         storeShippingBreakdown.reduce((sum, s) => sum + s.fee, 0) * 100,
       ) / 100;
-  const rate = form.province
-    ? { method: "Seller-to-Buyer Standard", eta_min_days: 2, eta_max_days: 5 }
-    : null;
+
+  const rate =
+    form.province && storeShippingBreakdown.length > 0
+      ? {
+          method: "Standard Local",
+          eta_min_days: Math.min(
+            ...storeShippingBreakdown.map((s) => s.etaMin),
+          ),
+          eta_max_days: Math.max(
+            ...storeShippingBreakdown.map((s) => s.etaMax),
+          ),
+        }
+      : null;
+
   const shippingNote = !form.province
     ? "Select province to compute seller shipping"
-    : storeShippingBreakdown.length > 1
-      ? `${storeShippingBreakdown.length} seller shipments`
-      : storeShippingBreakdown[0]?.routeLabel || "";
+    : shippingFee === 0
+      ? "Free shipping unlocked"
+      : storeShippingBreakdown.length > 1
+        ? `${storeShippingBreakdown.length} seller shipments`
+        : storeShippingBreakdown[0]?.freeOver > 0
+          ? `Add ${peso(Math.max(0, storeShippingBreakdown[0].freeOver - storeShippingBreakdown[0].subtotal))} more for free shipping`
+          : storeShippingBreakdown[0]?.routeLabel || "";
 
   const couponUsable =
     selectedCoupon && subtotal >= Number(selectedCoupon.min_subtotal);
@@ -1161,7 +1142,7 @@ export default function CheckoutPage() {
                     to {form.province}
                   </span>
                   <span style={{ fontWeight: 800, color: "var(--orange-d)" }}>
-                    {peso(shippingFee)}
+                    {shippingFee > 0 ? peso(shippingFee) : "Free"}
                   </span>
                 </div>
               )}
@@ -1546,26 +1527,27 @@ export default function CheckoutPage() {
                         <span
                           style={{ fontWeight: 600, color: "var(--slate)" }}
                         >
-                          {peso(s.fee)}
+                          {s.fee > 0 ? peso(s.fee) : "Free"}
                         </span>
                       </div>
-                      {(s.insuranceFee > 0 || s.extraQtyFee > 0) && (
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            color: "var(--muted)",
-                            paddingLeft: 16,
-                          }}
-                        >
-                          Base {peso(s.baseFee)}
-                          {s.insuranceFee > 0
-                            ? ` + ${peso(s.insuranceFee)} parcel insurance`
-                            : ""}
-                          {s.extraQtyFee > 0
-                            ? ` + ${peso(s.extraQtyFee)} extra item handling`
-                            : ""}
-                        </div>
-                      )}
+                      {!s.qualifiesFree &&
+                        (s.insuranceFee > 0 || s.extraQtyFee > 0) && (
+                          <div
+                            style={{
+                              fontSize: 10.5,
+                              color: "var(--muted)",
+                              paddingLeft: 16,
+                            }}
+                          >
+                            Base {peso(s.baseFee)}
+                            {s.insuranceFee > 0
+                              ? ` + ${peso(s.insuranceFee)} parcel insurance`
+                              : ""}
+                            {s.extraQtyFee > 0
+                              ? ` + ${peso(s.extraQtyFee)} extra item handling`
+                              : ""}
+                          </div>
+                        )}
                     </div>
                   ))}
                 </div>
