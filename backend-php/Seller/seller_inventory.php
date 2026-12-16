@@ -298,6 +298,34 @@ final class SellerProductApi
         }
     }
 
+    private function notifyMarketingStaffOfShopVoucher(array $store, string $code): void
+    {
+        $storeName = mb_substr(trim((string) ($store['name'] ?? '')), 0, 120);
+        if ($storeName === '') {
+            return;
+        }
+
+        $actorColumn = $this->db->query("SHOW COLUMNS FROM notifications LIKE 'actor_name'")->fetch() !== false;
+        $title = 'New shop voucher created';
+        $message = 'Voucher ' . $code . ' from ' . $storeName . ' is now available.';
+        if ($actorColumn) {
+            $stmt = $this->db->prepare(
+                "INSERT INTO notifications (user_id,title,message,kind,actor_name)
+                 SELECT id,:title,:message,'marketing',:actor_name
+                 FROM users WHERE role='marketing' AND status='active'"
+            );
+            $stmt->execute(['title' => $title, 'message' => $message, 'actor_name' => $storeName]);
+            return;
+        }
+
+        $stmt = $this->db->prepare(
+            "INSERT INTO notifications (user_id,title,message,kind)
+             SELECT id,:title,:message,'marketing'
+             FROM users WHERE role='marketing' AND status='active'"
+        );
+        $stmt->execute(['title' => $title, 'message' => $message]);
+    }
+
     private function sellerCoupons(): never
     {
         $store = $this->requireStore();
@@ -421,6 +449,7 @@ final class SellerProductApi
                 'usage_limit' => $usageLimit,
                 'created_by' => $this->userId,
             ]);
+            $this->notifyMarketingStaffOfShopVoucher($store, $code);
             $this->db->commit();
             $this->ok(['id' => $couponId, 'code' => $code, 'store_id' => (int) $store['id']]);
         } catch (PDOException $error) {
